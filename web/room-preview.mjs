@@ -12,10 +12,10 @@ export function createRoomPreview({origin,windowMs=10000,limit=40}={}){
  const rooms=new Map(),epochs=new Map(),roomIds=new Set();
  let global={count:0,until:0};
  function take(bucket,max){const now=Date.now();if(now>=bucket.until){bucket.count=0;bucket.until=now+windowMs}return ++bucket.count<=max}
- function register({name,epoch,roomId,moderator,writers,adapter,approved=false}){
-  if(approved!==true||!slug.test(name)||!Number.isSafeInteger(epoch)||epoch<1||!hex.test(roomId)||!hex.test(moderator)||!Array.isArray(writers)||writers.length<1||writers.length>8||!writers.every(x=>hex.test(x))||new Set(writers).size!==writers.length||!writers.includes(moderator)||writers.some((x,i)=>i>0&&x<=writers[i-1])||!adapter?.params||!adapter?.read||!adapter?.status)throw Error("reviewed room required");
+ function register({name,epoch,roomId,moderator,writers,adapter,approved=false,listed=false,readOnly=false}){
+  if(approved!==true||typeof listed!=="boolean"||typeof readOnly!=="boolean"||typeof name!=="string"||!slug.test(name)||!Number.isSafeInteger(epoch)||epoch<1||epoch>999999999||typeof roomId!=="string"||!hex.test(roomId)||typeof moderator!=="string"||!hex.test(moderator)||!Array.isArray(writers)||writers.length<1||writers.length>8||!writers.every(x=>typeof x==="string"&&hex.test(x))||new Set(writers).size!==writers.length||!writers.includes(moderator)||writers.some((x,i)=>i>0&&x<=writers[i-1])||!adapter?.params||!adapter?.read||!adapter?.status)throw Error("reviewed room required");
   if(rooms.size>=8||epochs.size>=32&&!epochs.has(name)||roomIds.size>=64||rooms.has(name)||epoch!==(epochs.get(name)??0)+1||roomIds.has(roomId))throw Error("invalid room epoch");
-  const r={name,epoch,active:true,writes:typeof adapter.submit==="function",bucket:{count:0,until:0}};
+  const r={name,epoch,listed,active:true,writes:!readOnly&&typeof adapter.submit==="function",bucket:{count:0,until:0}};
   const expected=JSON.stringify(writers);
   async function verified(opts){
    if(!r.active)throw Error("retired room");
@@ -46,6 +46,14 @@ export function createRoomPreview({origin,windowMs=10000,limit=40}={}){
   if(req.headers.host!==u.host)return reply(res,421,"unexpected_host");
   if(req.socket.remoteAddress!=="127.0.0.1")return reply(res,403,"local_only");
   if(!take(global,limit*2))return reply(res,429,"busy");
+  if(req.method==="GET"&&(req.url==="/sanguine"||req.url==="/sanguine/"||req.url==="/sanguine/api/rooms")){
+   const entries=[...rooms.values()].filter(r=>r.listed).sort((a,b)=>a.name.localeCompare(b.name)).map(r=>({name:r.name,epoch:r.epoch,path:`/sanguine/rooms/${r.name}/${r.epoch}/`,writeEnabled:r.writes}));
+   const headers={"cache-control":"no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'","referrer-policy":"no-referrer"};
+   if(req.url.endsWith("/api/rooms")){res.writeHead(200,{...headers,"content-type":"application/json"});return res.end(JSON.stringify({rooms:entries}));}
+   // Names are validated slugs; no user content or peer details in this directory.
+   const items=entries.map(r=>`<li><a href="${r.path}">${r.name}</a> (${r.writeEnabled?"signed posting":"read only"})</li>`).join("");
+   res.writeHead(200,{...headers,"content-type":"text/html; charset=utf-8"});return res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Paradise | Network preview</title><main><h1>Paradise</h1><p>Local network preview. Only explicitly listed rooms appear here. Posts may persist across peers.</p><ul>${items}</ul>${items?"":"<p>No rooms are listed.</p>"}</main></html>`);
+  }
   const route=/^\/sanguine\/rooms\/([a-z0-9-]{1,40})\/([1-9][0-9]{0,8})(?:\/|$)/.exec(req.url||"");
   if(!route)return reply(res,404,"not_found");
   const r=rooms.get(route[1]);if(!r||r.epoch!==Number(route[2]))return reply(res,404,"room_unavailable");

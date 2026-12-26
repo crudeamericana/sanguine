@@ -28,6 +28,10 @@ cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
 for d in vendor packages scripts examples tools native; do mkdir -p "$RES/$d"; done
 cp -R "$ROOT/vendor/blood" "$RES/vendor/"
 cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+# Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
+find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "*-proof.mjs" \) -delete
+# Base distribution contains no model weights, Ollama, or packaged browser binary.
+if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "ollama" -o -name "chrome" \) | grep -q .; then echo "Unexpected optional runtime/weights in base package" >&2; exit 1; fi
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
 cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
 mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
@@ -75,6 +79,8 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname Paradise -srcfolder "$TMP/build" "$TMP/Paradise.dmg"
 shasum -a 256 "$TMP/Paradise.dmg"
+stat -f "Compressed DMG bytes: %z" "$TMP/Paradise.dmg"
+echo "Installed resource component sizes (KiB):"; du -sk "$RES"/* | sort -nr
 hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -mountpoint "$MOUNT" -quiet
 ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
 hdiutil detach "$MOUNT" -quiet

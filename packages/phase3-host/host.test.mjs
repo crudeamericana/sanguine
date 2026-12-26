@@ -21,9 +21,12 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  assert.match((await run({kind:"publication-inspect",path})).text,/Synthetic author/);
  const long=join(d,"long-license.json");await writeFile(long,JSON.stringify(exportPublication(bytes,{author:publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex"),privateKey,licenseText:"x".repeat(4001),attribution:"Synthetic author",approval:{digest:p.digest,resources:[]},licenseReviewed:true})));
  await assert.rejects(run({kind:"publication-inspect",path:long}),/complete native review/);await assert.rejects(run({kind:"publication-install",licenseReviewed:true}),/inspect/);
- await run({kind:"publication-inspect",path});
- assert.match((await run({kind:"publication-fork",licenseReviewed:true,id:"fork-widget",title:"Fork widget"})).text,/not installed or published/);
- assert.match((await run({kind:"publication-install",licenseReviewed:true})).text,/Synthetic approved widget/);
+ let reviewed=await run({kind:"publication-inspect",path});
+ let approval={licenseReviewed:true,reviewTicket:reviewed.reviewTicket,reviewDigest:reviewed.reviewDigest};
+ assert.match((await run({kind:"publication-fork",...approval,id:"fork-widget",title:"Fork widget"})).text,/not installed or published/);
+ await assert.rejects(run({kind:"publication-install",...approval}),/inspect/);
+ reviewed=await run({kind:"publication-inspect",path});approval={licenseReviewed:true,reviewTicket:reviewed.reviewTicket,reviewDigest:reviewed.reviewDigest};
+ assert.match((await run({kind:"publication-install",...approval})).text,/Synthetic approved widget/);
  assert.equal(new AppStore(appStoreRoot).render("local-widget",new Map()).blocks[0].text,"Synthetic approved widget");
  const source=join(d,"source.mp4");execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","testsrc2=size=160x90:rate=10:duration=1","-an","-c:v","mpeg4","-y",source]);
  const before=await readFile(source);

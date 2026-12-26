@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync} from 'node:crypto';
+import {canonical,makePackage,inspectPackage,sha256} from '../app-framework/protocol.mjs';
+import {createCommunityControls,inspectBundle} from './controls.mjs';
+import {exportPublication} from './publication.mjs';
+const pair=()=>{const {publicKey,privateKey}=generateKeyPairSync('ed25519');return {privateKey,author:publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex')}};
+const bytes=makePackage({id:'original-widget',title:'Original',version:'1.0.0',license:'MIT',blocks:[{type:'text',text:'Synthetic sample'}]});
+const p=inspectPackage(bytes),licenseText='Synthetic license notice, test only';
+const meta={approved:true,licenseReviewed:true,digest:p.digest,resources:p.resources,licenseText,licenseTextSha256:sha256(Buffer.from(licenseText)),attribution:'Original synthetic author'};
+const calls=[],store={install(b,a){calls.push(['install',b,a]);return a.digest},rollback(id,v,a){calls.push(['rollback',id,v,a]);return a.digest}};
+const approval=r=>({approved:true,licenseReviewed:true,ticket:r.ticket,digest:r.digest,resources:r.resources});
+test('exact approval is single-use, changed review invalidates, rollback uses exact version',()=>{
+ const c=createCommunityControls(store,{signingIdentity:pair()});const raw=c.publishRoot(bytes,meta);
+ const first=c.inspect(raw);assert.equal(first.lineage.length,1);assert.equal(first.licenseText,licenseText);
+ const current=c.inspect(raw);assert.throws(()=>c.install(approval(first)),/fresh/);
+ const r=c.inspect(raw);assert.throws(()=>c.install({...approval(r),resources:['ungranted']}),/resources/);
+ const next=c.inspect(raw);assert.equal(c.install(approval(next)),p.digest);assert.throws(()=>c.install(approval(next)),/fresh/);
+ const roll=c.inspect(raw);assert.equal(c.rollback(approval(roll)),p.digest);assert.deepEqual(calls.at(-1).slice(0,3),['rollback','original-widget','1.0.0']);
+ assert.throws(()=>c.publishRoot(bytes,{...meta,licenseText:'changed'}),/license/);
+ assert.throws(()=>c.inspect(raw+' '),/noncanonical/);assert.throws(()=>c.inspect(Buffer.alloc(2*1024*1024+1)),/limit/);
+});
+test('fork references verified complete ancestry and exact immutable license notice',()=>{
+ const c=createCommunityControls(store,{signingIdentity:pair()}),raw=c.publishRoot(bytes,meta);
+ const r=c.inspect(raw),draft=c.fork({...approval(r),id:'fork-widget',title:'Fork',version:'1.0.0'}).draft;
+ const fp=inspectPackage(draft.bytes),r2=c.inspect(raw);
+ const child=c.publishFork(draft.bytes,{...approval(r2),forkDigest:fp.digest,forkResources:fp.resources});
+ const info=inspectBundle(child);assert.equal(info.lineage.length,2);assert.equal(info.lineage[0].attribution,info.lineage[1].attribution);
+ const v=JSON.parse(child);
+ assert.throws(()=>inspectBundle(canonical({...v,chain:[v.chain[1]]})),/parent/);
+ assert.throws(()=>inspectBundle(canonical({...v,chain:[v.chain[0],{...v.chain[1],licenseText:'fake'}]})),/mismatch/);
+ const other=pair(),bad=exportPublication(draft.bytes,{...other,parent:info.lineage[0].publication,licenseText,attribution:'Wrong attribution',approval:{digest:fp.digest,resources:fp.resources},licenseReviewed:true});
+ assert.throws(()=>inspectBundle(canonical({...v,chain:[v.chain[0],bad]})),/attribution/);
+ const altered=makePackage({id:'fork-widget',version:'1.0.0',title:'Fork',license:'MIT',blocks:[{type:'text',text:'Different'}]});
+ const ap=inspectPackage(altered),r3=c.inspect(raw);assert.throws(()=>c.publishFork(altered,{...approval(r3),forkDigest:ap.digest,forkResources:ap.resources}),/draft mismatch/);
+});
