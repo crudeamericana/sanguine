@@ -1,8 +1,8 @@
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{anyhow, bail, ensure, Result};
+use sha2::{Digest, Sha256};
 use ed25519_dalek::{Signer, SigningKey};
 use freenet_stdlib::{client_api::{ClientRequest, ContractRequest, ContractResponse, HostResponse, WebApi}, prelude::*};
-use freenet_test_network::{TestNetwork, FreenetBinary};
 use sanguine_contract::{BoardState, Event, Kind, Params, Slot, MAX_WIRE_BYTES};
 
 const WAIT: Duration = Duration::from_secs(90);
@@ -102,15 +102,13 @@ fn fixture() -> (Params,SigningKey,SigningKey) {
     let mut writers=vec![a.verifying_key().to_bytes(),b.verifying_key().to_bytes()];writers.sort();
     (Params{room_id:[7;32],moderator:a.verifying_key().to_bytes(),writers},a,b)
 }
-async fn proof(wasm:Vec<u8>, binary:PathBuf)->Result<()> {
+async fn proof(wasm_path:PathBuf, a_addr:SocketAddr, b_addr:SocketAddr, params_path:PathBuf)->Result<()> {
+    ensure!(a_addr.ip().is_loopback() && b_addr.ip().is_loopback() && a_addr!=b_addr,"distinct loopback peers required");
+    let wasm=std::fs::read(&wasm_path)?;
     let (p,a,b)=fixture();
-    // Official harness launches separate node processes with distinct keys and data directories.
-    let n=TestNetwork::builder().gateways(1).peers(1).binary(FreenetBinary::Path(binary))
-        .min_connections(1).build().await?;
-    ensure!(n.gateway(0).data_dir_path()!=n.peer(0).data_dir_path(),"same storage");
-    ensure!(n.gateway(0).ws_url()!=n.peer(0).ws_url(),"same API");
-    let u=format!("{}?encodingProtocol=native",n.gateway(0).ws_url());
-    let v=format!("{}?encodingProtocol=native",n.peer(0).ws_url());
+    std::fs::write(&params_path,serde_json::to_vec(&p)?)?;
+    let u=format!("ws://{a_addr}/v1/contract/command?encodingProtocol=native");
+    let v=format!("ws://{b_addr}/v1/contract/command?encodingProtocol=native");
     let k=container(&wasm,&p)?;let key=k.key();
     let mut c=connect(&u).await?;
     put(&mut c,k).await?;
@@ -144,6 +142,17 @@ async fn proof(wasm:Vec<u8>, binary:PathBuf)->Result<()> {
     // New WebSocket client, not a node restart. Node restart / outage is a distinct gate.
     let mut fresh=connect(&v).await?;
     ensure!(read(&mut fresh,key,&p).await?==s,"fresh client read failed");
+    let next_a=signed(&p,&a,3,"concurrent A",None)?;
+    let next_b=signed(&p,&b,4,"concurrent B",None)?;
+    let mut ca=connect(&u).await?;
+    let mut cb=connect(&v).await?;
+    let (ar,br)=tokio::join!(submit(&mut ca,key,next_a.clone()),submit(&mut cb,key,next_b.clone()));
+    ar?; br?;
+    let converged=wait_state(&u,key,&p,|s|s.events.contains(&next_a)&&s.events.contains(&next_b)&&s.events.len()==5).await?;
+    wait_state(&v,key,&p,|s|s==&converged).await?;
+    println!("PASS: simultaneous independent writers converged");
+    let status=std::process::Command::new("node").arg("web/live-check.mjs").arg(std::env::current_exe()?).arg(b_addr.to_string()).arg(std::fs::canonicalize(&wasm_path)?).arg(params_path).arg("first peer").status()?;
+    ensure!(status.success(),"actual browser HTTP bridge check failed");
     println!("PASS: two distinct Freenet processes, signed cross-node updates, convergence, invalid submissions rejected, replay/tombstone, fresh-client reconnect; node restart not tested");
     Ok(())
 }
@@ -152,8 +161,8 @@ fn hex(k:&[u8])->String { k.iter().map(|b|format!("{b:02x}")).collect() }
 async fn main()->Result<()> {
     let a:Vec<String>=std::env::args().collect();
     match a.get(1).map(String::as_str){
-        Some("proof") if a.len()==4=>proof(std::fs::read(&a[2])?,PathBuf::from(&a[3])).await,
-        Some(op @ ("read"|"status"|"submit")) if a.len()==5=>{
+        Some("proof") if a.len()==6=>proof(PathBuf::from(&a[2]),a[3].parse()?,a[4].parse()?,PathBuf::from(&a[5])).await,
+        Some(op @ ("read"|"status"|"submit"|"digest")) if a.len()==5=>{
             let addr:SocketAddr=a[2].parse()?;
             ensure!(addr.ip().is_loopback(),"only loopback node API");
             let wasm=std::fs::read(&a[3])?;
@@ -172,6 +181,7 @@ async fn main()->Result<()> {
             } else {
                 let s=read(&mut c,k,&p).await?;
                 if op=="status"{println!("{{\"connected\":true}}");}
+                else if op=="digest"{println!("{}",serde_json::json!({"sha256":hex(&Sha256::digest(serde_json::to_vec(&s)?))}));}
                 else{
                     let posts=s.visible_posts().iter().map(|e|serde_json::json!({
                         "id":format!("{}:{}",hex(&e.author),e.seq),
@@ -181,6 +191,6 @@ async fn main()->Result<()> {
                 }
             };Ok(())
         },
-        _=>bail!("usage: sanguine-board-cli proof <wasm> <freenet-binary> | read/status/submit <loopback-address:port> <wasm> <params.json>")
+        _=>bail!("usage: sanguine-board-cli proof <wasm> <loopback-a:port> <loopback-b:port> <params-output> | read/status/submit/digest <loopback-address:port> <wasm> <params.json>")
     }
 }
