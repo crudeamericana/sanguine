@@ -2,6 +2,7 @@
 Synthetic public board fixtures only. Key files are private, disposable, never printed."""
 import json, os, pathlib, socket, subprocess, sys, tempfile, time
 from contextlib import ExitStack
+from local_node import LocalNode
 
 def port(kind):
     with socket.socket(socket.AF_INET, kind) as s:
@@ -44,6 +45,7 @@ def main():
     binary,cli,wasm=map(lambda a:str(pathlib.Path(a).resolve()),sys.argv[1:4])
     browser_mode=sys.argv[4:]==["--browser"]
     crypto_mode=sys.argv[4:]==["--crypto"]
+    supervised=sys.argv[4:]==["--supervised"]
     with tempfile.TemporaryDirectory(prefix="sanguine-proof-") as tmp, ExitStack() as stack:
         root=pathlib.Path(tmp)
         os.chmod(root,0o700)
@@ -53,7 +55,21 @@ def main():
         for d in dirs:d.mkdir(mode=0o700)
         pub=[keypair(d/"transport.key") for d in dirs]
         assert pub[0]!=pub[1] and len(set(ws))==2 and len(set(net))==2
+        controllers = [LocalNode(binary, dirs[i], ws[i], net[i], gateway=None if i==0 else f"127.0.0.1:{net[0]},{pub[0]}") for i in range(2)] if supervised else []
+        if supervised:
+            assert all(c.status()["state"]=="offline" and c.process is None for c in controllers)
+            for c in controllers:
+                stack.callback(c.stop)
+                try: c.start()
+                except PermissionError: pass
+                else: raise AssertionError("unapproved node started")
+                assert c.process is None
         def start(i):
+            if supervised:
+                c=controllers[i]
+                c.start(approved=True)
+                assert c.status()["state"]=="running"
+                return c.process
             d=dirs[i]
             cmd=[binary,"network","--config-dir",str(d),"--data-dir",str(d),"--log-dir",str(d),
                "--ws-api-address","127.0.0.1","--ws-api-port",str(ws[i]),"--network-address","127.0.0.1",
@@ -97,5 +113,13 @@ def main():
         a=start(0);b=start(1);time.sleep(5)
         assert before==view(0)==view(1)
         assert signed_digest==digest(0)==digest(1),"full restart signed state divergence"
+        if supervised:
+            for c in controllers: c.stop()
+            assert all(c.status()["state"]=="offline" and c.process is None for c in controllers)
+            for p in ws:
+                with socket.socket() as s:
+                    s.settimeout(.5)
+                    assert s.connect_ex(("127.0.0.1",p)) != 0, "node API still reachable after stop"
+            print("PASS: explicit consent only; supervised local node stop closed APIs; configured hosting and egress budgets.",flush=True)
         print(f"PASS: remaining peer retained state; both peers recovered exact signed state after restart; digest {signed_digest['sha256']}",flush=True)
 if __name__=="__main__":main()

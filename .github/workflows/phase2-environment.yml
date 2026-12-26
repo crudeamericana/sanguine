@@ -65,3 +65,19 @@ jobs:
       - name: Actual native canvas with approved Blood widget and persisted layout
         shell: bash
         run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" bash native/macos/prove-native.sh
+      - name: Verify opt-in local Freenet node on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/freenet-mac"
+          cd "$RUNNER_TEMP/freenet-mac"
+          curl -fLsS --max-time 180 https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-aarch64-apple-darwin.tar.gz -o freenet.tar.gz
+          echo '251c7a0a3161fea86a7aca5aaf5de3fcd2b43e11ea7c91399889ac36894b6179  freenet.tar.gz' | shasum -a 256 -c -
+          tar -xzf freenet.tar.gz freenet
+          chmod +x freenet
+          ./freenet --version
+          cd "$GITHUB_WORKSPACE"
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          python3 -m unittest discover -s scripts -p "test_local_node.py"
+          FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash scripts/prove-network.sh --supervised
