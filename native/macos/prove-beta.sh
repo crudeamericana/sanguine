@@ -14,7 +14,9 @@ swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
-cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,companion,first-widget} "$RES/bin/"
+cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,first-widget} "$RES/bin/"
+# Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" -o "$RES/bin/companion"
 cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
 BLOOD_HOME="$(cd "$(dirname "$BLOOD_BIN")" && pwd)"
 # The upstream compiler distribution needs its adjacent standard store and share tree.
