@@ -15,7 +15,7 @@ test('unattached gateway fails closed',()=>run(undefined,async request=>{
  assert.equal((await request('/api/board')).status,503);
  const r=await request('/');
  assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/default-src 'none'/);
- assert.match(await r.text(),/Read-only browser preview/);
+ assert.match(await r.text(),/Publish a signed post/);
 }));
 test('public view allowlist strips private fields; missing adapter submission denied',()=>run({status:async()=>({connected:true,secret:'never'}),read:async()=>({posts:[{id:'a',author:'Alice',text:'<script>x</script>',private:'secret'}]})},async request=>{
  assert.deepEqual(await (await request('/api/status')).json(),{connected:true,writeEnabled:false});
@@ -34,3 +34,13 @@ test('invalid backend views and unknown host fail closed',()=>run({status:async(
  assert.equal((await request('/api/board')).status,502);
  assert.equal((await request('/api/status',{headers:{host:'evil.example'}})).status,421);
 }));
+
+test('room params: unavailable adapter returns 503 and projection excludes secrets',async()=>{
+ await run(undefined,async request=>assert.equal((await request('/api/params')).status,503));
+ const key=Array(32).fill(7),keyHex=Buffer.from(key).toString('hex');
+ await run({params:async()=>({room_id:key,moderator:key,writers:[key],next_slots:{[keyHex]:0},secret:'not public'})},async request=>{
+  const r=await request('/api/params');assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{room_id:key,moderator:key,writers:[key],next_slots:{[keyHex]:0}});
+ });
+ await run({params:async()=>({room_id:key,moderator:key,writers:[key],next_slots:{[keyHex]:32}})},async request=>assert.equal((await request('/api/params')).status,502));
+});

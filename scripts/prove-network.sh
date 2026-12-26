@@ -10,4 +10,4 @@ cargo test --locked --manifest-path "$MANIFEST" --lib
 cargo build --locked --manifest-path "$MANIFEST" --release --target wasm32-unknown-unknown --features contract --lib
 cargo build --locked --manifest-path "$MANIFEST" --features network-proof --bin sanguine-board-cli
 TARGET="${CARGO_TARGET_DIR:-$ROOT/crates/sanguine-contract/target}"
-python3 scripts/prove-network.py "$FREENET_BINARY" "$TARGET/debug/sanguine-board-cli" "$TARGET/wasm32-unknown-unknown/release/sanguine_contract.wasm"
+python3 scripts/prove-network.py "$FREENET_BINARY" "$TARGET/debug/sanguine-board-cli" "$TARGET/wasm32-unknown-unknown/release/sanguine_contract.wasm" "$@"

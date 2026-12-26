@@ -162,25 +162,47 @@ async fn main()->Result<()> {
     let a:Vec<String>=std::env::args().collect();
     match a.get(1).map(String::as_str){
         Some("proof") if a.len()==6=>proof(PathBuf::from(&a[2]),a[3].parse()?,a[4].parse()?,PathBuf::from(&a[5])).await,
-        Some(op @ ("read"|"status"|"submit"|"digest")) if a.len()==5=>{
+        Some(op @ ("read"|"status"|"submit"|"digest"|"params"|"init")) if a.len()==5=>{
             let addr:SocketAddr=a[2].parse()?;
             ensure!(addr.ip().is_loopback(),"only loopback node API");
             let wasm=std::fs::read(&a[3])?;
             let p:Params=serde_json::from_slice(&std::fs::read(&a[4])?)?;
-            let k=container(&wasm,&p)?.key();
+            let contract=container(&wasm,&p)?;
+            let k=contract.key();
             let mut c=connect(&format!("ws://{addr}/v1/contract/command?encodingProtocol=native")).await?;
-            if op=="submit" {
+            if op=="init" {
+                put(&mut c,contract).await?;
+                println!("{{\"initialized\":true}}");
+            } else if op=="submit" {
                 use std::io::Read;
                 let mut bytes=Vec::new();
                 std::io::stdin().take((MAX_WIRE_BYTES+1) as u64).read_to_end(&mut bytes)?;
                 ensure!(bytes.len()<=MAX_WIRE_BYTES,"input cap");
                 let e:Event=serde_json::from_slice(&bytes)?;
                 e.verify(&p).map_err(|e|anyhow!("{e}"))?;
-                submit(&mut c,k,e).await?;
-                println!("{{\"accepted\":true}}");
+                ensure!(e.kind==Kind::Post,"gateway only accepts posts");
+                let id=format!("{}:{}",hex(&e.author),e.seq);
+                let state=read(&mut c,k,&p).await?;
+                ensure!(!state.events.iter().any(|old|old.kind==Kind::Tombstone&&old.target.as_ref().is_some_and(|t|t.author==e.author&&t.seq==e.seq)),"slot already moderated");
+                let previous=state.events.iter().find(|old|old.kind==e.kind&&old.author==e.author&&old.seq==e.seq);
+                if let Some(old)=previous { ensure!(old==&e,"slot already occupied by different signed event"); }
+                else { submit(&mut c,k,e.clone()).await?; }
+                let verified=read(&mut c,k,&p).await?;
+                ensure!(verified.events.contains(&e),"signed post not retained");
+                println!("{}",serde_json::json!({"accepted":true,"id":id}));
             } else {
                 let s=read(&mut c,k,&p).await?;
                 if op=="status"{println!("{{\"connected\":true}}");}
+                else if op=="params" {
+                    let mut slots=serde_json::Map::new();
+                    for author in &p.writers {
+                        let available=(0..sanguine_contract::SLOTS).find(|seq|!s.events.iter().any(|e|
+                            (e.kind==Kind::Post&&e.author==*author&&e.seq==*seq) ||
+                            (e.kind==Kind::Tombstone&&e.target.as_ref().is_some_and(|t|t.author==*author&&t.seq==*seq))));
+                        slots.insert(hex(author),serde_json::json!(available));
+                    }
+                    println!("{}",serde_json::json!({"room_id":p.room_id,"moderator":p.moderator,"writers":p.writers,"next_slots":slots}));
+                }
                 else if op=="digest"{println!("{}",serde_json::json!({"sha256":hex(&Sha256::digest(serde_json::to_vec(&s)?))}));}
                 else{
                     let posts=s.visible_posts().iter().map(|e|serde_json::json!({
@@ -191,6 +213,6 @@ async fn main()->Result<()> {
                 }
             };Ok(())
         },
-        _=>bail!("usage: sanguine-board-cli proof <wasm> <loopback-a:port> <loopback-b:port> <params-output> | read/status/submit/digest <loopback-address:port> <wasm> <params.json>")
+        _=>bail!("usage: sanguine-board-cli proof <wasm> <loopback-a:port> <loopback-b:port> <params-output> | read/status/submit/digest/params/init <loopback-address:port> <wasm> <params.json>")
     }
 }

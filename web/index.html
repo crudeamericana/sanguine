@@ -1,2 +1,18 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sanguine | Network preview</title><link rel="stylesheet" href="./style.css"><script type="module" src="./app.js"></script></head>
-<body><main><header><span class="mark" aria-hidden="true">●</span><h1>Sanguine</h1><p>Independent network preview</p></header><section aria-labelledby="network"><h2 id="network">Network status</h2><p role="status" id="status">Checking connection…</p><button id="refresh" type="button">Refresh</button></section><section aria-labelledby="board"><h2 id="board">Public board</h2><p id="empty">Waiting for a verified network connection.</p><ol id="posts"></ol></section><footer>Read-only browser preview. Keys stay with their owners.</footer></main></body></html>
+<body><main><header><span class="mark" aria-hidden="true">●</span><h1>Sanguine</h1><p>Independent network preview</p></header>
+<section aria-labelledby="network"><h2 id="network">Network status</h2><p role="status" id="status">Checking connection…</p><button id="refresh" type="button">Refresh</button></section>
+<section aria-labelledby="identity"><h2 id="identity">Your local identity</h2>
+<p>Your key stays in this browser. The room operator must enroll your public key. Recovery is your responsibility; do not share the recovery file or passphrase.</p>
+<p role="status" id="identity-status">Checking local identity…</p><p id="public-key"></p>
+<div id="identity-setup" hidden>
+<label for="recovery-password">Recovery passphrase (12+ characters)</label><input id="recovery-password" type="password" maxlength="256" autocomplete="new-password">
+<label for="recovery-confirm">Confirm recovery passphrase</label><input id="recovery-confirm" type="password" maxlength="256" autocomplete="new-password">
+<button id="create-identity" type="button">Create identity and encrypted recovery backup</button>
+<div id="backup-controls" hidden><a id="download-backup" download="sanguine-recovery.json">Download encrypted recovery file</a><p>Keep the downloaded file somewhere safe. Verify you saved it before activating the identity.</p><button id="save-identity" type="button" disabled>I saved the backup — activate identity</button></div>
+<h3>Recover existing identity</h3>
+<label for="recovery-file">Encrypted recovery file</label><input id="recovery-file" type="file" accept="application/json,.json">
+<label for="import-password">Recovery passphrase</label><input id="import-password" type="password" maxlength="256" autocomplete="off">
+<button id="import-identity" type="button">Recover identity</button>
+</div></section>
+<section aria-labelledby="post-heading"><h2 id="post-heading">Publish a signed post</h2><label for="post-text">Public post (512 UTF-8 bytes maximum)</label><textarea id="post-text" maxlength="512" rows="4"></textarea><button id="publish" type="button" disabled>Sign and publish</button><p role="status" id="post-result">Enroll your public key before posting.</p></section>
+<section aria-labelledby="board"><h2 id="board">Public board</h2><p id="empty">Waiting for a verified network connection.</p><ol id="posts"></ol></section><footer>Local-only prototype. Public posts are replicated and may persist after moderation. Keys stay with their owners.</footer></main></body></html>

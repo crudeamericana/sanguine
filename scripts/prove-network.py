@@ -41,7 +41,9 @@ def wait_node(proc, ws):
     raise RuntimeError("node websocket did not become available")
 
 def main():
-    binary,cli,wasm=map(lambda a:str(pathlib.Path(a).resolve()),sys.argv[1:])
+    binary,cli,wasm=map(lambda a:str(pathlib.Path(a).resolve()),sys.argv[1:4])
+    browser_mode=sys.argv[4:]==["--browser"]
+    crypto_mode=sys.argv[4:]==["--crypto"]
     with tempfile.TemporaryDirectory(prefix="sanguine-proof-") as tmp, ExitStack() as stack:
         root=pathlib.Path(tmp)
         os.chmod(root,0o700)
@@ -73,7 +75,12 @@ def main():
         print(f"Independent processes ready: A pid={a.pid}, B pid={b.pid}; separate loopback APIs and storage.",flush=True)
         time.sleep(5)
         params=root/"public-params.json"
-        run(cli,"proof",wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=600)
+        if browser_mode:
+            run("node","web/browser-proof.mjs",cli,wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=300)
+        elif crypto_mode:
+            run("node","web/crypto-proof.mjs",cli,wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=300)
+        else:
+            run(cli,"proof",wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=600)
         def view(i):
             return json.loads(run(cli,"read",f"127.0.0.1:{ws[i]}",wasm,str(params),capture_output=True,timeout=30).stdout)
         def digest(i):

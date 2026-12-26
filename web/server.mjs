@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 const assets = new Map([
   ['/', ['index.html','text/html; charset=utf-8']],
   ['/app.js', ['app.js','text/javascript; charset=utf-8']],
+  ['/identity.js', ['identity.js','text/javascript; charset=utf-8']],
   ['/style.css', ['style.css','text/css; charset=utf-8']],
 ].map(([url,[file,type]])=>[url,[readFileSync(new URL(file,import.meta.url)),type]]));
 const LIMIT = 16_384;
@@ -51,6 +52,15 @@ function validateView(view) {
     return {id:p.id,author:p.author,text:p.text};
   })};
 }
+function validateParams(value) {
+  const isKey=k=>Array.isArray(k)&&k.length===32&&k.every(v=>Number.isInteger(v)&&v>=0&&v<=255);
+  if(!value||!isKey(value.room_id)||!isKey(value.moderator)||!Array.isArray(value.writers)||value.writers.length<1||value.writers.length>8||!value.writers.every(isKey)||!value.next_slots)throw new Error('invalid room params');
+  const next_slots=Object.create(null);
+  const writers=value.writers.map(k=>Buffer.from(k).toString('hex'));
+  if(new Set(writers).size!==writers.length||!writers.includes(Buffer.from(value.moderator).toString('hex')))throw new Error('invalid roster');
+  for(const w of writers){const seq=value.next_slots[w]; if(seq!==null&&(!Number.isInteger(seq)||seq<0||seq>=32))throw new Error('invalid next slot');next_slots[w]=seq;}
+  return {room_id:value.room_id,moderator:value.moderator,writers:value.writers,next_slots};
+}
 export function createGateway({adapter, base='/sanguine', origin, maxInflight=8, timeoutMs=5000}={}) {
   if (!/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(base) || base==='/') throw new Error('invalid base');
   if (!origin || new URL(origin).origin!==origin || !/^https?:\/\//.test(origin)) throw new Error('exact origin required');
@@ -76,7 +86,7 @@ export function createGateway({adapter, base='/sanguine', origin, maxInflight=8,
       if(req.method==='GET' && assets.has(route)) {
         const [bytes,type]=assets.get(route);return send(res,200,bytes,type);
       }
-      if(!['/api/status','/api/board','/api/posts'].includes(route)) throw new RequestError(404,'not_found');
+      if(!['/api/status','/api/board','/api/params','/api/posts'].includes(route)) throw new RequestError(404,'not_found');
       if((route==='/api/posts' && req.method!=='POST') || (route!=='/api/posts' && req.method!=='GET')) throw new RequestError(405,'method_not_allowed');
       if(active>=maxInflight) throw new RequestError(429,'busy');
       active++; held=true;
@@ -84,6 +94,10 @@ export function createGateway({adapter, base='/sanguine', origin, maxInflight=8,
         const s=await invoke('status');
         if(s?.connected!==true) throw new RequestError(503,'network_unavailable');
         return send(res,200,{connected:true,writeEnabled:typeof adapter.submit==='function'});
+      }
+      if(route==='/api/params') {
+        let value;try{value=await invoke('params');}catch{throw new RequestError(503,'room_unavailable');}
+        return send(res,200,validateParams(value));
       }
       if(route==='/api/board') {
         const s=await invoke('status');

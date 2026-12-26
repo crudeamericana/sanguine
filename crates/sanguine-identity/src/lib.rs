@@ -3,6 +3,8 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use std::collections::HashMap;
 
+pub mod token_dance;
+
 pub type Key = [u8; 32];
 pub type Nonce = [u8; 32];
 const CHALLENGE_LIFETIME: u64 = 120;
@@ -52,6 +54,19 @@ pub struct Principal {
     pub expires_at: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalLink {
+    pub human_key:Key,
+    pub agent_key:Key,
+    pub room:[u8;32],
+}
+pub fn link_signing_bytes(c:&Challenge,agent_key:Key)->Vec<u8>{
+    let mut b=b"sanguine-local-link-v1\0".to_vec();
+    b.extend_from_slice(&c.signing_bytes());
+    b.extend_from_slice(&agent_key);
+    b
+}
+
 pub struct SessionBook {
     verifier: [u8;32],
     pending: HashMap<Nonce, Challenge>,
@@ -98,6 +113,23 @@ impl SessionBook {
         self.pending.remove(&nonce);
         self.sessions.insert(token,principal);
         Ok(token)
+    }
+    /// Establish a *local* user-controlled relationship between distinct keys.
+    /// This checks possession of both keys, not remote Inseros account ownership.
+    /// Explicit human approval is required by the trusted host before signing.
+    pub fn redeem_link(&mut self, nonce:Nonce, agent_key:Key, human_proof:[u8;64],
+        agent_proof:[u8;64], now:u64) -> Result<LocalLink,Error> {
+        self.clock(now)?;
+        let c=self.pending.get(&nonce).ok_or(Error::Missing)?.clone();
+        if c.expires_at<=now {self.pending.remove(&nonce);return Err(Error::Expired);}
+        if c.key==agent_key{return Err(Error::WrongScope);}
+        let human=VerifyingKey::from_bytes(&c.key).map_err(|_|Error::InvalidKey)?;
+        let agent=VerifyingKey::from_bytes(&agent_key).map_err(|_|Error::InvalidKey)?;
+        let body=link_signing_bytes(&c,agent_key);
+        human.verify_strict(&body,&Signature::from_bytes(&human_proof)).map_err(|_|Error::BadSignature)?;
+        agent.verify_strict(&body,&Signature::from_bytes(&agent_proof)).map_err(|_|Error::BadSignature)?;
+        self.pending.remove(&nonce);
+        Ok(LocalLink{human_key:c.key,agent_key,room:c.room})
     }
     /// This proves local authentication only. Room membership/write permissions must
     /// still be checked by the contract at the moment of action.
@@ -174,6 +206,23 @@ mod tests {
         for _ in 0..MAX_PENDING { b.issue(k,[3;32],100).unwrap(); }
         assert!(matches!(b.issue(k,[3;32],100),Err(Error::Exhausted)));
         assert!(b.issue(k,[3;32],220).is_ok());
+    }
+    #[test] fn portable_key_recovery_and_independent_link(){
+        let mut before=SessionBook::new().unwrap(); let human=signer(17); let agent=signer(18);
+        let k=human.verifying_key().to_bytes(); let a=agent.verifying_key().to_bytes();
+        let old=before.issue(k,[3;32],100).unwrap();
+        let old_token=before.redeem(old.nonce,proof(&human,&old),101).unwrap();
+        let mut after=SessionBook::new().unwrap();
+        assert!(matches!(after.authorize(old_token,[3;32],k,102),Err(Error::Missing)));
+        let c=after.issue(k,[3;32],102).unwrap();
+        let fresh=after.redeem(c.nonce,proof(&human,&c),103).unwrap();
+        assert_eq!(after.authorize(fresh,[3;32],k,104).unwrap().key,k);
+        let c=after.issue(k,[3;32],105).unwrap();
+        let bytes=link_signing_bytes(&c,a);
+        let hp=human.sign(&bytes).to_bytes(); let ap=agent.sign(&bytes).to_bytes();
+        assert!(matches!(after.redeem_link(c.nonce,a,hp,hp,106),Err(Error::BadSignature)));
+        assert_eq!(after.redeem_link(c.nonce,a,hp,ap,106).unwrap(),LocalLink{human_key:k,agent_key:a,room:[3;32]});
+        assert!(matches!(after.redeem_link(c.nonce,a,hp,ap,107),Err(Error::Missing)));
     }
     #[test] fn session_expiration(){
         let mut b=SessionBook::new().unwrap(); let s=signer(17); let k=s.verifying_key().to_bytes();

@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createIdentity,recoverIdentity,signingBytes,signPost,hex} from './identity.js';
+const password='synthetic only passphrase';
+test('encrypted recovery restores the same nonextractable Ed25519 key',async()=>{
+ const {identity,backup}=await createIdentity(password);
+ assert.equal(identity.privateKey.extractable,false);
+ await assert.rejects(crypto.subtle.exportKey('jwk',identity.privateKey));
+ assert.equal(backup.version,'sanguine-recovery-v1');assert.ok(!JSON.stringify(backup).includes('"d"'));
+ const restored=await recoverIdentity(backup,password);
+ assert.deepEqual(restored.publicKey,identity.publicKey);assert.equal(restored.privateKey.extractable,false);
+ await assert.rejects(recoverIdentity(backup,'incorrect passphrase'));
+ const altered=structuredClone(backup);altered.publicKey[0]^=1;
+ await assert.rejects(recoverIdentity(altered,password));
+});
+test('canonical Rust contract bytes and signature, no private key sent',async()=>{
+ const room=Array(32).fill(7),author=Array(32).fill(11);
+ const expected=Buffer.concat([Buffer.from('sanguine-board-v1\0'),Buffer.from(room),Buffer.from(author),Buffer.from([1]),Buffer.from(author),Buffer.from(author),Buffer.from([0,4,0,0,2]),Buffer.from('é'),Buffer.from([0])]);
+ assert.equal(hex(signingBytes({room_id:room,moderator:author,writers:[author]},author,4,'é')),expected.toString('hex'));
+ const {identity}=await createIdentity(password);
+ const p={room_id:room,moderator:identity.publicKey,writers:[identity.publicKey],next_slots:{[hex(identity.publicKey)]:0}};
+ const event=await signPost(identity,p,'hello');
+ assert.deepEqual(Object.keys(event).sort(),['author','kind','seq','signature','target','text'].sort());
+ const pk=await crypto.subtle.importKey('raw',new Uint8Array(event.author),'Ed25519',false,['verify']);
+ assert.ok(await crypto.subtle.verify('Ed25519',pk,new Uint8Array(event.signature),signingBytes(p,event.author,0,event.text)));
+ assert.equal(await crypto.subtle.verify('Ed25519',pk,new Uint8Array(event.signature),signingBytes(p,event.author,0,'changed')),false);
+ assert.equal(await crypto.subtle.verify('Ed25519',pk,new Uint8Array(event.signature),signingBytes({...p,room_id:Array(32).fill(8)},event.author,0,event.text)),false);
+ await assert.rejects(signPost(identity,{...p,writers:[]},'hello'));
+ await assert.rejects(signPost(identity,{...p,next_slots:{[hex(identity.publicKey)]:null}},'hello'));
+ await assert.rejects(signPost(identity,p,'é'.repeat(257)));
+});
