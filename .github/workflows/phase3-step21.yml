@@ -1,0 +1,44 @@
+name: Phase 3 local room preview proof
+on:
+  push:
+    branches: [phase3-step21]
+permissions:
+  contents: read
+jobs:
+  rooms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Room registry HTTP tests
+        run: node --test web/room-preview.test.mjs
+      - name: Verify pinned local runtime and build contract
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/room-preview"
+          mkdir -p "$d"
+          curl --fail --location --max-time 300 -o "$d/freenet.tar.gz" https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-x86_64-unknown-linux-musl.tar.gz
+          echo "c4b7d1bda2b5fc06fc01bbea9a247c70bbf64b13c7ea44df81d557377077affc  $d/freenet.tar.gz" | sha256sum -c -
+          tar -xzf "$d/freenet.tar.gz" -C "$d"
+          binary="$(find "$d" -type f -name freenet -print -quit)"
+          test -x "$binary"
+          "$binary" --version | grep -F "1.0.0 (7907b3fce619)"
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          cargo +1.100.1 test --locked --manifest-path crates/sanguine-contract/Cargo.toml --lib
+          cargo +1.100.1 build --locked --manifest-path crates/sanguine-contract/Cargo.toml --release --target wasm32-unknown-unknown --features contract --lib
+          cargo +1.100.1 build --locked --manifest-path crates/sanguine-contract/Cargo.toml --features network-proof --bin sanguine-board-cli
+      - name: Actual two-peer isolated synthetic room proof
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/room-preview"
+          binary="$(find "$d" -type f -name freenet -print -quit)"
+          target="${CARGO_TARGET_DIR:-$PWD/crates/sanguine-contract/target}"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            export PATH="$4:/usr/bin:/bin"
+            python3 scripts/prove-network.py "$1" "$2" "$3" --rooms
+          ' bash "$binary" "$target/debug/sanguine-board-cli" "$target/wasm32-unknown-unknown/release/sanguine_contract.wasm" "$(dirname "$(command -v node)")"

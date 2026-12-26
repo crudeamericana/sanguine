@@ -45,6 +45,7 @@ def main():
     binary,cli,wasm=map(lambda a:str(pathlib.Path(a).resolve()),sys.argv[1:4])
     browser_mode=sys.argv[4:]==["--browser"]
     crypto_mode=sys.argv[4:]==["--crypto"]
+    rooms_mode=sys.argv[4:]==["--rooms"]
     supervised=sys.argv[4:]==["--supervised"]
     with tempfile.TemporaryDirectory(prefix="sanguine-proof-") as tmp, ExitStack() as stack:
         root=pathlib.Path(tmp)
@@ -93,6 +94,8 @@ def main():
         params=root/"public-params.json"
         if browser_mode:
             run("node","web/browser-proof.mjs",cli,wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=300)
+        elif rooms_mode:
+            run("node","web/room-proof.mjs",cli,wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=300)
         elif crypto_mode:
             run("node","web/crypto-proof.mjs",cli,wasm,f"127.0.0.1:{ws[0]}",f"127.0.0.1:{ws[1]}",str(params),timeout=300)
         else:
