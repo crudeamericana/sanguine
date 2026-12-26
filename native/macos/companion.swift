@@ -52,7 +52,7 @@ final class RecallPanel: NSObject {
     init(bridge:DemoBridge){
         self.bridge=bridge
         super.init()
-        window.title="Sanguine · Private recall"
+        window.title="Paradise · Private recall"
         window.isReleasedWhenClosed=false
         passphrase.placeholderString="Local vault passphrase"
         label.placeholderString="Reference label"
@@ -121,7 +121,7 @@ final class CodingPanel:NSObject {
     var last:DemoReply?,busy=false,hasProposal=false,passed=false,canUndo=false
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Sanguine · Coding workspace";window.isReleasedWhenClosed=false
+        window.title="Paradise · Coding workspace";window.isReleasedWhenClosed=false
         source.isEditable=false;source.font = .monospacedSystemFont(ofSize:11,weight:.regular)
         let sc=NSScrollView();sc.documentView=source;sc.hasVerticalScroller=true
         sc.heightAnchor.constraint(equalToConstant:230).isActive=true
@@ -161,7 +161,7 @@ final class CodingPanel:NSObject {
 
 final class CleanupPanel:NSObject {
     let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:245),styleMask:[.titled,.closable],backing:.buffered,defer:false)
-    let audit=NSButton(title:"Clean Sanguine workspace",target:nil,action:nil)
+    let audit=NSButton(title:"Clean Paradise workspace",target:nil,action:nil)
     let apply=NSButton(title:"Apply verified cleanup",target:nil,action:nil)
     let undo=NSButton(title:"Undo cleanup",target:nil,action:nil)
     let status=NSTextField(wrappingLabelWithString:"Only explicitly registered owned projects. Audit first; no changes without approval.")
@@ -169,7 +169,7 @@ final class CleanupPanel:NSObject {
     var last:DemoReply?,busy=false,ready=false,applied=false
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Sanguine · Cleanup";window.isReleasedWhenClosed=false
+        window.title="Paradise · Cleanup";window.isReleasedWhenClosed=false
         audit.target=self;audit.action=#selector(scan)
         apply.target=self;apply.action=#selector(accept)
         undo.target=self;undo.action=#selector(revert)
@@ -216,7 +216,7 @@ final class Companion: NSObject {
         chat = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 420,height: 350),
                        styleMask: [.titled,.closable], backing: .buffered,defer: false)
         super.init()
-        window.title = "Sanguine companion"
+        window.title = "Paradise companion"
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
         window.isFloatingPanel = false
@@ -226,7 +226,7 @@ final class Companion: NSObject {
         symbol?.isTemplate = true
         open.image = symbol
         open.imagePosition = .imageAbove
-        open.contentTintColor = .systemRed
+        open.contentTintColor = NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
         open.bezelStyle = .rounded
         open.target = self; open.action = #selector(showChat)
         open.setAccessibilityLabel("Talk to your agent")
@@ -239,7 +239,7 @@ final class Companion: NSObject {
         stack.edgeInsets = NSEdgeInsets(top: 14,left: 16,bottom: 14,right: 16)
         window.contentView = stack
 
-        chat.title = "Sanguine · Agent"
+        chat.title = "Paradise · Agent"
         chat.isReleasedWhenClosed = false
         chat.hidesOnDeactivate = false
         status.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -302,25 +302,46 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
+let demoNormal = args.count == 3 && args[0] == "--local-demo"
 let recallMode = args.count == 4 && args[0] == "--recall-smoke"
+let recallNormal = args.count == 4 && args[0] == "--private-recall"
 let codingMode = args.count == 6 && args[0] == "--coding-smoke"
+let codingNormal = args.count == 6 && args[0] == "--coding-demo"
 let cleanupMode = args.count == 7 && args[0] == "--cleanup-smoke"
+let cleanupNormal = args.count == 7 && args[0] == "--cleanup-demo"
 let bridge: DemoBridge?
-if demoMode {
+if demoMode || demoNormal {
     do { bridge = try DemoBridge(executable:args[1],script:args[2]) } catch { exit(2) }
 } else { bridge=nil }
 let companion = Companion(bridge:bridge)
 let menu = NSMenu()
 let root = NSMenuItem()
-let actions = NSMenu(title: "Sanguine")
+let actions = NSMenu(title: "Paradise")
 actions.addItem(withTitle: "Show companion", action: #selector(Companion.showCompanion), keyEquivalent: "").target = companion
 actions.addItem(withTitle: "Quit", action: #selector(Companion.quit), keyEquivalent: "q").target = companion
 root.submenu = actions
 menu.addItem(root)
 app.mainMenu = menu
-companion.showCompanion()
+if !recallNormal && !codingNormal && !cleanupNormal { companion.showCompanion() }
 app.activate(ignoringOtherApps: true)
-if cleanupMode {
+final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
+}
+let panelDelegate=PanelApplicationDelegate()
+if recallNormal || codingNormal || cleanupNormal { app.delegate=panelDelegate }
+if cleanupNormal {
+    let b:DemoBridge
+    do{b=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(2)}
+    let p=CleanupPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()
+} else if codingNormal {
+    let b:DemoBridge
+    do{b=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...5]))}catch{exit(2)}
+    let p=CodingPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()
+} else if recallNormal {
+    let b:DemoBridge
+    do{b=try DemoBridge(executable:args[1],script:args[2],extra:[args[3]])}catch{exit(2)}
+    let p=RecallPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()
+} else if cleanupMode {
     let cb:DemoBridge
     do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(40)}
     let p=CleanupPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)

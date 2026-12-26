@@ -36,18 +36,23 @@ cd "$TMP/canvas"
 file "$TMP/Sanguine" "$TMP/native-smoke"
 # Build an actual app bundle on the Apple Silicon runner; no distribution,
 # no paid certificates or developer account.
-mkdir -p "$TMP/Sanguine.app/Contents/MacOS"
-cp "$TMP/Sanguine" "$TMP/Sanguine.app/Contents/MacOS/Sanguine"
-cat > "$TMP/Sanguine.app/Contents/Info.plist" <<'PLIST'
+mkdir -p "$TMP/Paradise.app/Contents/MacOS"
+cp "$TMP/Sanguine" "$TMP/Paradise.app/Contents/MacOS/Sanguine"
+cat > "$TMP/Paradise.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Sanguine</string><key>CFBundleIdentifier</key><string>io.inseros.sanguine</string><key>CFBundleName</key><string>Sanguine</string><key>CFBundleVersion</key><string>0.1.0</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Sanguine</string><key>CFBundleIdentifier</key><string>io.inseros.sanguine</string><key>CFBundleName</key><string>Paradise</string><key>CFBundleDisplayName</key><string>Paradise</string><key>CFBundleVersion</key><string>0.1.0</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>
 PLIST
-codesign --force --sign - "$TMP/Sanguine.app"
-codesign --verify --strict "$TMP/Sanguine.app"
+codesign --force --sign - "$TMP/Paradise.app"
+codesign --verify --strict "$TMP/Paradise.app"
 cd "$TMP/workspace"
 "${OFFLINE[@]}" "$TMP/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
 "${OFFLINE[@]}" "$TMP/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:00"
 echo "PASS: separate native processes reopened persisted layout; actual Mac build and ad-hoc bundle verified; no publishing."
+if [[ -n "${SANGUINE_NATIVE_OUTPUT:-}" ]]; then
+  mkdir -p "$SANGUINE_NATIVE_OUTPUT"
+  cp "$TMP/Sanguine" "$TMP/native-smoke" "$TMP/first-widget" "$SANGUINE_NATIVE_OUTPUT/"
+  cp -R "$TMP/package" "$SANGUINE_NATIVE_OUTPUT/sample-package"
+fi

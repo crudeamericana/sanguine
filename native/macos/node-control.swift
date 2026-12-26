@@ -62,7 +62,7 @@ final class NodePanel: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 460,height: 220),
                            styleMask: [.titled,.closable], backing: .buffered, defer: false)
         super.init()
-        window.title = "Sanguine · Local node"
+        window.title = "Paradise · Local node"
         window.isReleasedWhenClosed = false
         window.delegate = self
         let title = NSTextField(labelWithString: "Your device. Your choice.")

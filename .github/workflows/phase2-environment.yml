@@ -45,7 +45,7 @@ jobs:
           BLOOD_BIN="$RUNNER_TEMP/blood/blood" bash tools/blood/prove-widget.sh
   native-macos:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -68,7 +68,7 @@ jobs:
           ./blood --version
       - name: Actual native canvas with approved Blood widget and persisted layout
         shell: bash
-        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" bash native/macos/prove-native.sh
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-native.sh
       - name: Verify opt-in local Freenet node on Apple Silicon
         shell: bash
         run: |
@@ -90,4 +90,7 @@ jobs:
         run: FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash native/macos/prove-node-ui.sh
       - name: Optional native companion controls
         shell: bash
-        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" bash native/macos/prove-companion.sh
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-companion.sh
+      - name: Integrated internal Apple Silicon beta package
+        shell: bash
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-beta.sh

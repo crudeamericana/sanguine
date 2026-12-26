@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+: "${BLOOD_BIN:?verified Blood 0.0.23 runtime}"
+: "${FREENET_BINARY:?verified Freenet v1.0.0 runtime}"
+: "${SANGUINE_NATIVE_OUTPUT:?verified native build output}"
+test "$(uname -m)" = arm64
+TMP="$(mktemp -d)"
+MOUNT="$TMP/mount";mkdir "$MOUNT"
+trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
+APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
+cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
+cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,companion,first-widget} "$RES/bin/"
+cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
+cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
+for d in vendor packages scripts examples tools native; do mkdir -p "$RES/$d"; done
+cp -R "$ROOT/vendor/blood" "$RES/vendor/"
+cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup} "$RES/packages/"
+cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
+cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
+mkdir -p "$RES/native/macos" "$RES/tools/blood"
+cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
+cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
+cp "$ROOT/AGENTS.md" "$RES/"
+cat > "$RES/agent-manifest.json" <<'JSON'
+{"protocol":"sanguine-agent-onboarding-v1","instructions":"AGENTS.md","blood":{"version":"0.0.23","compiler":"bin/blood","manual":"vendor/blood/0.0.23","hashManifest":"vendor/blood/0.0.23/manifest.json"},"example":"examples/first-blood-widget","permissions":"No ambient filesystem, network, execution or secret authority. Explicit host approval required."}
+JSON
+cd "$TMP/downloads"
+curl -fLsS --max-time 180 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz -o node.tar.gz
+echo 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14  node.tar.gz' | shasum -a 256 -c -
+tar -xzf node.tar.gz node-v24.24.0-darwin-arm64/bin/node node-v24.24.0-darwin-arm64/LICENSE
+cp node-v24.24.0-darwin-arm64/bin/node "$RES/bin/node"
+cp node-v24.24.0-darwin-arm64/LICENSE "$RES/NODE-LICENSE"
+curl -fLsS --max-time 180 'https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-install_only.tar.gz' -o python.tar.gz
+echo '137a78fae17e63f1e099bb4efb721bcdd71325ad56bb2d548611a641e794f26f  python.tar.gz' | shasum -a 256 -c -
+python3 -c 'import tarfile; t=tarfile.open("python.tar.gz"); t.extractall(".",filter="data"); t.close()'
+mv python "$RES/python"
+curl -fLsS --max-time 60 'https://raw.githubusercontent.com/freenet/freenet-core/7907b3fce6199ba730b3f6558a6d8de9dae454c9/LICENSE.md' -o "$RES/FREENET-LICENSE.md"
+cat > "$RES/RUNTIME-NOTICES.txt" <<'NOTICES'
+PARADISE / written in blood. — Internal local beta (not publicly distributed).
+Blood 0.0.23: https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af (MIT license in vendor/blood/0.0.23).
+Freenet 1.0.0: https://github.com/freenet/freenet-core/tree/7907b3fce6199ba730b3f6558a6d8de9dae454c9 (AGPLv3, separate unmodified runtime; source and notices required before distribution).
+Node 24.24.0: https://nodejs.org/en/blog/release/v24.24.0/ (license included).
+CPython 3.13.18: https://github.com/astral-sh/python-build-standalone/releases/tag/20261211 (portable runtime and bundled notices).
+No developer notarization, deployment or public release.
+NOTICES
+"$RES/bin/node" --version
+"$RES/python/bin/python3" --version
+"$RES/bin/blood" --version
+"$RES/bin/freenet" --version
+node --input-type=module - "$ROOT" "$RES/cleanup-seed.blood" <<'JS'
+import fs from "node:fs";import path from "node:path";import {pathToFileURL} from "node:url";
+const {FIXTURE_DUPLICATE}=await import(pathToFileURL(path.join(process.argv[2],"packages/global-cleanup/cleanup.mjs")));
+fs.writeFileSync(process.argv[3],fs.readFileSync(path.join(process.argv[2],"examples/first-blood-widget/main.blood"),"utf8")+FIXTURE_DUPLICATE);
+JS
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Paradise</string><key>CFBundleIdentifier</key><string>io.inseros.sanguine</string><key>CFBundleName</key><string>Paradise</string><key>CFBundleDisplayName</key><string>Paradise</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>
+PLIST
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+hdiutil create -quiet -fs HFS+ -format UDZO -volname Paradise -srcfolder "$TMP/build" "$TMP/Paradise.dmg"
+shasum -a 256 "$TMP/Paradise.dmg"
+hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -mountpoint "$MOUNT" -quiet
+ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
+hdiutil detach "$MOUNT" -quiet
+INST="$TMP/install/Paradise.app";R="$INST/Contents/Resources"
+codesign --verify --deep --strict "$INST"
+STATE="$TMP/user-state";mkdir -m 700 "$STATE";STATE="$(cd "$STATE" && pwd -P)"
+OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
+"${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"
+cd "$STATE/workspace"
+"${OFFLINE[@]}" "$R/bin/native-smoke"
+test "$(cat layout.txt)" = "sanguine-layout-v1:11"
+"${OFFLINE[@]}" "$R/bin/first-widget" | grep -F 'Sample checklist: 3/4 ready'
+cd "$R";"${OFFLINE[@]}" "$R/bin/node" tools/blood/verify-manual.mjs
+"${OFFLINE[@]}" "$R/bin/companion" --demo-smoke "$R/bin/node" "$R/packages/agent-host/demo-bridge.mjs"
+mkdir -m 700 "$STATE/recall"
+"${OFFLINE[@]}" "$R/bin/companion" --recall-smoke "$R/bin/node" "$R/packages/recall/native-bridge.mjs" "$STATE/recall"
+mkdir -m 700 "$STATE/node"
+PORTS="$("$R/bin/node" "$R/native/macos/bootstrap-local.mjs" "$STATE/node")"
+WS="$( "$R/bin/node" -e 'console.log(JSON.parse(process.argv[1]).ws)' "$PORTS")"
+UDP="$( "$R/bin/node" -e 'console.log(JSON.parse(process.argv[1]).port)' "$PORTS")"
+"$R/bin/node-control" "$R/python/bin/python3" "$R/scripts/native_node_control.py" "$R/bin/freenet" "$STATE/node" "$WS" "$UDP" --smoke
+mkdir -m 700 "$STATE/code" "$STATE/cleanup-seeded" "$STATE/cleanup-clean"
+cp "$R/examples/first-blood-widget/"{main.blood,package.blood} "$STATE/code/"
+cp "$R/examples/first-blood-widget/"{main.blood,package.blood} "$STATE/cleanup-seeded/"
+cp "$R/examples/first-blood-widget/"{main.blood,package.blood} "$STATE/cleanup-clean/"
+cp "$R/cleanup-seed.blood" "$STATE/cleanup-seeded/main.blood"
+"${OFFLINE[@]}" "$R/bin/companion" --coding-smoke "$R/bin/node" "$R/packages/coding-workspace/native-bridge.mjs" "$STATE/code" "$R/bin/blood" "$R/examples/first-blood-widget/main.blood"
+cmp "$STATE/code/main.blood" "$R/examples/first-blood-widget/main.blood"
+"${OFFLINE[@]}" "$R/bin/companion" --cleanup-smoke "$R/bin/node" "$R/packages/global-cleanup/native-bridge.mjs" "$STATE/cleanup-seeded" "$STATE/cleanup-clean" "$R/bin/blood" "$R/examples/first-blood-widget/main.blood"
+cmp "$STATE/cleanup-seeded/main.blood" "$R/cleanup-seed.blood"
+cmp "$STATE/cleanup-clean/main.blood" "$R/examples/first-blood-widget/main.blood"
+# Reinstall relocated bundle with incremented build number, same source/data schema.
+mkdir "$TMP/upgrade";ditto "$INST" "$TMP/upgrade/Paradise.app"
+UP="$TMP/upgrade/Paradise.app"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 2' "$UP/Contents/Info.plist"
+codesign --force --deep --sign - "$UP";codesign --verify --deep --strict "$UP"
+"${OFFLINE[@]}" "$UP/Contents/MacOS/Paradise" --package-smoke "$STATE"
+test "$(cat "$STATE/workspace/layout.txt")" = "sanguine-layout-v1:11"
+test "$(cat "$STATE/workspace/approved-widget.txt")" = "Sample checklist: 3/4 ready"
+echo "PASS: real mounted and relocated ad-hoc DMG, bundled runtimes/manual, installed native workspace, local node/companion/recall, same-schema reinstall retained exact workspace state; no publication."

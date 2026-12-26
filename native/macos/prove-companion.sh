@@ -28,3 +28,7 @@ cp "$TMP/cleanup-seeded/main.blood" "$TMP/seeded-original.blood"
 sandbox-exec -p '(version 1) (allow default) (deny network*)' "$TMP/companion" --cleanup-smoke "$(command -v node)" "$ROOT/packages/global-cleanup/native-bridge.mjs" "$(cd "$TMP/cleanup-seeded" && pwd -P)" "$(cd "$TMP/cleanup-clean" && pwd -P)" "$BLOOD_BIN" "$ROOT/examples/first-blood-widget/main.blood"
 cmp "$TMP/cleanup-seeded/main.blood" "$TMP/seeded-original.blood"
 cmp "$TMP/cleanup-clean/main.blood" "$ROOT/examples/first-blood-widget/main.blood"
+if [[ -n "${SANGUINE_NATIVE_OUTPUT:-}" ]]; then
+  mkdir -p "$SANGUINE_NATIVE_OUTPUT"
+  cp "$TMP/companion" "$SANGUINE_NATIVE_OUTPUT/"
+fi
