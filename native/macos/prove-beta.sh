@@ -15,6 +15,12 @@ swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,companion,first-widget} "$RES/bin/"
 cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
+BLOOD_HOME="$(cd "$(dirname "$BLOOD_BIN")" && pwd)"
+# The upstream compiler distribution needs its adjacent standard store and share tree.
+cp "$BLOOD_HOME/blood-dev" "$RES/bin/blood-dev"
+cp -R "$BLOOD_HOME/std-store" "$BLOOD_HOME/share" "$RES/bin/"
+mkdir "$RES/blood-notices"
+cp "$BLOOD_HOME/"{LICENSE,README.md,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$RES/blood-notices/"
 cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
 for d in vendor packages scripts examples tools native; do mkdir -p "$RES/$d"; done
 cp -R "$ROOT/vendor/blood" "$RES/vendor/"
@@ -79,6 +85,7 @@ cd "$STATE/workspace"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
 "${OFFLINE[@]}" "$R/bin/first-widget" | grep -F 'Sample checklist: 3/4 ready'
 cd "$R";"${OFFLINE[@]}" "$R/bin/node" tools/blood/verify-manual.mjs
+"${OFFLINE[@]}" "$R/bin/blood" guide >/dev/null
 "${OFFLINE[@]}" "$R/bin/companion" --demo-smoke "$R/bin/node" "$R/packages/agent-host/demo-bridge.mjs"
 mkdir -m 700 "$STATE/recall"
 "${OFFLINE[@]}" "$R/bin/companion" --recall-smoke "$R/bin/node" "$R/packages/recall/native-bridge.mjs" "$STATE/recall"

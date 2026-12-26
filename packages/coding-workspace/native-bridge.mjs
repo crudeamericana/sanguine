@@ -9,8 +9,10 @@ const original=fs.readFileSync(baselinePath,"utf8");
 const good=original.replace("widget([true, false, true, true])","widget([true, true, true, true])");
 const bad=original.replace("count_ready([true, false, true]) == 2","count_ready([true, false, true]) == 999");
 if(good===original||bad===original)throw new Error("fixture mismatch");
+let diagnostic="";
 function run(program,args,stage){
  const r=spawnSync(program,args,{cwd:stage,env:{PATH:process.env.PATH,HOME:directory,BLOOD_OFFLINE:"1",BLOOD_TOOLCHAIN_AUTO:"0",BLOOD_NO_VERDICT_CACHE:"1",BLOOD_CC:process.env.BLOOD_CC||"/usr/bin/clang"},timeout:60000,maxBuffer:1024*1024,encoding:"utf8"});
+ if(r.status!==0)diagnostic=(args.join(" ")||"widget output")+": "+(r.error?.code||r.signal||r.status)+" "+String(r.stderr||r.stdout||"").replace(/\s+/g," ").slice(0,700);
  return {ok:r.status===0,stdout:r.stdout||""};
 }
 const w=new CodingWorkspace(directory,async({stage,source})=>{
@@ -33,7 +35,7 @@ for await(const line of readline.createInterface({input:process.stdin,crlfDelay:
    const p=w.proposal({name:"main.blood",source:m.bad===true?bad:good},{approved:true});digest=p.digest;
    reply(true,m.bad===true?"- assert count_ready([true, false, true]) == 2\n+ assert count_ready([true, false, true]) == 999":"- widget([true, false, true, true])\n+ widget([true, true, true, true])");
   }else if(m.kind==="verify"){
-   const p=await w.verify({approved:true});reply(p.passed,p.passed?"Blood test/check/lint/build and output passed":"Verification failed; original untouched");
+   diagnostic="";const p=await w.verify({approved:true});reply(p.passed,p.passed?"Blood test/check/lint/build and output passed":"Verification failed; original untouched"+(diagnostic?": "+diagnostic:""));
   }else if(m.kind==="apply"){const source=w.apply(digest,{approved:true});reply(true,source)}
   else if(m.kind==="undo"){const source=w.undo({approved:true});reply(true,source)}
   else if(m.kind==="cancel"){w.cancel();digest=null;reply(true,"Proposal canceled")}

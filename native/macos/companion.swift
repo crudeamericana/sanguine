@@ -363,7 +363,7 @@ if cleanupNormal {
     p.verify.performClick(nil);guard wait({p.last?.ok == false && !p.busy}),!p.apply.isEnabled,p.source.string==original else{exit(33)}
     p.cancel.performClick(nil);guard wait({!p.hasProposal && !p.busy}) else{exit(34)}
     p.propose.performClick(nil);guard wait({p.hasProposal && !p.busy}),p.diff.stringValue.contains("+ widget") else{exit(35)}
-    p.verify.performClick(nil);guard wait({p.passed && !p.busy}),p.apply.isEnabled,p.source.string==original else{exit(36)}
+    p.verify.performClick(nil);guard wait({p.last != nil && !p.busy}),p.passed,p.apply.isEnabled,p.source.string==original else{print("Coding verification failed: "+(p.last?.text ?? "no response"));exit(36)}
     p.apply.performClick(nil);guard wait({p.canUndo && !p.busy}),p.source.string.contains("widget([true, true, true, true])") else{exit(37)}
     p.undo.performClick(nil);guard wait({!p.canUndo && !p.busy}),p.source.string==original else{exit(38)}
     print("PASS: actual native coding workspace source/diff, isolated failing and passing Blood checks, explicit apply, exact undo.")
