@@ -84,3 +84,6 @@ jobs:
       - name: Trusted native node controls
         shell: bash
         run: FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash native/macos/prove-node-ui.sh
+      - name: Optional native companion controls
+        shell: bash
+        run: bash native/macos/prove-companion.sh
