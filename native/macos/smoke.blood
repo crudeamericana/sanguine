@@ -1,0 +1,34 @@
+namespace sanguine_desktop.smoke
+
+// Real native window + actual toolkit event routes, with synthetic approved
+// projection and workspace. No OS-wide input injection or accessibility grant.
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost } {
+        let .Some(initial) = sanguine_desktop.load_layout()? else { return 3u8 }
+        let widget = sanguine_desktop.load_widget()?
+        if widget.trim() != "Sample checklist: 3/4 ready" { return 4u8 }
+        let state = sanguine_desktop.Workspace { layout: initial, widget_text: move widget }
+        let sh = ui.Window.open(720.0, 450.0, "Sanguine native smoke", .Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        let w = ui.Scene.open<sanguine_desktop.Msg>(128, 720.0, 450.0)
+        let t = ui.OutlineText {}
+        let kind = w.step_with(state, mut sh, t, sanguine_desktop.draw)
+        let _ = sh.present(mut w, kind, false)
+        let toolbar = ui.key("root").child("toolbar")
+        let swap = toolbar.child("reorder")
+        let resize = toolbar.child("resize")
+        if !(w.a11y.node(swap) is .Some) || !(w.a11y.node(resize) is .Some) { return 5u8 }
+        w.input_with(mut state, .Activate { id: swap }, sanguine_desktop.draw, sanguine_desktop.on)
+        w.input_with(mut state, .Activate { id: resize }, sanguine_desktop.draw, sanguine_desktop.on)
+        let updated = w.step_with(state, mut sh, t, sanguine_desktop.draw)
+        let _ = sh.present(mut w, updated, false)
+        if state.layout.swapped == initial.swapped || state.layout.expanded == initial.expanded { return 6u8 }
+        sanguine_desktop.save_layout(state.layout)?
+        let loaded = sanguine_desktop.load_layout()?
+        let .Some(next) = loaded else { return 8u8 }
+        if next != state.layout { return 9u8 }
+        std.sys.Stdio.write_out("PASS: native AppKit/Metal window opened, accessible controls routed, panels reordered/resized, durable layout reloaded.\n")?
+        0u8
+    }
+}

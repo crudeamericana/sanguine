@@ -1,0 +1,13 @@
+namespace sanguine_desktop.tests
+
+test "layout transitions and exact serialization" {
+    let s = sanguine_desktop.Layout {}
+    sanguine_desktop.apply(mut s, .Reorder)
+    sanguine_desktop.apply(mut s, .Resize)
+    assert s.swapped && s.expanded
+    assert sanguine_desktop.encode_layout(s) == "sanguine-layout-v1:11\n"
+    assert sanguine_desktop.decode_layout(sanguine_desktop.encode_layout(s)) == .Some(s)
+    assert sanguine_desktop.decode_layout("bad") is .None
+    sanguine_desktop.apply(mut s, .Reset)
+    assert !s.swapped && !s.expanded
+}

@@ -1,0 +1,116 @@
+namespace sanguine_desktop
+
+@derive(Copy, Eq) pub enum Msg { Reorder, Resize, Reset, Quit }
+@derive(Copy, Eq) pub struct Layout { pub swapped: bool = false, pub expanded: bool = false }
+
+pub struct Workspace {
+    pub layout: Layout = Layout {},
+    pub widget_text: str = "No approved widget installed",
+}
+
+pub fn encode_layout(layout: Layout) -> str {
+    if layout.swapped {
+        if layout.expanded { "sanguine-layout-v1:11\n" } else { "sanguine-layout-v1:10\n" }
+    } else {
+        if layout.expanded { "sanguine-layout-v1:01\n" } else { "sanguine-layout-v1:00\n" }
+    }
+}
+
+pub fn decode_layout(s: str) -> Option<Layout> {
+    if s == "sanguine-layout-v1:00\n" { return .Some(Layout {}) }
+    if s == "sanguine-layout-v1:01\n" { return .Some(Layout { expanded: true }) }
+    if s == "sanguine-layout-v1:10\n" { return .Some(Layout { swapped: true }) }
+    if s == "sanguine-layout-v1:11\n" { return .Some(Layout { swapped: true, expanded: true }) }
+    .None
+}
+
+pub fn load_layout() -> Option<Layout> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("layout.txt")? { return .Some(Layout {}) }
+    let stat = std.sys.Fs.stat("layout.txt")?
+    if !(stat.kind is .File) || stat.len > 64 { return .None }
+    decode_layout(std.sys.Fs.read_text("layout.txt")?)
+}
+
+pub fn save_layout(layout: Layout) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("layout.txt")? {
+        let st = std.sys.Fs.stat("layout.txt")?
+        if !(st.kind is .File) { fail std.sys.io(std.sys.IoKind.Denied, "layout.txt") }
+    }
+    std.sys.write_text("layout.txt", encode_layout(layout))?
+}
+
+pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("approved-widget.txt")? { return "No approved widget installed" }
+    let st = std.sys.Fs.stat("approved-widget.txt")?
+    if !(st.kind is .File) || st.len > 1024 { return "Approved projection unavailable" }
+    std.sys.Fs.read_text("approved-widget.txt")?
+}
+
+pub fn apply(mut state: Layout, msg: Msg) {
+    match msg {
+        .Reorder => { state.swapped = !state.swapped }
+        .Resize => { state.expanded = !state.expanded }
+        .Reset => { state = Layout {} }
+        .Quit => {}
+    }
+}
+
+fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32) {
+    let t = ui.Theme.dark()
+    let surface = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 16.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(210.0), gap: 14.0, style: surface, pad: ui.Insets.all(18.0) }) { mut v =>
+        v.text("title", title, head)
+        v.text("value", value, ui.StyleId.none())
+    }
+}
+
+pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let base = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let heading = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_SEMIBOLD) })
+    let secondary = v.style(ui.Style { color: .Some(t.muted) })
+    let width: f32 = if s.layout.expanded { 360.0 } else { 240.0 }
+    v.col("root", ui.Box { h: .Fill, gap: 18.0, style: base }) { mut v =>
+        v.text("heading", "Sanguine", heading)
+        v.text("subtitle", "Your workspace. Local and yours.", secondary)
+        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("reorder", "Swap panels", .Reorder)
+            v.button("resize", if s.layout.expanded { "Compact widget" } else { "Expand widget" }, .Resize)
+            v.button("reset", "Reset layout", .Reset)
+            v.button("quit", "Save and close", .Quit)
+        }
+        v.row("canvas", ui.Box { gap: 16.0 }) { mut v =>
+            if s.layout.swapped {
+                panel(mut v, "status", "Workspace", "Offline ready", 220.0)
+                panel(mut v, "widget", "Approved widget", s.widget_text, width)
+            } else {
+                panel(mut v, "widget", "Approved widget", s.widget_text, width)
+                panel(mut v, "status", "Workspace", "Offline ready", 220.0)
+            }
+        }
+        v.text("note", "Reorder and resize with the buttons. Layout is saved when you close.", secondary)
+    }
+}
+
+pub fn on(mut s: Workspace, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    apply(mut s.layout, msg)
+    if msg is .Quit { cmds.quit() }
+    move cmds
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost } {
+        let layout = load_layout()?
+        let .Some(layout) = layout else { return 3u8 }
+        let widget = load_widget()?
+        let state = Workspace { layout: layout, widget_text: move widget }
+        let sh = ui.Window.open(720.0, 450.0, "Sanguine", .Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        let scene = ui.Scene.open<Msg>(128, 720.0, 450.0)
+        sh.run_with(mut scene, mut state, 16u64, draw, on)
+        save_layout(state.layout)?
+        0u8
+    }
+}
