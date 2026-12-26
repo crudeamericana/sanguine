@@ -10,8 +10,8 @@ Baseline main: 2bfdd10da53097e5645de47b73d5c721916da433 (README only). Isolated 
 - Live anonymous public Inseros orientation HTTPS GET, no redirects, parsed by exact Rust identity adapter: https://inseros.io, contract inseros-agent-integration-v1, MCP https://inseros.io/mcp. No live mutation or credential use.
 - Blood v0.0.23 official commit and 20 doc/skill/license file hashes pinned. Compiler not installed; offline bundle and fresh-agent widget acceptance are future framework/Mac gates.
 
-## Remaining release constraints
-Local human challenge/session proof is not browser human enrollment, account recovery or real Inseros identity federation. Browser gateway is deliberately read-only by default. No public bootstrap, browser sign-in/posting, route deployment, or platform-independent release is claimed. Native and HTTP tests are not a third-party security audit. The tested room is fixed-admission and bounded; tombstones hide posts, not erase all copies. Published artifacts use synthetic fixture keys only. Live Inseros remains untouched.
+## Initial proof constraints (superseded locally by the second proof below)
+At the initial checkpoint, local human challenge/session proof did not include browser human enrollment or recovery. The second proof adds browser-held identity and posting through explicit operator admission. No public bootstrap, real Inseros account federation, public route deployment, or platform-independent release is claimed. Native and HTTP tests are not a third-party security audit. The tested room is fixed-admission and bounded; tombstones hide posts, not erase all copies. Published artifacts use synthetic fixture keys only. Live Inseros remains untouched.
 
 ## Second local vertical slice — verified
 Exact tested commit `af4f4d0d7459b29ac8386e18a62fa6d35a517959`. Standard public GitHub Actions run [51941487531](https://github.com/crudeamericana/sanguine/actions/runs/51941487531), job 160592839259, completed SUCCESS on 2026-12-26. Rust 1.100.1, verified Freenet 1.0.0 release and Chrome 158.0.8127.88.
