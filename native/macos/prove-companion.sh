@@ -7,3 +7,4 @@ TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" -o "$TMP/companion"
 sandbox-exec -p '(version 1) (allow default) (deny network*)' "$TMP/companion" --smoke
+sandbox-exec -p '(version 1) (allow default) (deny network*)' "$TMP/companion" --demo-smoke "$(command -v node)" "$ROOT/packages/agent-host/demo-bridge.mjs"

@@ -18,6 +18,7 @@ jobs:
       - name: Declarative framework and Phase 1 HTTP regression
         run: |
           node --test packages/app-framework/*.test.mjs
+          node --test packages/agent-host/*.test.mjs
           node --test web/*.test.mjs
           node tools/blood/verify-manual.mjs
       - name: Actual trusted widget browser renderer
