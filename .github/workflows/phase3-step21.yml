@@ -12,6 +12,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
       - name: Room registry HTTP tests
         run: node --test web/room-preview.test.mjs
       - name: Verify pinned local runtime and build contract
@@ -21,8 +24,9 @@ jobs:
           mkdir -p "$d"
           curl --fail --location --max-time 300 -o "$d/freenet.tar.gz" https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-x86_64-unknown-linux-musl.tar.gz
           echo "c4b7d1bda2b5fc06fc01bbea9a247c70bbf64b13c7ea44df81d557377077affc  $d/freenet.tar.gz" | sha256sum -c -
-          tar -xzf "$d/freenet.tar.gz" -C "$d"
-          binary="$(find "$d" -type f -name freenet -print -quit)"
+          tar -xzf "$d/freenet.tar.gz" -C "$d" freenet
+          binary="$d/freenet"
+          chmod +x "$binary"
           test -x "$binary"
           "$binary" --version | grep -F "1.0.0 (7907b3fce619)"
           rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
