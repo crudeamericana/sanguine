@@ -1,0 +1,29 @@
+name: Phase 3 browser staging proof
+on:
+  push:
+    branches: [phase3-step20]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare pinned browser harness
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/preview" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+      - name: Actual synthetic browser preview in isolated network namespace
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            export NODE_PATH="$1/node_modules"
+            "$2" packages/browser-host/prove.mjs "$3"
+          ' bash "$RUNNER_TEMP/preview" "$(command -v node)" "$(command -v google-chrome)"
