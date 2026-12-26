@@ -44,6 +44,7 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     let install=NSButton(title:"Approve local install",target:nil,action:nil)
     let fork=NSButton(title:"Save unsigned fork draft",target:nil,action:nil)
     let media=NSButton(title:"Import owned video",target:nil,action:nil)
+    let reopen=NSButton(title:"Reopen retained video",target:nil,action:nil)
     let remove=NSButton(title:"Remove local cached video",target:nil,action:nil)
     let browser=NSButton(title:"Start isolated browser preview",target:nil,action:nil)
     let read=NSButton(title:"Read preview",target:nil,action:nil)
@@ -56,19 +57,19 @@ final class ToolPanel:NSObject,NSWindowDelegate {
         self.bridge=bridge;self.root=root;super.init()
         window.title="Paradise · Workspace tools";window.delegate=self
         search.placeholderString="Find community tools";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title"
-        for (b,a) in [(catalog,#selector(importCatalog)),(find,#selector(searchCatalog)),(inspect,#selector(inspectPublication)),(install,#selector(installPublication)),(fork,#selector(forkPublication)),(media,#selector(importMedia)),(remove,#selector(removeMedia)),(browser,#selector(startBrowser)),(read,#selector(readBrowser)),(details,#selector(openDetails)),(stop,#selector(stopBrowser))]{b.target=self;b.action=a}
+        for (b,a) in [(catalog,#selector(importCatalog)),(find,#selector(searchCatalog)),(inspect,#selector(inspectPublication)),(install,#selector(installPublication)),(fork,#selector(forkPublication)),(media,#selector(importMedia)),(reopen,#selector(reopenMedia)),(remove,#selector(removeMedia)),(browser,#selector(startBrowser)),(read,#selector(readBrowser)),(details,#selector(openDetails)),(stop,#selector(stopBrowser))]{b.target=self;b.action=a}
         output.isEditable=false;output.isSelectable=true
         let scroll=NSScrollView();scroll.documentView=output;scroll.hasVerticalScroller=true;scroll.heightAnchor.constraint(equalToConstant:155).isActive=true;scroll.widthAnchor.constraint(greaterThanOrEqualToConstant:610).isActive=true
         player.controlsStyle = .inline;player.heightAnchor.constraint(equalToConstant:170).isActive=true;player.widthAnchor.constraint(greaterThanOrEqualToConstant:610).isActive=true
         func line(_ views:[NSView])->NSStackView{let s=NSStackView(views:views);s.orientation = .horizontal;s.spacing=8;return s}
-        let stack=NSStackView(views:[NSTextField(labelWithString:"BLOOD WATCH · DISCOVERY ONLY"),line([catalog,search,find]),line([inspect,install]),line([forkID,forkTitle,fork]),scroll,NSTextField(labelWithString:"LOCAL MEDIA · NO SHARING"),line([media,remove]),player,NSTextField(labelWithString:"BROWSER · LOCAL PREVIEW ONLY"),line([browser,read,details,stop]),status])
+        let stack=NSStackView(views:[NSTextField(labelWithString:"BLOOD WATCH · DISCOVERY ONLY"),line([catalog,search,find]),line([inspect,install]),line([forkID,forkTitle,fork]),scroll,NSTextField(labelWithString:"LOCAL MEDIA · NO SHARING"),line([media,reopen,remove]),player,NSTextField(labelWithString:"BROWSER · LOCAL PREVIEW ONLY"),line([browser,read,details,stop]),status])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8;stack.edgeInsets=NSEdgeInsets(top:12,left:16,bottom:12,right:16)
         window.contentView=stack;window.center();refresh()
     }
     func refresh(){
         catalog.isEnabled = !busy;find.isEnabled = !busy && hasCatalog;search.isEnabled=find.isEnabled
         inspect.isEnabled = !busy;install.isEnabled = !busy && hasPublication;fork.isEnabled=install.isEnabled;forkID.isEnabled=fork.isEnabled;forkTitle.isEnabled=fork.isEnabled
-        media.isEnabled = !busy && !hasVideo;remove.isEnabled = !busy && hasVideo
+        media.isEnabled = !busy && !hasVideo;reopen.isEnabled = !busy && hasVideo;remove.isEnabled = !busy && hasVideo
         browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
@@ -98,12 +99,14 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     func confirmedInstall(){request(["kind":"publication-install","licenseReviewed":true]){r in if r.ok{self.hasPublication=false};self.output.string=r.text}}
     @objc func installPublication(){if confirm("Install this exact local declaration?","Review the signature, attribution, license and capabilities displayed above. No code runs; resource-bearing imports are refused."){confirmedInstall()}}
     @objc func forkPublication(){if confirm("Save a new local fork draft?","Retains ancestry and license. It will not install, execute or publish."){request(["kind":"publication-fork","licenseReviewed":true,"id":forkID.stringValue,"title":forkTitle.stringValue]){r in self.output.string=r.text}}}
-    func mediaPath(_ path:String){request(["kind":"media-import","path":path,"rightsConfirmed":true]){r in
+    func presentMedia(_ r:ToolReply){
         guard r.ok else{return};let u=URL(fileURLWithPath:r.text).standardizedFileURL
         let expected=self.root.appendingPathComponent("media-preview").standardizedFileURL.path+"/"
         guard u.path.hasPrefix(expected),u.resolvingSymlinksInPath().path==u.path,["mp4","webm"].contains(u.pathExtension) else{self.status.stringValue="Preview path rejected";return}
         self.player.player=AVPlayer(url:u);self.hasVideo=true;self.status.stringValue="Local preview ready. Play when you choose."
-    }}
+    }
+    func mediaPath(_ path:String){request(["kind":"media-import","path":path,"rightsConfirmed":true]){r in self.presentMedia(r)}}
+    @objc func reopenMedia(){player.player?.pause();player.player=nil;request(["kind":"media-open"]){r in self.presentMedia(r)}}
     @objc func importMedia(){if let path=choose(),confirm("Import your authorized video?","Confirm you own or have rights to this video. It stays local; no seeding or upload."){mediaPath(path)}}
     @objc func removeMedia(){if confirm("Remove local cache?","Your selected original file remains unchanged."){player.player?.pause();player.player=nil;request(["kind":"media-remove"]){r in if r.ok{self.hasVideo=false}}}}
     @objc func startBrowser(){request(["kind":"browser-start"]){r in self.hasBrowser=r.ok;self.output.string=r.text}}
@@ -135,5 +138,5 @@ if smoke {
     bridge.close();bridge.child.waitUntilExit()
     guard bridge.child.terminationStatus==0 else{exit(12)}
     print("PASS: native catalog import/search, reviewed local publication installation, AVPlayer ready, cache removal and unavailable browser fail-closed.")
-}else{app.run()}
+}else{panel.request(["kind":"media-status"]){r in panel.hasVideo=r.ok && r.count==1};app.run()}
 

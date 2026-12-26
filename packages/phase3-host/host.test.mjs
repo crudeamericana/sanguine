@@ -8,7 +8,7 @@ import {AppStore} from "../app-framework/store.mjs";
 import {exportPublication} from "../community-index/publication.mjs";
 test("integrated native-host protocol: catalog, reviewed publication, owned media, absent browser fail closed",async t=>{
  const d=await mkdtemp(join(tmpdir(),"paradise-host-"));t.after(()=>rm(d,{recursive:true,force:true}));
- const appStoreRoot=join(d,"shared-app-store");const host=await createWorkspaceHost(join(d,"state"),{appStoreRoot});t.after(()=>host.close());
+ const appStoreRoot=join(d,"shared-app-store");let host=await createWorkspaceHost(join(d,"state"),{appStoreRoot});t.after(()=>host.close());
  const run=m=>host.perform({...m,approved:true});
  await assert.rejects(host.perform({kind:"catalog-search",query:"a"}),/explicit/);
  const catalog=join(d,"catalog.json");await writeFile(catalog,JSON.stringify({schemaVersion:1,capturedAt:"2026-12-24T23:11:42Z",repos:[{name:"example/widget",owner:"example",commit:"a".repeat(40),description:"Synthetic",license:null,archived:false,pushedAt:"2026-12-24T12:00:00Z"}]}));
@@ -19,6 +19,9 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  const path=join(d,"publication.json");await writeFile(path,JSON.stringify(env));
  await assert.rejects(run({kind:"publication-install",licenseReviewed:true}),/inspect/);
  assert.match((await run({kind:"publication-inspect",path})).text,/Synthetic author/);
+ const long=join(d,"long-license.json");await writeFile(long,JSON.stringify(exportPublication(bytes,{author:publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex"),privateKey,licenseText:"x".repeat(4001),attribution:"Synthetic author",approval:{digest:p.digest,resources:[]},licenseReviewed:true})));
+ await assert.rejects(run({kind:"publication-inspect",path:long}),/complete native review/);await assert.rejects(run({kind:"publication-install",licenseReviewed:true}),/inspect/);
+ await run({kind:"publication-inspect",path});
  assert.match((await run({kind:"publication-fork",licenseReviewed:true,id:"fork-widget",title:"Fork widget"})).text,/not installed or published/);
  assert.match((await run({kind:"publication-install",licenseReviewed:true})).text,/Synthetic approved widget/);
  assert.equal(new AppStore(appStoreRoot).render("local-widget",new Map()).blocks[0].text,"Synthetic approved widget");
@@ -27,7 +30,10 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  await assert.rejects(run({kind:"media-import",path:source}),/authorization/);
  const media=await run({kind:"media-import",path:source,rightsConfirmed:true});
  assert.deepEqual(await readFile(media.text),before);
- await run({kind:"media-remove"});await assert.rejects(readFile(media.text));assert.deepEqual(await readFile(source),before);
+ await host.close();await assert.rejects(readFile(media.text));
+ host=await createWorkspaceHost(join(d,"state"),{appStoreRoot});
+ assert.equal((await run({kind:"media-status"})).count,1);const reopened=await run({kind:"media-open"});assert.deepEqual(await readFile(reopened.text),before);
+ await run({kind:"media-remove"});await assert.rejects(readFile(reopened.text));assert.equal((await run({kind:"media-status"})).count,0);assert.deepEqual(await readFile(source),before);
  await assert.rejects(run({kind:"browser-start"}),/not installed/);
  await host.close();
 });

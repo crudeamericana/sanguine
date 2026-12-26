@@ -25,8 +25,11 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  for(const n of await readdir(preview)){if(!/^[a-f0-9]{24}\.(?:mp4|webm)$/.test(n))throw Error("unexpected preview file");const p=join(preview,n),s=await lstat(p);if(!s.isFile()||s.isSymbolicLink())throw Error("unexpected preview item");await unlink(p)}
  const store=new AppStore(appStoreRoot??join(root,"app-store"));
  let catalog,pending,current,previewPath,browser,server,busy=false;
+ const mediaRecord=join(root,"media-current.json");
+ try{current=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readSelected(mediaRecord,4096)))}catch(e){if(e.code!=="ENOENT")throw e}
  const result=(text,count=0)=>({ok:true,text,count});
  async function clearPreview(){if(previewPath){await unlink(previewPath).catch(e=>{if(e.code!=="ENOENT")throw e});previewPath=undefined}}
+ async function openMedia(){if(!current)throw Error("no retained local video");await clearPreview();const exact=await media.readPreview(current,{approved:true});const path=join(preview,randomBytes(12).toString("hex")+(current.mime==="video/mp4"?".mp4":".webm"));await writeFile(path,exact,{flag:"wx",mode:0o600});previewPath=path;return result(path)}
  async function stopBrowser(){await browser?.close();browser=undefined;if(server){await new Promise(r=>server.close(r));server=undefined}}
  async function perform(m){
   if(!m||typeof m!=="object"||Array.isArray(m)||m.approved!==true)throw Error("explicit trusted control required");
@@ -41,9 +44,10 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      const rows=searchCatalog(catalog,m.query,{limit:12});return result(rows.map(r=>r.name+" · "+r.disposition+"\n"+r.description+"\n"+r.source).join("\n\n")||"No matches",rows.length)
     }
     case "publication-inspect":{
+     pending=undefined;
      const env=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readSelected(m.path,220000)));
-     const p=inspectPublication(env);pending={env,p};
-     return result("Signed local publication: "+p.package.manifest.title+"\nLicense: "+p.body.license+"\nAttribution: "+p.body.attribution+"\nManifest: "+p.package.digest+"\nResources: "+(p.package.resources.join(", ")||"none")+"\nLicense notice:\n"+env.licenseText.slice(0,4000))
+     const p=inspectPublication(env);if(Buffer.byteLength(env.licenseText)>4000)throw Error("license notice too long for complete native review; import held");pending={env,p};
+     return result("Signed local publication: "+p.package.manifest.title+"\nLicense: "+p.body.license+"\nAttribution: "+p.body.attribution+"\nManifest: "+p.package.digest+"\nResources: "+(p.package.resources.join(", ")||"none")+"\nLicense notice:\n"+env.licenseText)
     }
     case "publication-install":{
      if(!pending||m.licenseReviewed!==true)throw Error("inspect then explicitly review license and capabilities");
@@ -58,22 +62,23 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      const path=join(root,"fork-"+randomBytes(12).toString("hex")+".json");
      await writeFile(path,JSON.stringify(f),{flag:"wx",mode:0o600});return result("Unsigned local fork draft saved (not installed or published): "+path)
     }
+    case "media-status":return result(current?"Retained local video available":"No retained local video",current?1:0)
+    case "media-open":return openMedia()
     case "media-import":{
+     if(current)throw Error("remove the retained video before importing another");
      if(m.rightsConfirmed!==true)throw Error("explicit authorization to use the selected video required");
      const b=await readSelected(m.path,32*1024*1024);
      const mime=b.subarray(4,8).toString()==="ftyp"?"video/mp4":"video/webm";
      const {privateKey,publicKey}=generateKeyPairSync("ed25519");
      const d={version:1,postId:randomBytes(32).toString("hex"),author:publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex"),sha256:digest(b),mime,bytes:b.length,rights:"owner-authorized"};
      const descriptor={...d,signature:sign(null,signedBytes(d),privateKey).toString("hex")};
-     await media.importOwned({source:m.path,descriptor,approved:true,rightsConfirmed:true});
-     await clearPreview();const exact=await media.readPreview(descriptor,{approved:true});
-     const path=join(preview,randomBytes(12).toString("hex")+(mime==="video/mp4"?".mp4":".webm"));
-     await writeFile(path,exact,{flag:"wx",mode:0o600});previewPath=path;current=descriptor;
-     // Disposable local preview descriptor is not a real user identity or network publication.
-     return result(path)
+     const saved=await media.importOwned({source:m.path,descriptor,approved:true,rightsConfirmed:true});
+     try{await writeFile(mediaRecord,JSON.stringify(descriptor),{flag:"wx",mode:0o600});current=descriptor}catch(e){if(saved.stored)await media.remove(descriptor.sha256,{approved:true});throw e}
+     // Disposable local descriptor is not a real user identity or network publication.
+     return openMedia()
     }
     case "media-remove":{
-     if(!current)throw Error("no selected local media");await clearPreview();await media.remove(current.sha256,{approved:true});current=undefined;return result("Local cached video removed; source untouched.")
+     if(!current)throw Error("no selected local media");await clearPreview();await media.remove(current.sha256,{approved:true});await unlink(mediaRecord);current=undefined;return result("Local cached video removed; source untouched.")
     }
     case "browser-start":{
      if(browser)throw Error("preview already active");if(!browserRuntime)throw Error("Reviewed local Chromium adapter not installed; no automatic download");
