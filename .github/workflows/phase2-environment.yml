@@ -21,6 +21,7 @@ jobs:
           node --test packages/agent-host/*.test.mjs
           node --test packages/recall/*.test.mjs
           node --test packages/coding-workspace/*.test.mjs
+          node --test packages/global-cleanup/*.test.mjs
           node --test web/*.test.mjs
           node tools/blood/verify-manual.mjs
       - name: Actual trusted widget browser renderer

@@ -159,6 +159,38 @@ final class CodingPanel:NSObject {
     @objc func discard(){request(["kind":"cancel","approved":true]){r in if r.ok{self.hasProposal=false;self.passed=false;self.diff.stringValue="No proposal"}}}
 }
 
+final class CleanupPanel:NSObject {
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:245),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let audit=NSButton(title:"Clean Sanguine workspace",target:nil,action:nil)
+    let apply=NSButton(title:"Apply verified cleanup",target:nil,action:nil)
+    let undo=NSButton(title:"Undo cleanup",target:nil,action:nil)
+    let status=NSTextField(wrappingLabelWithString:"Only explicitly registered owned projects. Audit first; no changes without approval.")
+    let bridge:DemoBridge
+    var last:DemoReply?,busy=false,ready=false,applied=false
+    init(bridge:DemoBridge){
+        self.bridge=bridge;super.init()
+        window.title="Sanguine · Cleanup";window.isReleasedWhenClosed=false
+        audit.target=self;audit.action=#selector(scan)
+        apply.target=self;apply.action=#selector(accept)
+        undo.target=self;undo.action=#selector(revert)
+        let stack=NSStackView(views:[audit,status,apply,undo]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12
+        stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18);window.contentView=stack;window.center()
+        refresh()
+    }
+    func refresh(){audit.isEnabled = !busy && !applied;apply.isEnabled = !busy && ready && !applied;undo.isEnabled = !busy && applied}
+    func request(_ kind:String,done:@escaping(DemoReply)->Void){
+        guard !busy else{return};busy=true;last=nil;status.stringValue=kind=="audit" ? "Auditing isolated copies…" : "Working…";refresh()
+        bridge.call(["kind":kind,"approved":true]){r in
+            self.busy=false;self.last=r;self.status.stringValue=r?.text ?? "Cleanup unavailable"
+            if let r=r{done(r)}
+            self.refresh()
+        }
+    }
+    @objc func scan(){ready=false;request("audit"){r in self.ready=r.ok}}
+    @objc func accept(){request("apply"){r in if r.ok{self.applied=true;self.ready=false}}}
+    @objc func revert(){request("undo"){r in if r.ok{self.applied=false}}}
+}
+
 final class Companion: NSObject {
     let window: NSPanel
     let open = NSButton(title: "Talk to your agent", target: nil, action: nil)
@@ -272,6 +304,7 @@ let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let recallMode = args.count == 4 && args[0] == "--recall-smoke"
 let codingMode = args.count == 6 && args[0] == "--coding-smoke"
+let cleanupMode = args.count == 7 && args[0] == "--cleanup-smoke"
 let bridge: DemoBridge?
 if demoMode {
     do { bridge = try DemoBridge(executable:args[1],script:args[2]) } catch { exit(2) }
@@ -287,7 +320,18 @@ menu.addItem(root)
 app.mainMenu = menu
 companion.showCompanion()
 app.activate(ignoringOtherApps: true)
-if codingMode {
+if cleanupMode {
+    let cb:DemoBridge
+    do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(40)}
+    let p=CleanupPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)
+    func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:100);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
+    guard !p.apply.isEnabled,!p.undo.isEnabled else{exit(41)}
+    p.audit.performClick(nil)
+    guard wait({p.ready && !p.busy}),p.last?.count==2,p.status.stringValue.contains("source bytes removed"),p.status.stringValue.contains("no-known-safe-change") else{exit(42)}
+    p.apply.performClick(nil);guard wait({p.applied && !p.busy}),p.undo.isEnabled else{exit(43)}
+    p.undo.performClick(nil);guard wait({!p.applied && !p.busy}),p.last?.text=="Restored exact original" else{exit(44)}
+    print("PASS: actual native global Cleanup audit two scoped projects, seeded duplicate removed with verified output equality, explicit apply and exact undo.")
+} else if codingMode {
     let cb:DemoBridge
     do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...5]))}catch{exit(30)}
     let p=CodingPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)
