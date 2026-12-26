@@ -1,0 +1,26 @@
+{
+  "format": "sanguine.blood.toolchain.v1",
+  "version": "0.0.23",
+  "officialRelease": "https://github.com/anomalyco/blood/releases/tag/v0.0.23",
+  "docsCommit": "f3fc22cb0beab5bef698feaf274a7d472deb61af",
+  "assets": {
+    "linux-x86_64": {
+      "file": "blood-0.0.23-linux-x86_64.tar.gz",
+      "sha256": "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a",
+      "bytes": 134322005,
+      "verifiedExecutableSha256": "94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654"
+    },
+    "linux-arm64": {
+      "file": "blood-0.0.23-linux-arm64.tar.gz",
+      "sha256": "d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e",
+      "bytes": 131722612
+    },
+    "macos-arm64": {
+      "file": "blood-0.0.23-macos-arm64.tar.gz",
+      "sha256": "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355",
+      "bytes": 130238671
+    }
+  },
+  "observedLinuxVersion": "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)",
+  "note": "Release archive SHA verifies official supplied bytes; internal compiler build ID is not asserted to equal Git docs commit. macOS and Linux arm64 listed, not executed."
+}

@@ -20,3 +20,6 @@ c48b5d00fec2d2b280c5ad0efa4158dfa61424b8  pkg/README.md
 f948b9ac218df51d34dca36b6baa29a0dbe9f81d  docs/guide/examples.blood
 b269af66d427dccf020de0498f1fd9a98fdc9ef8  pkg/ui/app/guide_tests.blood
 f8b8eedda3515ed9f7ca169cf118746a58842f2c  docs/guide/topics.tsv
+f3d9f56bfcc8410240fcbfccaaf329a71e3fe247  skills/blood/references/language.md
+4d2fbc1777b26b60d85de303ab400c3074487025  skills/blood/references/errors.md
+d84bbf07b6438fc8633bea8638675d3ba2562b47  skills/blood/references/traps.md

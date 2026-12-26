@@ -1,0 +1,8 @@
+# Pinned Blood onboarding
+The version-matched offline bundle is under `vendor/blood/0.0.23`. Start at its `manifest.json`, verify with `node tools/blood/verify-manual.mjs`, then open the official skill, guide topic and examples. Upstream MIT LICENSE is retained verbatim. All 23 file hashes include Git blob and SHA-256. The official release archive separately includes its own license and third-party notices; preserve them in any future distribution.
+
+The official Linux release archive was verified by SHA-256 and extracted in a disposable local environment. The compiler reported version 0.0.23 (internal build #304e45c1; source docs Git tag resolves to f3fc22cb...). The official skill's text says its syntax snapshot is 0.0.22, so the installed 0.0.23 compiler's actual offline guide/check/test output governs compatibility. Do not assume pre-alpha Blood crypto/TLS or arbitrary-code isolation are production ready.
+
+No compiler binary is committed or automatically installed on a user's device. A trusted operator obtains the exact approved release archive using the official URL and digest in `toolchain.lock.json`. Retain its standard-library/store and notices layout; verify `blood --version` and the local guide commands. Test/binary builds require Clang 16+ as documented upstream. Linux x86_64 executable digest is recorded; other platform artifacts are pinned but not tested yet.
+
+The app framework treats Blood-produced widget artifacts as data, not executable community apps. Step 9 requires a fresh independent agent to discover this bundle, author original code, compile/test and generate a bounded widget artifact in a disposable environment before explicit install. Existing agent permissions remain unchanged.

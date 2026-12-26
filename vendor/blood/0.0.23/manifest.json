@@ -1,0 +1,154 @@
+{
+  "format": "sanguine.blood.manual.v1",
+  "version": "0.0.23",
+  "sourceCommit": "f3fc22cb0beab5bef698feaf274a7d472deb61af",
+  "source": "https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af",
+  "license": "MIT",
+  "entrypoints": {
+    "skill": "skills/blood/SKILL.md",
+    "guide": "docs/guide/README.md",
+    "examples": "docs/guide/examples.blood",
+    "license": "LICENSE",
+    "packageCatalog": "pkg/README.md"
+  },
+  "files": [
+    {
+      "path": "LICENSE",
+      "git_blob": "66aed1269d38e8aa2c090fbe20c52775e0fa9b32",
+      "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
+      "bytes": 1064
+    },
+    {
+      "path": "skills/blood/SKILL.md",
+      "git_blob": "08906c5b8f4835b8a5f531fdb0800ec551feba2c",
+      "sha256": "4851a33595502a1d8053eb8aea4c6f9e1593cd7fb7e7bdaab6b60e3dc0432c47",
+      "bytes": 17995
+    },
+    {
+      "path": "docs/guide/README.md",
+      "git_blob": "349f9906c5839ebf49d8d3aec0cbb010d0252e22",
+      "sha256": "0d4eda963c66f59c2e4a63f8f6682d81de8a96cd98b261e9d7338d27bba5e337",
+      "bytes": 2277
+    },
+    {
+      "path": "docs/guide/language.md",
+      "git_blob": "0ebe721f5bd6dbae49b508abb1d4583ef2e1e51b",
+      "sha256": "4744d0b3f3c234043ff0d82928a422f3fd39b74c4587081ee13d8db8a90c8209",
+      "bytes": 4698
+    },
+    {
+      "path": "docs/guide/ownership.md",
+      "git_blob": "0e2ad42b309f4e842b7985d819a60ab40d9b5ace",
+      "sha256": "458eefc66e524381190ab512365c98305c05ffe6300e8e0014216ebbf899bffc",
+      "bytes": 3996
+    },
+    {
+      "path": "docs/guide/effects.md",
+      "git_blob": "93a1af3e3b96cd6599cc693957433ba62f05cce7",
+      "sha256": "0bcaacc9664c4869d945b8e43c764ea68d2efba84a0ddbc6914394f921c9e88d",
+      "bytes": 4599
+    },
+    {
+      "path": "docs/guide/bytes.md",
+      "git_blob": "5182a1b308dae41b2cbf8b832dd36862f4ceb787",
+      "sha256": "7bf16cc27bbf18c75dd18ab7a1d6353a6ce20eb8151502a093e19dbfe9499847",
+      "bytes": 3971
+    },
+    {
+      "path": "docs/guide/packages.md",
+      "git_blob": "3c432c897db4ce38cb02ce8241b8e871e1fc0029",
+      "sha256": "829bc45ec1390d3a13899e8bfc572faf3319806a10e05e09b7fab195cc3fe29b",
+      "bytes": 8310
+    },
+    {
+      "path": "docs/guide/concurrency.md",
+      "git_blob": "c8cdf059404b135d77ee43b5197e58cfe568cb76",
+      "sha256": "8a9b774006ab3c023f7ff55c9bc24c8c0c64a74f54bd253d9f040e2870aa3812",
+      "bytes": 4466
+    },
+    {
+      "path": "docs/guide/testing.md",
+      "git_blob": "5cd8083eeca11344b60c8ffbbaf51b6d86405dd4",
+      "sha256": "e5c3d55c1649b2e7616e4250c910eb8cdca23e2b69b0014de7383ea6c4ed6e21",
+      "bytes": 3895
+    },
+    {
+      "path": "docs/guide/ui.md",
+      "git_blob": "25ba9094c71c4f90169b747113914fcc2a0a02df",
+      "sha256": "eed825fc0f47771843af2f08525509ea0126c4518e28f16cd57f3ccdc4cfc95d",
+      "bytes": 7179
+    },
+    {
+      "path": "docs/guide/perf.md",
+      "git_blob": "db5272f66a05b36dfb5d6e8565fc42870768564e",
+      "sha256": "203f951586543f84a75e2f56d9950848959ead6666ef5c0ecfcc77d0020e2c28",
+      "bytes": 5462
+    },
+    {
+      "path": "docs/guide/ffi.md",
+      "git_blob": "93ca70788aea2e5824bba301726689293e21d288",
+      "sha256": "4fe9c966afaabbc8e53e7f6c734881baeba5d505d220efabfb2174a45941dfb7",
+      "bytes": 5715
+    },
+    {
+      "path": "docs/guide/style.md",
+      "git_blob": "1f77cfee4411152d4375681d2d39e104163cc5c6",
+      "sha256": "4469f675430798206c7d4362f4e897b8e9f7ce474a4a3c985adb0a8ebc66b455",
+      "bytes": 3675
+    },
+    {
+      "path": "docs/guide/naming.md",
+      "git_blob": "0f32cf40e97eea7affc0e65486889cb8d24c33cb",
+      "sha256": "9745c6b2cdd6c08f2932ceab2acafc61d95c3c506a3dba68ee11ea99165f7cf5",
+      "bytes": 4050
+    },
+    {
+      "path": "docs/guide/traps.md",
+      "git_blob": "dc16cfa1d38555cf8d782e044df079a6909a42e1",
+      "sha256": "10f32ed66445e939b417ed7a133debb298c165e8711743004b495c69c266dd23",
+      "bytes": 4298
+    },
+    {
+      "path": "pkg/README.md",
+      "git_blob": "c48b5d00fec2d2b280c5ad0efa4158dfa61424b8",
+      "sha256": "c9795de59a68d390b0ec9efe80e507a6acf3a82cd9b7261938564e082f7264cf",
+      "bytes": 6420
+    },
+    {
+      "path": "docs/guide/examples.blood",
+      "git_blob": "f948b9ac218df51d34dca36b6baa29a0dbe9f81d",
+      "sha256": "8152b2e3dc9b767d164729a0bbd0b9a369d3b9bdbda70ee108799b0b5d02d56c",
+      "bytes": 5091
+    },
+    {
+      "path": "pkg/ui/app/guide_tests.blood",
+      "git_blob": "b269af66d427dccf020de0498f1fd9a98fdc9ef8",
+      "sha256": "3d9dfc896ddafbfb0d2e836e7b3f2a30b4e9ab507f71c2009d4f8930c8fea343",
+      "bytes": 959
+    },
+    {
+      "path": "docs/guide/topics.tsv",
+      "git_blob": "f8b8eedda3515ed9f7ca169cf118746a58842f2c",
+      "sha256": "4210cb230bccd28aa128f7e02f270fbb4ec082572b6ced974831fbd2d3da88e3",
+      "bytes": 1799
+    },
+    {
+      "path": "skills/blood/references/language.md",
+      "git_blob": "f3d9f56bfcc8410240fcbfccaaf329a71e3fe247",
+      "sha256": "580c6d7e52ea8e0d1fec79953d367de87168fa09aa637801313552d23c4a0bd0",
+      "bytes": 42491
+    },
+    {
+      "path": "skills/blood/references/errors.md",
+      "git_blob": "4d2fbc1777b26b60d85de303ab400c3074487025",
+      "sha256": "e5727aeae46e29d9a03a2dc267176110bcb01baa8a6bff7db5c638d5eca1c2ae",
+      "bytes": 13574
+    },
+    {
+      "path": "skills/blood/references/traps.md",
+      "git_blob": "d84bbf07b6438fc8633bea8638675d3ba2562b47",
+      "sha256": "a9d10a0f53e74d2928d096fe7a1e7562f38136d0f4894bd13ec7886fee3a0b90",
+      "bytes": 25952
+    }
+  ]
+}
