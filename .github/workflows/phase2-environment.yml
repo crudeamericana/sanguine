@@ -1,0 +1,29 @@
+name: Sanguine Phase 2 framework verification
+on:
+  push:
+    branches: [phase2-environment]
+permissions:
+  contents: read
+jobs:
+  framework:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Declarative framework and Phase 1 HTTP regression
+        run: |
+          node --test packages/app-framework/*.test.mjs
+          node --test web/*.test.mjs
+      - name: Actual trusted widget browser renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          "$CHROME" --version
+          npm install --prefix "$RUNNER_TEMP/sanguine-test" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          NODE_PATH="$RUNNER_TEMP/sanguine-test/node_modules" SANGUINE_CHROMIUM="$CHROME" node packages/app-framework/browser-proof.mjs

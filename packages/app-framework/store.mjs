@@ -1,0 +1,90 @@
+// Trusted local store. Widget declarations never see paths or execute code.
+// Serialized, fail-closed updates; immutable package bytes and explicit approvals.
+import fs from 'node:fs';
+import path from 'node:path';
+import {randomBytes} from 'node:crypto';
+import {inspectPackage,approvedPackage,renderWidget,canonical} from './protocol.mjs';
+const MAX_STATE=4*1024*1024, MAX_APPS=16, MAX_VERSIONS=4;
+function check(ok,m){if(!ok)throw new Error(m);}
+function regular(file,max){
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{const s=fs.fstatSync(fd);check(s.isFile()&&s.size<=max,'invalid local store file');check((s.mode&0o077)===0,'store must be private');return fs.readFileSync(fd,'utf8');}finally{fs.closeSync(fd);}
+}
+function appId(x){check(typeof x==='string'&&/^[a-z][a-z0-9-]{1,63}$/.test(x),'invalid app id');return x;}
+function verifyState(state){
+ check(state&&state.format===1&&Array.isArray(state.apps)&&state.apps.length<=MAX_APPS,'invalid store');
+ const ids=new Set();
+ for(const app of state.apps){
+  appId(app.id);check(!ids.has(app.id),'duplicate app');ids.add(app.id);
+  check(typeof app.enabled==='boolean'&&Array.isArray(app.versions)&&app.versions.length>0&&app.versions.length<=MAX_VERSIONS,'invalid record');
+  check(Number.isInteger(app.active)&&app.active>=0&&app.active<app.versions.length,'invalid active version');
+  const versions=new Set();
+  for(const r of app.versions){
+   const pkg=approvedPackage(inspectPackage(r.bytes),r.approval);
+   check(pkg.manifest.id===app.id&&!versions.has(pkg.manifest.version),'invalid version record');versions.add(pkg.manifest.version);
+  }
+ }
+ return state;
+}
+export class AppStore {
+ #root;#state;#lock;
+ constructor(root){
+  check(path.isAbsolute(root),'absolute trusted store path required');
+  try{fs.mkdirSync(root,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
+  const s=fs.lstatSync(root);check(s.isDirectory()&&!s.isSymbolicLink()&&(s.mode&0o077)===0,'store must be a private real directory');
+  if(typeof process.getuid==='function')check(s.uid===process.getuid(),'store owner mismatch');
+  this.#root=root;this.#state=path.join(root,'state.json');this.#lock=path.join(root,'locked');
+ }
+ #read(){
+  let raw;try{raw=regular(this.#state,MAX_STATE);}catch(e){if(e.code==='ENOENT')return {format:1,apps:[]};throw e;}
+  return verifyState(JSON.parse(raw));
+ }
+ #write(state){
+  verifyState(state);const raw=canonical(state)+'\n';check(Buffer.byteLength(raw)<=MAX_STATE,'store cap');
+  const tmp=path.join(this.#root,'.tmp-'+randomBytes(12).toString('hex'));
+  let fd;
+  try {fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,raw);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(tmp,this.#state);
+   // Filesystem-specific directory sync may not be available; propagate failure
+   // rather than reporting durable completion when durability is unknown.
+   const dir=fs.openSync(this.#root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
+   try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+  }finally{if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp);}catch(e){if(e.code!=='ENOENT')throw e;}}
+ }
+ #update(fn){
+  // A stale lock intentionally blocks writes. Owner can inspect/recover manually;
+  // no automatic lock breaking or concurrent overwrites.
+  fs.mkdirSync(this.#lock,{mode:0o700});
+  try{const s=this.#read();const r=fn(s);this.#write(s);return r;}finally{fs.rmdirSync(this.#lock);}
+ }
+ inspect(bytes){const p=inspectPackage(bytes);return {manifest:p.manifest,digest:p.digest,resources:p.resources};}
+ install(bytes,approval){
+  const p=approvedPackage(inspectPackage(bytes),approval);
+  return this.#update(s=>{
+   let a=s.apps.find(x=>x.id===p.manifest.id);
+   if(!a){check(s.apps.length<MAX_APPS,'app count cap');a={id:p.manifest.id,enabled:true,active:0,versions:[]};s.apps.push(a);}
+   const existing=a.versions.findIndex(v=>inspectPackage(v.bytes).manifest.version===p.manifest.version);
+   if(existing!==-1){check(a.versions[existing].approval.digest===p.digest,'immutable version conflict');a.active=existing;a.enabled=true;return p.digest;}
+   check(a.versions.length<MAX_VERSIONS,'version retention cap');
+   a.versions.push({bytes:p.bytes,approval:{digest:p.digest,resources:p.resources}});
+   a.active=a.versions.length-1;a.enabled=true;return p.digest;
+  });
+ }
+ list(){return this.#read().apps.map(a=>({id:a.id,enabled:a.enabled,version:inspectPackage(a.versions[a.active].bytes).manifest.version,versions:a.versions.length}));}
+ disable(id){appId(id);this.#update(s=>{const a=s.apps.find(x=>x.id===id);check(a,'unknown app');a.enabled=false;});}
+ rollback(id,version,approval){
+  appId(id);return this.#update(s=>{
+   const a=s.apps.find(x=>x.id===id);check(a,'unknown app');
+   const index=a.versions.findIndex(v=>inspectPackage(v.bytes).manifest.version===version);check(index>=0,'unknown version');
+   const p=approvedPackage(inspectPackage(a.versions[index].bytes),approval);
+   a.active=index;a.enabled=true;return p.digest;
+  });
+ }
+ uninstall(id){appId(id);this.#update(s=>{const i=s.apps.findIndex(x=>x.id===id);check(i>=0,'unknown app');s.apps.splice(i,1);});}
+ render(id,context){
+  appId(id);const a=this.#read().apps.find(x=>x.id===id);check(a&&a.enabled,'app unavailable or disabled');
+  const r=a.versions[a.active],p=approvedPackage(inspectPackage(r.bytes),r.approval);
+  // Rendering is a bounded declaration interpretation returning plain text,
+  // no child processes, eval, dynamic imports, native binaries or widgets' own I/O.
+  return renderWidget(p,context);
+ }
+}
