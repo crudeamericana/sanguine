@@ -81,3 +81,6 @@ jobs:
           export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           python3 -m unittest discover -s scripts -p "test_local_node.py"
           FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash scripts/prove-network.sh --supervised
+      - name: Trusted native node controls
+        shell: bash
+        run: FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash native/macos/prove-node-ui.sh
