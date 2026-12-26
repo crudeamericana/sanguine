@@ -113,18 +113,3 @@ codesign --force --deep --sign - "$UP";codesign --verify --deep --strict "$UP"
 test "$(cat "$STATE/workspace/layout.txt")" = "sanguine-layout-v1:11"
 test "$(cat "$STATE/workspace/approved-widget.txt")" = "Sample checklist: 3/4 ready"
 echo "PASS: real mounted and relocated ad-hoc DMG, bundled runtimes/manual, installed native workspace, local node/companion/recall, same-schema reinstall retained exact workspace state; no publication."
-
-# Optional one-time private handoff: only authenticated ciphertext is retained.
-if [[ -n "${SANGUINE_ENCRYPTED_OUTPUT:-}" ]]; then
-  : "${SANGUINE_RECIPIENT_CERT:?public recipient certificate only}"
-  test -f "$SANGUINE_RECIPIENT_CERT"
-  OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
-  mkdir -m 700 "$SANGUINE_ENCRYPTED_OUTPUT"
-  "$OPENSSL" cms -encrypt -binary -aes-256-gcm -in "$TMP/Paradise.dmg" -outform DER -out "$TMP/Paradise.cms" -recip "$SANGUINE_RECIPIENT_CERT" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -keyopt rsa_mgf1_md:sha256
-  test "$(stat -f %z "$TMP/Paradise.cms")" -le 384000000
-  split -b 24000000 -a 2 "$TMP/Paradise.cms" "$SANGUINE_ENCRYPTED_OUTPUT/part-"
-  echo "Authenticated encrypted package parts: $(find "$SANGUINE_ENCRYPTED_OUTPUT" -type f | wc -l | tr -d ' ')"
-  echo "Verified plaintext DMG digest and size (no plaintext artifact):"
-  shasum -a 256 "$TMP/Paradise.dmg"
-  stat -f %z "$TMP/Paradise.dmg"
-fi
