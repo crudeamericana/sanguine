@@ -78,6 +78,7 @@ ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
 hdiutil detach "$MOUNT" -quiet
 INST="$TMP/install/Paradise.app";R="$INST/Contents/Resources"
 codesign --verify --deep --strict "$INST"
+if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-tools.sh"; fi
 STATE="$TMP/user-state";mkdir -m 700 "$STATE";STATE="$(cd "$STATE" && pwd -P)"
 OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
 "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"

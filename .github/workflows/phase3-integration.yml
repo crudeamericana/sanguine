@@ -15,6 +15,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Provision official Ubuntu FFmpeg dependency
+        run: |
+          sudo apt-get update -qq
+          version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+          test -n "$version" && test "$version" != '(none)'
+          sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
       - name: Verify integrated workspace and local protocol modules
         run: |
           command -v ffmpeg

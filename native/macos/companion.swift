@@ -191,7 +191,7 @@ final class CleanupPanel:NSObject {
     @objc func revert(){request("undo"){r in if r.ok{self.applied=false}}}
 }
 
-final class LocalAgentPanel:NSObject {
+final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:420),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
     let discover=NSButton(title:"List installed local models",target:nil,action:nil)
     let models=NSPopUpButton()
@@ -205,7 +205,7 @@ final class LocalAgentPanel:NSObject {
     var last:DemoReply?
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Local agent";window.isReleasedWhenClosed=false
+        window.title="Paradise · Local agent";window.isReleasedWhenClosed=false;window.delegate=self
         for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(send,#selector(turn)),(stop,#selector(disconnect))]{b.target=self;b.action=a}
         prompt.placeholderString="Message to the selected local model"
         let stack=NSStackView(views:[discover,models,connect,grant,prompt,send,stop,response])
@@ -247,6 +247,7 @@ final class LocalAgentPanel:NSObject {
         grant.state = .off
         request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
     }
+    func windowWillClose(_ notification:Notification){disconnect()}
     @objc func disconnect(){
         closed=true;connected=false
         if bridge.child.isRunning{bridge.child.terminate()}
