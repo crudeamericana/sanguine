@@ -11,6 +11,7 @@ trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,companion,first-widget} "$RES/bin/"
@@ -24,7 +25,7 @@ cp "$BLOOD_HOME/"{LICENSE,README.md,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} 
 cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
 for d in vendor packages scripts examples tools native; do mkdir -p "$RES/$d"; done
 cp -R "$ROOT/vendor/blood" "$RES/vendor/"
-cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup} "$RES/packages/"
+cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
 cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
 mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
