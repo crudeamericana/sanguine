@@ -191,6 +191,70 @@ final class CleanupPanel:NSObject {
     @objc func revert(){request("undo"){r in if r.ok{self.applied=false}}}
 }
 
+final class LocalAgentPanel:NSObject {
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:420),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let discover=NSButton(title:"List installed local models",target:nil,action:nil)
+    let models=NSPopUpButton()
+    let connect=NSButton(title:"Connect selected model",target:nil,action:nil)
+    let prompt=NSTextField(),send=NSButton(title:"Send to local model",target:nil,action:nil)
+    let grant=NSButton(checkboxWithTitle:"Allow synthetic workspace summary",target:nil,action:nil)
+    let stop=NSButton(title:"Stop and disconnect",target:nil,action:nil)
+    let response=NSTextField(wrappingLabelWithString:"Local Ollama must be running with cloud disabled. No install or account access.")
+    let bridge:DemoBridge
+    var busy=false,connected=false,closed=false
+    var last:DemoReply?
+    init(bridge:DemoBridge){
+        self.bridge=bridge;super.init()
+        window.title="Paradise · Local agent";window.isReleasedWhenClosed=false
+        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(send,#selector(turn)),(stop,#selector(disconnect))]{b.target=self;b.action=a}
+        prompt.placeholderString="Message to the selected local model"
+        let stack=NSStackView(views:[discover,models,connect,grant,prompt,send,stop,response])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12
+        stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
+        window.contentView=stack;window.center();refresh()
+    }
+    func refresh(){
+        discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
+        connect.isEnabled = !busy && !closed && models.numberOfItems>0
+        prompt.isEnabled=connected && !busy && !closed;send.isEnabled=prompt.isEnabled;grant.isEnabled=prompt.isEnabled
+        stop.isEnabled = !closed
+    }
+    func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
+        guard !busy && !closed else{return};busy=true;last=nil;refresh()
+        bridge.call(m){r in
+            self.busy=false
+            if !self.closed {
+                self.last=r;self.response.stringValue=r?.text ?? "Local agent unavailable"
+                if let r=r{done(r)}
+            }
+            self.refresh()
+        }
+    }
+    @objc func list(){
+        request(["kind":"list","approved":true]){r in
+            self.models.removeAllItems()
+            if r.ok && r.count>0 {self.models.addItems(withTitles:r.text.components(separatedBy:"\n"))}
+        }
+    }
+    @objc func select(){
+        guard let model=models.titleOfSelectedItem else{return}
+        connected=false
+        request(["kind":"select","name":model,"approved":true]){r in self.connected=r.ok}
+    }
+    @objc func turn(){
+        guard connected,!prompt.stringValue.isEmpty,prompt.stringValue.utf8.count<=8192 else{return}
+        let grants = grant.state == .on ? ["workspace.summary"] : []
+        grant.state = .off
+        request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
+    }
+    @objc func disconnect(){
+        closed=true;connected=false
+        if bridge.child.isRunning{bridge.child.terminate()}
+        response.stringValue="Disconnected. The user-owned Ollama service was not modified."
+        refresh()
+    }
+}
+
 final class Companion: NSObject {
     let window: NSPanel
     let open = NSButton(title: "Talk to your agent", target: nil, action: nil)
@@ -303,6 +367,7 @@ app.setActivationPolicy(.regular)
 let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let demoNormal = args.count == 3 && args[0] == "--local-demo"
+let agentNormal = args.count == 3 && args[0] == "--local-agent"
 let recallMode = args.count == 4 && args[0] == "--recall-smoke"
 let recallNormal = args.count == 4 && args[0] == "--private-recall"
 let codingMode = args.count == 6 && args[0] == "--coding-smoke"
@@ -322,14 +387,18 @@ actions.addItem(withTitle: "Quit", action: #selector(Companion.quit), keyEquival
 root.submenu = actions
 menu.addItem(root)
 app.mainMenu = menu
-if !recallNormal && !codingNormal && !cleanupNormal { companion.showCompanion() }
+if !recallNormal && !codingNormal && !cleanupNormal && !agentNormal { companion.showCompanion() }
 app.activate(ignoringOtherApps: true)
 final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
 }
 let panelDelegate=PanelApplicationDelegate()
-if recallNormal || codingNormal || cleanupNormal { app.delegate=panelDelegate }
-if cleanupNormal {
+if recallNormal || codingNormal || cleanupNormal || agentNormal { app.delegate=panelDelegate }
+if agentNormal {
+    let b:DemoBridge
+    do{b=try DemoBridge(executable:args[1],script:args[2])}catch{exit(2)}
+    let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()
+} else if cleanupNormal {
     let b:DemoBridge
     do{b=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(2)}
     let p=CleanupPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()

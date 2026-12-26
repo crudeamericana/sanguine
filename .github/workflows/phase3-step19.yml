@@ -1,0 +1,59 @@
+name: Phase 3 local agent staging proof
+on:
+  push:
+    branches: [phase3-step19]
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Protocol tests
+        run: node --test packages/agent-host/ollama.test.mjs
+      - name: Prepare pinned public CPU model in disposable store
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/paradise-ollama"
+          mkdir -p "$d/bin" "$d/home" "$d/models"
+          curl --fail --location --retry 1 --max-time 600 -o "$d/runtime.tar.zst" https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-linux-amd64.tar.zst
+          echo "48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99  $d/runtime.tar.zst" | sha256sum -c -
+          tar --zstd -xf "$d/runtime.tar.zst" -C "$d/bin"
+          rm "$d/runtime.tar.zst"
+          export HOME="$d/home" OLLAMA_MODELS="$d/models" OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1
+          "$d/bin/bin/ollama" serve > "$d/prep.log" 2>&1 &
+          p=$!
+          trap 'kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true' EXIT
+          for i in {1..60}; do curl -fsS http://127.0.0.1:11434/api/status >/dev/null && break; sleep 1; done
+          "$d/bin/bin/ollama" pull qwen3:0.6b
+      - name: Real inference in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/paradise-ollama"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            export HOME="$1/home" OLLAMA_MODELS="$1/models" OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1
+            "$1/bin/bin/ollama" serve > "$1/proof.log" 2>&1 &
+            p=$!
+            trap "kill $p 2>/dev/null || true; wait $p 2>/dev/null || true" EXIT
+            for i in {1..60}; do curl -fsS http://127.0.0.1:11434/api/status >/dev/null && break; sleep 1; done
+            "$2" packages/agent-host/prove-ollama.mjs 11434
+          ' bash "$d" "$(command -v node)"
+  native:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile native panels
+        run: |
+          swiftc -typecheck native/macos/companion.swift
+          swiftc -typecheck native/macos/launcher.swift

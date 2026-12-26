@@ -3,7 +3,7 @@ import Foundation
 import Darwin
 
 final class Launcher:NSObject,NSWindowDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:510,height:420),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:510,height:460),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
     let signature=NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
@@ -12,6 +12,7 @@ final class Launcher:NSObject,NSWindowDelegate {
     let sample=NSButton(title:"Approve and install sample widget",target:nil,action:nil)
     let manual=NSButton(title:"Read bundled Blood manual",target:nil,action:nil)
     let companion=NSButton(title:"Open companion (local demo)",target:nil,action:nil)
+    let localAgent=NSButton(title:"Connect installed local agent",target:nil,action:nil)
     let recall=NSButton(title:"Open private recall",target:nil,action:nil)
     let node=NSButton(title:"Local node settings (isolated)",target:nil,action:nil)
     let code=NSButton(title:"Coding demo (local toolchain)",target:nil,action:nil)
@@ -31,8 +32,8 @@ final class Launcher:NSObject,NSWindowDelegate {
         brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
         brand.layer?.cornerRadius=8
         let explanation=NSTextField(wrappingLabelWithString:"Internal local beta. The workspace is yours. Agent and coding demos are clearly labeled; no public network or cloud provider is connected.")
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup))] {b.target=self;b.action=a}
-        let stack=NSStackView(views:[brand,explanation,workspace,sample,manual,companion,recall,node,code,cleanup,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup))] {b.target=self;b.action=a}
+        let stack=NSStackView(views:[brand,explanation,workspace,sample,manual,companion,localAgent,recall,node,code,cleanup,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
         stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20);window.contentView=stack;window.center()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
@@ -75,6 +76,7 @@ final class Launcher:NSObject,NSWindowDelegate {
         }catch{status.stringValue="Bundled manual unavailable"}
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
+    @objc func openLocalAgent(){child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs")],cwd:root)}
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
         do{try privateDir(d);child("private recall",bin("companion"),["--private-recall",bin("node").path,resource("packages/recall/native-bridge.mjs"),d.path],cwd:root)}
