@@ -192,31 +192,43 @@ final class CleanupPanel:NSObject {
 }
 
 final class LocalAgentPanel:NSObject,NSWindowDelegate {
-    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:420),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
     let discover=NSButton(title:"List installed local models",target:nil,action:nil)
     let models=NSPopUpButton()
+    let compatiblePort=NSTextField(),compatibleModel=NSTextField()
+    let compatible=NSButton(title:"Connect existing loopback API",target:nil,action:nil)
+    let acpSocket=NSTextField(),acpDirectory=NSTextField()
+    let acp=NSButton(title:"Connect existing private ACP service",target:nil,action:nil)
+    let cloudModel=NSTextField(),cloudKey=NSSecureTextField()
+    let cloud=NSButton(title:"Choose optional OpenAI BYOK",target:nil,action:nil)
     let connect=NSButton(title:"Connect selected model",target:nil,action:nil)
-    let prompt=NSTextField(),send=NSButton(title:"Send to local model",target:nil,action:nil)
+    let prompt=NSTextField(),send=NSButton(title:"Send message",target:nil,action:nil)
     let grant=NSButton(checkboxWithTitle:"Allow synthetic workspace summary",target:nil,action:nil)
     let stop=NSButton(title:"Stop and disconnect",target:nil,action:nil)
     let response=NSTextField(wrappingLabelWithString:"Local Ollama must be running with cloud disabled. No install or account access.")
     let bridge:DemoBridge
-    var busy=false,connected=false,closed=false
+    var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Local agent";window.isReleasedWhenClosed=false;window.delegate=self
-        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(send,#selector(turn)),(stop,#selector(disconnect))]{b.target=self;b.action=a}
-        prompt.placeholderString="Message to the selected local model"
-        let stack=NSStackView(views:[discover,models,connect,grant,prompt,send,stop,response])
-        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12
+        window.title="Paradise · Agent connections";window.isReleasedWhenClosed=false;window.delegate=self
+        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect))]{b.target=self;b.action=a}
+        prompt.placeholderString="Message to selected agent/model"
+        compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
+        acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
+        cloudModel.placeholderString="OpenAI model name";cloudKey.placeholderString="API key for this turn (not saved)"
+        let stack=NSStackView(views:[discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
         stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
         window.contentView=stack;window.center();refresh()
     }
     func refresh(){
         discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
         connect.isEnabled = !busy && !closed && models.numberOfItems>0
-        prompt.isEnabled=connected && !busy && !closed;send.isEnabled=prompt.isEnabled;grant.isEnabled=prompt.isEnabled
+        compatible.isEnabled = !busy && !closed;compatiblePort.isEnabled=compatible.isEnabled;compatibleModel.isEnabled=compatible.isEnabled
+        acp.isEnabled = !busy && !closed;acpSocket.isEnabled=acp.isEnabled;acpDirectory.isEnabled=acp.isEnabled
+        cloud.isEnabled = !busy && !closed;cloudModel.isEnabled=cloud.isEnabled;cloudKey.isEnabled=cloudMode && connected && !busy && !closed
+        prompt.isEnabled=connected && !busy && !closed;send.isEnabled=prompt.isEnabled;grant.isEnabled=prompt.isEnabled && !cloudMode && !acpMode
         stop.isEnabled = !closed
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
@@ -238,20 +250,47 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     @objc func select(){
         guard let model=models.titleOfSelectedItem else{return}
-        connected=false
+        connected=false;cloudMode=false;acpMode=false;cloudKey.stringValue=""
         request(["kind":"select","name":model,"approved":true]){r in self.connected=r.ok}
+    }
+    func confirm(_ message:String,_ detail:String)->Bool{
+        let a=NSAlert();a.messageText=message;a.informativeText=detail;a.addButton(withTitle:"Continue");a.addButton(withTitle:"Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+    @objc func selectCompatible(){
+        guard let port=Int(compatiblePort.stringValue),(1024...65535).contains(port),!compatibleModel.stringValue.isEmpty,
+              confirm("Connect your existing local API?","The service is controlled by you and may forward prompts. Paradise does not promise it is offline.") else{return}
+        connected=false;cloudMode=false;cloudKey.stringValue=""
+        request(["kind":"compatible","port":port,"model":compatibleModel.stringValue,"serviceControlled":true,"approved":true]){r in self.connected=r.ok}
+    }
+    @objc func selectACP(){
+        guard !acpSocket.stringValue.isEmpty,!acpDirectory.stringValue.isEmpty,
+              confirm("Connect your existing ACP service?","Only connect a private agent socket and session directory you control. The service may forward prompts; Paradise grants no filesystem, terminal or tool permissions.") else{return}
+        connected=false;cloudMode=false;acpMode=true;cloudKey.stringValue="";grant.state = .off
+        request(["kind":"acp","socketPath":acpSocket.stringValue,"cwd":acpDirectory.stringValue,"serviceControlled":true,"approved":true]){r in self.connected=r.ok}
+    }
+    @objc func selectCloud(){
+        guard !cloudModel.stringValue.isEmpty,confirm("Choose OpenAI BYOK?","Optional provider, no key is saved. Each request requires separate paid-use approval; no automatic fallback.") else{return}
+        connected=false;cloudMode=true;acpMode=false;cloudKey.stringValue="";grant.state = .off
+        request(["kind":"cloud","model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
     }
     @objc func turn(){
         guard connected,!prompt.stringValue.isEmpty,prompt.stringValue.utf8.count<=8192 else{return}
-        let grants = grant.state == .on ? ["workspace.summary"] : []
-        grant.state = .off
-        request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
+        if cloudMode {
+            guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and your API key are sent to OpenAI. No workspace, recall, tools or previous history. Provider charges may apply.") else{return}
+            let key=cloudKey.stringValue;cloudKey.stringValue=""
+            request(["kind":"prompt","text":prompt.stringValue,"grants":[],"key":key,"meteredApproved":true,"approved":true]){_ in}
+        }else{
+            let grants = !acpMode && grant.state == .on ? ["workspace.summary"] : []
+            grant.state = .off
+            request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
+        }
     }
     func windowWillClose(_ notification:Notification){disconnect()}
     @objc func disconnect(){
-        closed=true;connected=false
+        closed=true;connected=false;cloudKey.stringValue=""
         if bridge.child.isRunning{bridge.child.terminate()}
-        response.stringValue="Disconnected. The user-owned Ollama service was not modified."
+        response.stringValue="Disconnected. Your existing service was not modified."
         refresh()
     }
 }
