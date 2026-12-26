@@ -1,7 +1,7 @@
 name: Sanguine Phase 2 framework verification
 on:
   push:
-    branches: [phase2-environment]
+    branches: [phase2-environment, phase3-expansion]
 permissions:
   contents: read
 jobs:
@@ -93,4 +93,132 @@ jobs:
         run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-companion.sh
       - name: Integrated internal Apple Silicon beta package
         shell: bash
-        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-beta.sh
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" SANGUINE_ENCRYPTED_OUTPUT="$RUNNER_TEMP/paradise-cipher" SANGUINE_RECIPIENT_CERT="$GITHUB_WORKSPACE/.github/paradise-beta-recipient.crt" bash native/macos/prove-beta.sh
+      - name: Retain encrypted private beta part aa
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-aa
+          path: ${{ runner.temp }}/paradise-cipher/part-aa
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ab
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ab
+          path: ${{ runner.temp }}/paradise-cipher/part-ab
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ac
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ac
+          path: ${{ runner.temp }}/paradise-cipher/part-ac
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ad
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ad
+          path: ${{ runner.temp }}/paradise-cipher/part-ad
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ae
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ae
+          path: ${{ runner.temp }}/paradise-cipher/part-ae
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part af
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-af
+          path: ${{ runner.temp }}/paradise-cipher/part-af
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ag
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ag
+          path: ${{ runner.temp }}/paradise-cipher/part-ag
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ah
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ah
+          path: ${{ runner.temp }}/paradise-cipher/part-ah
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ai
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ai
+          path: ${{ runner.temp }}/paradise-cipher/part-ai
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part aj
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-aj
+          path: ${{ runner.temp }}/paradise-cipher/part-aj
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ak
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ak
+          path: ${{ runner.temp }}/paradise-cipher/part-ak
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part al
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-al
+          path: ${{ runner.temp }}/paradise-cipher/part-al
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part am
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-am
+          path: ${{ runner.temp }}/paradise-cipher/part-am
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part an
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-an
+          path: ${{ runner.temp }}/paradise-cipher/part-an
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ao
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ao
+          path: ${{ runner.temp }}/paradise-cipher/part-ao
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Retain encrypted private beta part ap
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paradise-cipher-ap
+          path: ${{ runner.temp }}/paradise-cipher/part-ap
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
