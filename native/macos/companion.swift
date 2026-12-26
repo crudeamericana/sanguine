@@ -5,9 +5,9 @@ struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int }
 final class DemoBridge {
     let child = Process(), input = Pipe(), output = Pipe()
     let queue = DispatchQueue(label:"sanguine.local-demo")
-    init(executable: String, script: String) throws {
+    init(executable: String, script: String, extra: [String] = []) throws {
         child.executableURL = URL(fileURLWithPath: executable)
-        child.arguments = [script]
+        child.arguments = [script] + extra
         child.environment = ["PATH":"/usr/bin:/bin"]
         child.standardInput = input; child.standardOutput = output; child.standardError = FileHandle.nullDevice
         try child.run()
@@ -30,6 +30,84 @@ final class DemoBridge {
         }
     }
     deinit { try? input.fileHandleForWriting.close() }
+}
+
+final class RecallPanel: NSObject {
+    let window = NSPanel(contentRect:NSRect(x:0,y:0,width:470,height:420),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let passphrase=NSSecureTextField()
+    let unlock=NSButton(title:"Unlock private recall",target:nil,action:nil)
+    let toggle=NSButton(title:"Enable selected capture",target:nil,action:nil)
+    let label=NSTextField(), excerpt=NSTextField(), query=NSTextField()
+    let add=NSButton(title:"Save selected reference",target:nil,action:nil)
+    let search=NSButton(title:"Search locally",target:nil,action:nil)
+    let prepare=NSButton(title:"Preview selected handoff",target:nil,action:nil)
+    let delete=NSButton(title:"Delete selected reference",target:nil,action:nil)
+    let status=NSTextField(wrappingLabelWithString:"Locked. No automatic capture.")
+    var last:DemoReply?
+    var busy=false
+    var opened=false
+    var paused=true
+    var selected=false
+    let bridge:DemoBridge
+    init(bridge:DemoBridge){
+        self.bridge=bridge
+        super.init()
+        window.title="Sanguine · Private recall"
+        window.isReleasedWhenClosed=false
+        passphrase.placeholderString="Local vault passphrase"
+        label.placeholderString="Reference label"
+        excerpt.placeholderString="Paste selected text only"
+        query.placeholderString="Search selected references"
+        let controls:[(NSButton,Selector)]=[(unlock,#selector(unlockVault)),(toggle,#selector(toggleCapture)),(add,#selector(addReference)),(search,#selector(searchReferences)),(prepare,#selector(preview)),(delete,#selector(remove))]
+        for (b,a) in controls { b.target=self;b.action=a }
+        let desc=NSTextField(wrappingLabelWithString:"Only text you deliberately paste. No background recording. Handoff preview never sends automatically.")
+        let stack=NSStackView(views:[desc,passphrase,unlock,toggle,label,excerpt,add,query,search,prepare,delete,status])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
+        stack.edgeInsets=NSEdgeInsets(top:16,left:16,bottom:16,right:16)
+        window.contentView=stack
+        window.center()
+        refresh()
+    }
+    func refresh(){
+        unlock.isEnabled = !opened && !busy
+        passphrase.isEnabled = !opened && !busy
+        toggle.isEnabled = opened && !busy
+        toggle.title = paused ? "Enable selected capture" : "Pause selected capture"
+        add.isEnabled = opened && !paused && !busy
+        label.isEnabled = add.isEnabled;excerpt.isEnabled=add.isEnabled
+        query.isEnabled=opened && !busy;search.isEnabled=query.isEnabled
+        prepare.isEnabled=opened && selected && !busy;delete.isEnabled=prepare.isEnabled
+    }
+    func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
+        guard !busy else{return};busy=true;last=nil;refresh()
+        bridge.call(m){reply in
+            self.busy=false;self.last=reply
+            self.status.stringValue=reply?.text ?? "Vault unavailable"
+            if let r=reply, r.ok{done(r)}
+            self.refresh()
+        }
+    }
+    @objc func unlockVault(){
+        let p=passphrase.stringValue;passphrase.stringValue=""
+        request(["kind":"unlock","passphrase":p,"approved":true]){r in
+            self.opened=true;self.paused=r.text=="Capture paused"
+        }
+    }
+    @objc func toggleCapture(){
+        let next = !paused
+        request(["kind":"pause","value":next,"approved":true]){_ in self.paused=next}
+    }
+    @objc func addReference(){
+        request(["kind":"add","label":label.stringValue,"text":excerpt.stringValue,"approved":true]){_ in
+            self.label.stringValue="";self.excerpt.stringValue="";self.selected=false
+        }
+    }
+    @objc func searchReferences(){
+        selected=false
+        request(["kind":"search","query":query.stringValue,"approved":true]){r in self.selected=r.count==1}
+    }
+    @objc func preview(){request(["kind":"prepare","approved":true]){_ in}}
+    @objc func remove(){request(["kind":"delete","approved":true]){_ in self.selected=false}}
 }
 
 final class Companion: NSObject {
@@ -143,6 +221,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
+let recallMode = args.count == 4 && args[0] == "--recall-smoke"
 let bridge: DemoBridge?
 if demoMode {
     do { bridge = try DemoBridge(executable:args[1],script:args[2]) } catch { exit(2) }
@@ -158,7 +237,23 @@ menu.addItem(root)
 app.mainMenu = menu
 companion.showCompanion()
 app.activate(ignoringOtherApps: true)
-if args == ["--smoke"] || demoMode {
+if recallMode {
+    let rb:DemoBridge
+    do{rb=try DemoBridge(executable:args[1],script:args[2],extra:[args[3]])}catch{exit(20)}
+    let p=RecallPanel(bridge:rb);p.window.makeKeyAndOrderFront(nil)
+    func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:10);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
+    p.passphrase.stringValue="synthetic recall passphrase for CI only";p.unlock.performClick(nil)
+    guard wait({p.opened && p.paused && !p.busy}),!p.add.isEnabled else{exit(21)}
+    p.toggle.performClick(nil);guard wait({!p.paused && !p.busy}),p.add.isEnabled else{exit(22)}
+    p.label.stringValue="Synthetic reference";p.excerpt.stringValue="selected orchid detail";p.add.performClick(nil)
+    guard wait({p.last?.text=="Selected reference saved" && !p.busy}) else{exit(23)}
+    p.query.stringValue="orchid";p.search.performClick(nil);guard wait({p.selected && !p.busy}),p.prepare.isEnabled else{exit(24)}
+    p.prepare.performClick(nil);guard wait({p.last?.text=="Handoff preview (not sent): selected orchid detail" && !p.busy}) else{exit(25)}
+    p.toggle.performClick(nil);guard wait({p.paused && !p.busy}),!p.add.isEnabled else{exit(26)}
+    p.delete.performClick(nil);guard wait({p.last?.text=="Selected reference deleted" && !p.busy}) else{exit(27)}
+    p.search.performClick(nil);guard wait({p.last?.text=="No matching references" && !p.busy}) else{exit(28)}
+    print("PASS: actual native secure recall unlock, opt-in selected capture, local search, unsent handoff preview, pause and delete under denied network.")
+} else if args == ["--smoke"] || demoMode {
     guard companion.window.isVisible, companion.window.level == .normal,
           !companion.chat.isVisible, companion.window.isMovableByWindowBackground,
           companion.open.accessibilityLabel() == "Talk to your agent" else { exit(3) }
