@@ -2,15 +2,20 @@ import AppKit
 import AVKit
 import AVFoundation
 import Foundation
+import Darwin
+
+func canonicalPath(_ path:String)->String? {
+    guard let p=realpath(path,nil) else{return nil};defer{free(p)};return String(cString:p)
+}
 
 struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
-    init(node:String,script:String,root:String,appStore:String)throws{
+    init(node:String,script:String,root:String,appStore:String,diagnostic:Bool=false)throws{
         child.executableURL=URL(fileURLWithPath:node)
         child.arguments=[script,root,appStore];child.environment=["PATH":"/usr/bin:/bin"]
-        child.standardInput=input;child.standardOutput=output;child.standardError=FileHandle.nullDevice
+        child.standardInput=input;child.standardOutput=output;child.standardError=diagnostic ? FileHandle.standardError : FileHandle.nullDevice
         try child.run()
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply?)->Void){
@@ -100,9 +105,11 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     @objc func installPublication(){if confirm("Install this exact local declaration?","Review the signature, attribution, license and capabilities displayed above. No code runs; resource-bearing imports are refused."){confirmedInstall()}}
     @objc func forkPublication(){if confirm("Save a new local fork draft?","Retains ancestry and license. It will not install, execute or publish."){request(["kind":"publication-fork","licenseReviewed":true,"id":forkID.stringValue,"title":forkTitle.stringValue]){r in self.output.string=r.text}}}
     func presentMedia(_ r:ToolReply){
-        guard r.ok else{return};let u=URL(fileURLWithPath:r.text).standardizedFileURL
-        let expected=self.root.appendingPathComponent("media-preview").standardizedFileURL.path+"/"
-        guard u.path.hasPrefix(expected),u.resolvingSymlinksInPath().path==u.path,["mp4","webm"].contains(u.pathExtension) else{self.status.stringValue="Preview path rejected";return}
+        guard r.ok else{return};let u=URL(fileURLWithPath:r.text)
+        guard let expected=canonicalPath(self.root.appendingPathComponent("media-preview").path),
+              let actual=canonicalPath(r.text),actual==r.text,actual.hasPrefix(expected+"/"),
+              (try? FileManager.default.attributesOfItem(atPath:r.text)[.type] as? FileAttributeType) == .typeRegular,
+              ["mp4","webm"].contains(u.pathExtension) else{self.status.stringValue="Preview path rejected";return}
         self.player.player=AVPlayer(url:u);self.hasVideo=true;self.status.stringValue="Local preview ready. Play when you choose."
     }
     func mediaPath(_ path:String){request(["kind":"media-import","path":path,"rightsConfirmed":true]){r in self.presentMedia(r)}}
@@ -118,19 +125,21 @@ final class ToolPanel:NSObject,NSWindowDelegate {
 let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==8 && args[0]=="--smoke"
 let a=smoke ? Array(args.dropFirst()) : args
 guard a.count==4 || (smoke && a.count==7) else{exit(2)}
-let root=URL(fileURLWithPath:a[2]).standardizedFileURL
-guard let bridge=try? ToolBridge(node:a[0],script:a[1],root:root.path,appStore:a[3]) else{exit(2)}
+guard let rawRoot=canonicalPath(a[2]),(try? FileManager.default.attributesOfItem(atPath:a[2])[.type] as? FileAttributeType) == .typeDirectory else{exit(2)}
+let root=URL(fileURLWithPath:rawRoot)
+guard let bridge=try? ToolBridge(node:a[0],script:a[1],root:rawRoot,appStore:a[3],diagnostic:smoke) else{exit(2)}
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
 let panel=ToolPanel(bridge:bridge,root:root);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke {
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !panel.find.isEnabled,!panel.install.isEnabled,!panel.remove.isEnabled else{exit(3)}
-    panel.catalogPath(a[4]);guard wait({panel.hasCatalog && !panel.busy}),panel.find.isEnabled else{exit(4)}
-    panel.search.stringValue="widget";panel.find.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Synthetic") else{exit(5)}
-    panel.publicationPath(a[5]);guard wait({panel.hasPublication && !panel.busy}),panel.install.isEnabled else{exit(6)}
-    panel.confirmedInstall();guard wait({!panel.busy}),panel.output.string.contains("Synthetic approved widget") else{exit(7)}
-    panel.mediaPath(a[6]);guard wait({panel.hasVideo && !panel.busy}),panel.remove.isEnabled else{exit(8)}
-    guard wait({panel.player.player?.currentItem?.status == .readyToPlay}) else{exit(9)}
+    panel.catalogPath(a[4]);guard wait({!panel.busy}),panel.hasCatalog,panel.find.isEnabled else{print("FAIL synthetic catalog: "+(panel.last?.text ?? "bridge response missing"));exit(4)}
+    print("PASS: native synthetic catalog import.")
+    panel.search.stringValue="widget";panel.find.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Synthetic") else{print("FAIL synthetic search: "+(panel.last?.text ?? "response missing"));exit(5)}
+    panel.publicationPath(a[5]);guard wait({panel.hasPublication && !panel.busy}),panel.install.isEnabled else{print("FAIL synthetic publication inspection: "+(panel.last?.text ?? "response missing"));exit(6)}
+    panel.confirmedInstall();guard wait({!panel.busy}),panel.output.string.contains("Synthetic approved widget") else{print("FAIL synthetic publication install: "+(panel.last?.text ?? "response missing"));exit(7)}
+    panel.mediaPath(a[6]);guard wait({panel.hasVideo && !panel.busy}),panel.remove.isEnabled else{print("FAIL synthetic media import: "+panel.status.stringValue+" "+(panel.last?.ok==false ? (panel.last?.text ?? "") : ""));exit(8)}
+    guard wait({panel.player.player?.currentItem?.status == .readyToPlay}) else{print("FAIL synthetic AVPlayer: "+(panel.player.player?.currentItem?.error?.localizedDescription ?? "not ready"));exit(9)}
     panel.player.player?.pause();panel.player.player=nil
     panel.request(["kind":"media-remove"]){r in if r.ok{panel.hasVideo=false}}
     guard wait({!panel.busy && !panel.hasVideo}) else{exit(10)}
