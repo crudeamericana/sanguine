@@ -1,0 +1,22 @@
+# Official upstream docs, immutable source commit f3fc22cb0beab5bef698feaf274a7d472deb61af (tag v0.0.23)
+# https://github.com/anomalyco/blood ; MIT, Copyright (c) 2026 Anomaly. Keep LICENSE on redistribution.
+66aed1269d38e8aa2c090fbe20c52775e0fa9b32  LICENSE
+08906c5b8f4835b8a5f531fdb0800ec551feba2c  skills/blood/SKILL.md
+349f9906c5839ebf49d8d3aec0cbb010d0252e22  docs/guide/README.md
+0ebe721f5bd6dbae49b508abb1d4583ef2e1e51b  docs/guide/language.md
+0e2ad42b309f4e842b7985d819a60ab40d9b5ace  docs/guide/ownership.md
+93a1af3e3b96cd6599cc693957433ba62f05cce7  docs/guide/effects.md
+5182a1b308dae41b2cbf8b832dd36862f4ceb787  docs/guide/bytes.md
+3c432c897db4ce38cb02ce8241b8e871e1fc0029  docs/guide/packages.md
+c8cdf059404b135d77ee43b5197e58cfe568cb76  docs/guide/concurrency.md
+5cd8083eeca11344b60c8ffbbaf51b6d86405dd4  docs/guide/testing.md
+25ba9094c71c4f90169b747113914fcc2a0a02df  docs/guide/ui.md
+db5272f66a05b36dfb5d6e8565fc42870768564e  docs/guide/perf.md
+93ca70788aea2e5824bba301726689293e21d288  docs/guide/ffi.md
+1f77cfee4411152d4375681d2d39e104163cc5c6  docs/guide/style.md
+0f32cf40e97eea7affc0e65486889cb8d24c33cb  docs/guide/naming.md
+dc16cfa1d38555cf8d782e044df079a6909a42e1  docs/guide/traps.md
+c48b5d00fec2d2b280c5ad0efa4158dfa61424b8  pkg/README.md
+f948b9ac218df51d34dca36b6baa29a0dbe9f81d  docs/guide/examples.blood
+b269af66d427dccf020de0498f1fd9a98fdc9ef8  pkg/ui/app/guide_tests.blood
+f8b8eedda3515ed9f7ca169cf118746a58842f2c  docs/guide/topics.tsv

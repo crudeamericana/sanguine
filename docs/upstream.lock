@@ -1,0 +1,9 @@
+Freenet v1.0.0 7907b3fce6199ba730b3f6558a6d8de9dae454c9
+Freenet stdlib =0.12.4
+Freenet test-network =0.1.25
+Blood v0.0.23 f3fc22cb0beab5bef698feaf274a7d472deb61af (future interface compiler; not installed)
+Rust 1.93.0 254b59607
+# Release assets: github.com/freenet/freenet-core/releases/tag/v1.0.0
+# Official release API SHA256 digest checked against downloaded bytes
+c4b7d1bda2b5fc06fc01bbea9a247c70bbf64b13c7ea44df81d557377077affc freenet-x86_64-unknown-linux-musl.tar.gz
+0e6ab0e18f6cead5db497001f8aad6f51393f63e241cacdf857400ee6659888f fdev-x86_64-unknown-linux-musl.tar.gz

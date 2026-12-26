@@ -1,0 +1,10 @@
+[package]
+name = "sanguine-identity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ed25519-dalek = "=2.1.1"
+getrandom = "=0.2.16"
+serde_json = "=1.0.140"

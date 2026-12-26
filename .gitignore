@@ -1,0 +1,9 @@
+target/
+**/target/
+.env
+.env.*
+*.pem
+*.key
+*.log
+.DS_Store
+proof-output/
