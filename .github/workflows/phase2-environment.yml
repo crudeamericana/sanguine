@@ -7,7 +7,7 @@ permissions:
 jobs:
   framework:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,3 +28,14 @@ jobs:
           "$CHROME" --version
           npm install --prefix "$RUNNER_TEMP/sanguine-test" --ignore-scripts --no-audit --no-fund playwright@1.62.1
           NODE_PATH="$RUNNER_TEMP/sanguine-test/node_modules" SANGUINE_CHROMIUM="$CHROME" node packages/app-framework/browser-proof.mjs
+      - name: Fresh agent Blood native widget proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -fLsS --max-time 240 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o blood.tar.gz
+          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tar.gz' | sha256sum -c -
+          python3 -c 'import tarfile; t=tarfile.open("blood.tar.gz"); t.extractall(".",filter="data"); t.close()'
+          cd "$GITHUB_WORKSPACE"
+          BLOOD_BIN="$RUNNER_TEMP/blood/blood" bash tools/blood/prove-widget.sh

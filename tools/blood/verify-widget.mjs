@@ -1,0 +1,25 @@
+// Trusted local operator proof of actual Blood-produced package lifecycle.
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {AppStore} from '../../packages/app-framework/store.mjs';
+import {inspectPackage} from '../../packages/app-framework/protocol.mjs';
+const [pkgDir,storeDir]=process.argv.slice(2);
+const bytes={manifest:fs.readFileSync(path.join(pkgDir,'manifest.json')),artifact:fs.readFileSync(path.join(pkgDir,'widget.json')),source:fs.readFileSync(path.join(pkgDir,'source.txt'))};
+const store=new AppStore(storeDir),info=store.inspect(bytes);
+assert.equal(info.manifest.toolchain,'blood@0.0.23');
+assert.deepEqual(info.resources,[]);
+assert.throws(()=>store.install(bytes,{digest:'0'.repeat(64),resources:[]}));
+const approval={digest:info.digest,resources:[]};
+store.install(bytes,approval);
+const view=new AppStore(storeDir).render(info.manifest.id,new Map([['private-synthetic','not granted']]));
+const expected=inspectPackage(bytes).widget.blocks.map(b=>({type:'text',text:b.text}));
+assert.deepEqual(view.blocks,expected);
+assert.ok(view.blocks.every(b=>b.type==='text'&&b.text.length));
+assert.ok(!JSON.stringify(view).includes('not granted'));
+store.disable(info.manifest.id);
+assert.throws(()=>store.render(info.manifest.id,new Map()));
+store.rollback(info.manifest.id,info.manifest.version,approval);
+assert.deepEqual(store.render(info.manifest.id,new Map()).blocks,expected);
+console.log('PASS: approved actual Blood-generated artifact installed, rendered, reopened, disabled, refused stale access, and restored by explicit approval.');
+console.log(JSON.stringify(view));

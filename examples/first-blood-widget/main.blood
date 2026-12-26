@@ -1,0 +1,30 @@
+namespace first_widget
+
+priv fn count_ready(states: [bool]) -> u64 {
+    let ready: u64 = 0
+    for state in states {
+        if state { ready += 1 }
+    }
+    ready
+}
+
+priv fn widget(states: [bool]) -> str {
+    let ready = count_ready(states)
+    let total = states.len()
+    "{\"blocks\":[{\"text\":\"Sample checklist: $ready/$total ready\",\"type\":\"text\"}],\"format\":\"sanguine.widget.v1\"}\n"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(widget([true, false, true, true]))?
+}
+
+test "counts only ready items" {
+    assert count_ready([true, false, true]) == 2
+    assert count_ready([false]) == 0
+    assert count_ready([]) == 0
+}
+
+test "renders canonical literal widget" {
+    assert widget([false, true]) == "{\"blocks\":[{\"text\":\"Sample checklist: 1/2 ready\",\"type\":\"text\"}],\"format\":\"sanguine.widget.v1\"}\n"
+    assert widget([]) == "{\"blocks\":[{\"text\":\"Sample checklist: 0/0 ready\",\"type\":\"text\"}],\"format\":\"sanguine.widget.v1\"}\n"
+}
