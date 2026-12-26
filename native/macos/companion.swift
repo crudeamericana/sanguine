@@ -110,6 +110,55 @@ final class RecallPanel: NSObject {
     @objc func remove(){request(["kind":"delete","approved":true]){_ in self.selected=false}}
 }
 
+final class CodingPanel:NSObject {
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:660,height:520),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let source=NSTextView(), diff=NSTextField(wrappingLabelWithString:"No proposal")
+    let propose=NSButton(title:"Prepare sample change",target:nil,action:nil), bad=NSButton(title:"Prepare failing sample",target:nil,action:nil)
+    let verify=NSButton(title:"Run isolated Blood checks",target:nil,action:nil), apply=NSButton(title:"Apply verified change",target:nil,action:nil)
+    let undo=NSButton(title:"Undo last change",target:nil,action:nil), cancel=NSButton(title:"Cancel proposal",target:nil,action:nil)
+    let status=NSTextField(wrappingLabelWithString:"Loading workspace")
+    let bridge:DemoBridge
+    var last:DemoReply?,busy=false,hasProposal=false,passed=false,canUndo=false
+    init(bridge:DemoBridge){
+        self.bridge=bridge;super.init()
+        window.title="Sanguine · Coding workspace";window.isReleasedWhenClosed=false
+        source.isEditable=false;source.font = .monospacedSystemFont(ofSize:11,weight:.regular)
+        let sc=NSScrollView();sc.documentView=source;sc.hasVerticalScroller=true
+        sc.heightAnchor.constraint(equalToConstant:230).isActive=true
+        sc.widthAnchor.constraint(equalToConstant:610).isActive=true
+        for (b,a) in [(propose,#selector(prepareGood)),(bad,#selector(prepareBad)),(verify,#selector(check)),(apply,#selector(commit)),(undo,#selector(revert)),(cancel,#selector(discard))] {b.target=self;b.action=a}
+        let row=NSStackView(views:[propose,bad]);row.orientation = .horizontal
+        let actions=NSStackView(views:[verify,apply,undo,cancel]);actions.orientation = .horizontal
+        let stack=NSStackView(views:[sc,diff,row,actions,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
+        stack.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
+        window.contentView=stack;window.center();refresh()
+        request(["kind":"source","approved":true]){r in self.source.string=r.text}
+    }
+    func refresh(){
+        propose.isEnabled = !busy;bad.isEnabled = !busy
+        verify.isEnabled = !busy && hasProposal
+        apply.isEnabled = !busy && passed
+        cancel.isEnabled = !busy && hasProposal
+        undo.isEnabled = !busy && canUndo
+    }
+    func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
+        guard !busy else{return};busy=true;last=nil;refresh()
+        bridge.call(m){r in
+            self.busy=false;self.last=r
+            self.status.stringValue=(r?.ok == true) ? "Action complete" : (r?.text ?? "Unavailable")
+            if let r=r{done(r)}
+            self.refresh()
+        }
+    }
+    func prepare(_ failing:Bool){passed=false;request(["kind":"prepare","bad":failing,"approved":true]){r in self.hasProposal=r.ok;self.diff.stringValue=r.text}}
+    @objc func prepareGood(){prepare(false)}
+    @objc func prepareBad(){prepare(true)}
+    @objc func check(){request(["kind":"verify","approved":true]){r in self.passed=r.ok;self.status.stringValue=r.text}}
+    @objc func commit(){request(["kind":"apply","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=true;self.hasProposal=false;self.passed=false}}}
+    @objc func revert(){request(["kind":"undo","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=false}}}
+    @objc func discard(){request(["kind":"cancel","approved":true]){r in if r.ok{self.hasProposal=false;self.passed=false;self.diff.stringValue="No proposal"}}}
+}
+
 final class Companion: NSObject {
     let window: NSPanel
     let open = NSButton(title: "Talk to your agent", target: nil, action: nil)
@@ -222,6 +271,7 @@ app.setActivationPolicy(.regular)
 let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let recallMode = args.count == 4 && args[0] == "--recall-smoke"
+let codingMode = args.count == 6 && args[0] == "--coding-smoke"
 let bridge: DemoBridge?
 if demoMode {
     do { bridge = try DemoBridge(executable:args[1],script:args[2]) } catch { exit(2) }
@@ -237,7 +287,22 @@ menu.addItem(root)
 app.mainMenu = menu
 companion.showCompanion()
 app.activate(ignoringOtherApps: true)
-if recallMode {
+if codingMode {
+    let cb:DemoBridge
+    do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...5]))}catch{exit(30)}
+    let p=CodingPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)
+    func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:80);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
+    guard wait({p.last?.ok == true && !p.busy}) else{exit(31)}
+    let original=p.source.string
+    p.bad.performClick(nil);guard wait({p.hasProposal && !p.busy}) else{exit(32)}
+    p.verify.performClick(nil);guard wait({p.last?.ok == false && !p.busy}),!p.apply.isEnabled,p.source.string==original else{exit(33)}
+    p.cancel.performClick(nil);guard wait({!p.hasProposal && !p.busy}) else{exit(34)}
+    p.propose.performClick(nil);guard wait({p.hasProposal && !p.busy}),p.diff.stringValue.contains("+ widget") else{exit(35)}
+    p.verify.performClick(nil);guard wait({p.passed && !p.busy}),p.apply.isEnabled,p.source.string==original else{exit(36)}
+    p.apply.performClick(nil);guard wait({p.canUndo && !p.busy}),p.source.string.contains("widget([true, true, true, true])") else{exit(37)}
+    p.undo.performClick(nil);guard wait({!p.canUndo && !p.busy}),p.source.string==original else{exit(38)}
+    print("PASS: actual native coding workspace source/diff, isolated failing and passing Blood checks, explicit apply, exact undo.")
+} else if recallMode {
     let rb:DemoBridge
     do{rb=try DemoBridge(executable:args[1],script:args[2],extra:[args[3]])}catch{exit(20)}
     let p=RecallPanel(bridge:rb);p.window.makeKeyAndOrderFront(nil)

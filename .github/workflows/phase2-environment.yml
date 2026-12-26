@@ -20,6 +20,7 @@ jobs:
           node --test packages/app-framework/*.test.mjs
           node --test packages/agent-host/*.test.mjs
           node --test packages/recall/*.test.mjs
+          node --test packages/coding-workspace/*.test.mjs
           node --test web/*.test.mjs
           node tools/blood/verify-manual.mjs
       - name: Actual trusted widget browser renderer
@@ -88,4 +89,4 @@ jobs:
         run: FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash native/macos/prove-node-ui.sh
       - name: Optional native companion controls
         shell: bash
-        run: bash native/macos/prove-companion.sh
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" bash native/macos/prove-companion.sh
