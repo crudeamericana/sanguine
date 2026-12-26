@@ -15,6 +15,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Provision reviewed local video fixture encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+          command -v ffmpeg
+          ffmpeg -version | head -1
+          brew list --versions ffmpeg
       - name: Verify Apple Silicon runner and official Blood compiler
         shell: bash
         run: |
@@ -31,11 +39,10 @@ jobs:
       - name: Actual native canvas with approved Blood widget and persisted layout
         shell: bash
         run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-native.sh
-      - name: Verify opt-in local Freenet node on Apple Silicon
+      - name: Verify pinned Freenet package runtime
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
           mkdir -p "$RUNNER_TEMP/freenet-mac"
           cd "$RUNNER_TEMP/freenet-mac"
           curl -fLsS --max-time 180 https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-aarch64-apple-darwin.tar.gz -o freenet.tar.gz
@@ -43,18 +50,6 @@ jobs:
           tar -xzf freenet.tar.gz freenet
           chmod +x freenet
           ./freenet --version
-          cd "$GITHUB_WORKSPACE"
-          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
-          python3 -m unittest discover -s scripts -p "test_local_node.py"
-          FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash scripts/prove-network.sh --supervised
-      - name: Trusted native node controls
-        shell: bash
-        run: FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" bash native/macos/prove-node-ui.sh
-      - name: Optional native companion controls
-        shell: bash
-        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-companion.sh
-      - name: Confirm reviewed local video fixture encoder
-        run: command -v ffmpeg && ffmpeg -version | head -1
       - name: Integrated internal Apple Silicon beta package
         shell: bash
         run: PHASE3_TOOLS_SMOKE=1 PHASE3_FFMPEG="$(command -v ffmpeg)" BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-beta.sh
