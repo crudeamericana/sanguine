@@ -15,10 +15,10 @@ try{
  await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready');
  await page.locator('#post-text').fill('Browser proof: hello');
  await page.getByRole('button',{name:'Post',exact:true}).click();
- await page.getByText('Browser proof: hello',{exact:true}).waitFor();
+ await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).waitFor();
  await page.getByRole('button',{name:'My work'}).click();
- await page.locator('[name=title]').fill('Browser proof widget');
- await page.locator('[name=text]').fill('A local declarative starter');
+ await page.locator('#draft-form [name=title]').fill('Browser proof widget');
+ await page.locator('#draft-form [name=text]').fill('A local declarative starter');
  await page.getByRole('button',{name:'Create draft'}).click();
  await page.getByText('Draft — not in the feed',{exact:true}).waitFor();
  await page.locator('#actor').selectOption({label:'Morgan'});
@@ -32,14 +32,14 @@ try{
  await page.getByRole('button',{name:'Publish',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready');
  await page.getByRole('button',{name:'Home',exact:true}).click();
- await page.getByText('Browser proof widget',{exact:true}).waitFor();
+ await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
  await page.getByRole('button',{name:'View repository',exact:true}).click();
  await page.getByRole('button',{name:'Retain this exact synthetic release for 60 seconds'}).click();
  await page.getByText('1 fresh local retention(s). Not a peer availability guarantee.',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Stop retaining'}).click();
  await page.getByText('0 fresh local retention(s). Not a peer availability guarantee.',{exact:true}).waitFor();
  await page.reload();
- await page.getByText('Browser proof widget',{exact:true}).waitFor();
- assert.ok(await page.getByText('Browser proof: hello',{exact:true}).isVisible());
+ await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
+ assert.ok(await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).isVisible());
  console.log('PASS: actual isolated synthetic browser draft → independent review → Publish card, explicit retain/stop, reload.');
 }finally{await browser?.close();await preview.close()}
