@@ -11,11 +11,13 @@ const scopeFor=kind=>{
  if(kind.startsWith('seed.'))return 'seed';
  return ({'feed.reply':'comment','feed.repost':'repost','feed.follow':'follow','feed.like':'like'})[kind]??'post';
 };
-export function createSocialGraph({verifyPersonhood,now=Date.now}={}){
+export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null}={}){
  if(typeof now!=='function')throw Error('trusted clock');
- // This is a bounded in-memory local fixture. No durable user records, public socket,
- // credential integration or peer replication. All public/private projections are scoped.
+ // Bounded local fixture, optionally backed by a trusted synthetic signed-event journal.
+ // No public socket, real credential integration or peer replication. Room/seed lifecycle remains ephemeral.
  let history=[],bytes=0;const seen=new Map();
+ if(journal&&(!['read','append'].every(k=>typeof journal[k]==='function')))throw Error('trusted journal required');
+ let pending=Promise.resolve();
  function build(records){
   const identity=createIdentityState({verifyPersonhood});
   const publication=createPublicationState({hasIdentity:id=>identity.has(id)});
@@ -37,36 +39,44 @@ export function createSocialGraph({verifyPersonhood,now=Date.now}={}){
  }
  let state=build(history);
  const collaboration=createCollaborationState({hasIdentity:id=>state.identity.has(id),publicRelease:id=>state.publication.publicRelease(id),now});
- function submit(input,options){
+ function prepare(input,options){
   const e=verifyEnvelope(input),id=recordId(e),nonce=e.actor+':'+e.nonce,prev=seen.get(nonce);
-  if(prev){if(prev.id!==id)throw Error('nonce conflict');return structuredClone(prev.result)}
+  if(prev){if(prev.id!==id)throw Error('nonce conflict');return {duplicate:true,result:structuredClone(prev.result)}}
   const length=Buffer.byteLength(canonical(e));
   if(seen.size>=MAX_EVENTS||bytes+length>MAX_BYTES)throw Error('local graph capacity');
-  let result;
+  let result,candidate,persistable=true;
   if(e.kind.startsWith('room.')||e.kind.startsWith('seed.')){
    if(!state.identity.has(e.actor)||!state.identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
-   result=collaboration.apply(e,options);
+   // Room membership/retained bytes are intentionally ephemeral in durable mode until lifecycle replay is defined.
+   result=collaboration.apply(e,options);persistable=false;
   }else{
-   // Reconstruct a candidate graph, then dispatch exactly once. Publication and
-   // its optional feed card are committed together or not at all.
-   const candidate=build(history);
-   result=candidate.dispatch(e);
-   state=candidate;history.push(e);
+   candidate=build(history);result=candidate.dispatch(e);
   }
-  // No raw envelopes, consent refs, room content or retained bytes in public views.
   const safeResult={id,kind:e.kind,accepted:true};
   if(e.kind==='publish.release')safeResult.releaseId=result.id;
-  seen.set(nonce,{id,result:safeResult});bytes+=length;
-  return structuredClone(safeResult);
+  return {e,persistable,result:safeResult,commit(){
+    if(candidate){state=candidate;history.push(e)}
+    seen.set(nonce,{id,result:safeResult});bytes+=length;
+    return structuredClone(safeResult)
+  }};
+ }
+ function syncSubmit(input,options){const p=prepare(input,options);return p.duplicate?p.result:p.commit()}
+ if(journal){for(const e of journal.read()){if(e.kind.startsWith('room.')||e.kind.startsWith('seed.'))throw Error('unsupported durable private lifecycle');syncSubmit(e)}}
+ function submit(input,options){
+  if(!journal)return syncSubmit(input,options);
+  // Serialize candidate preparation through durability confirmation. Reject uncertain persistent writes;
+  // journal itself fails closed. No visible publication until exact event is durably committed.
+  const work=pending.then(async()=>{const p=prepare(input,options);if(p.duplicate)return p.result;if(p.persistable)await journal.append(p.e);return p.commit()});
+  pending=work.catch(()=>{});return work;
  }
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
  return Object.freeze({submit,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
-  thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
+  thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   repository:(id,v=null)=>state.publication.repository(id,viewer(v)),release:(id,v=null)=>state.publication.release(id,viewer(v)),
   preparePublish:(repo,draft,v)=>state.publication.preparePublish(repo,draft,viewer(v)),
   rooms:v=>collaboration.rooms(viewer(v)),room:(id,v)=>collaboration.room(id,viewer(v)),invitations:v=>collaboration.invitations(viewer(v)),
   availability:(id,v=null)=>collaboration.availability(id,viewer(v)),
-  stats:()=>({accepted:seen.size,signedRecordBytes:bytes,localOnly:true,persistent:false})
+  flush:()=>pending,stats:()=>({accepted:seen.size,signedRecordBytes:bytes,localOnly:true,persistent:Boolean(journal)})
  });
 }
