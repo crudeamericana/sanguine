@@ -1,5 +1,5 @@
 // Local signed collaboration and retention state. No transport, background seeding,
-// persistent storage, E2EE, or public availability guarantee.
+// E2EE, or public availability guarantee. Checkpoints are private authenticated-store data.
 import { createHash } from 'node:crypto';
 import { verifyEnvelope, recordId } from './core.mjs';
 const HEX = /^[0-9a-f]{64}$/;
@@ -22,13 +22,21 @@ function string(v,max) {
 }
 const digest = b => createHash('sha256').update(b).digest('hex');
 const copy = o => structuredClone(o);
-export function createCollaborationState({hasIdentity, publicRelease, now = Date.now} = {}) {
-  if (typeof hasIdentity !== 'function' || typeof publicRelease !== 'function' ||
+export function createCollaborationState({hasIdentity: identityLookup, publicRelease, now = Date.now, checkpoint: saved} = {}) {
+  if (typeof identityLookup !== 'function' || typeof publicRelease !== 'function' ||
       typeof now !== 'function') fail();
   const rooms = new Map(), claims = new Map(), records = new Set(), nonces = new Set();
   const blocked = new Map();
-  let sequence = 0;
-  const time = () => { const t=now(); if (!Number.isSafeInteger(t) || t < 0 || t > Number.MAX_SAFE_INTEGER-L.ttlMs) fail(); return t; };
+  let sequence=0, watermark=0, historical=null, capture=null, replayAt=null;
+  const events=[];
+  const validTime=t=>{if(!Number.isSafeInteger(t)||t<0||t>Number.MAX_SAFE_INTEGER-L.ttlMs)fail();return t;};
+  const time=()=>replayAt===null?(watermark=Math.max(validTime(now()),watermark)):replayAt;
+  function hasIdentity(a){
+    if(historical!==null)return historical.has(a);
+    const ok=Boolean(identityLookup(a));
+    if(ok&&capture)capture.add(a);
+    return ok;
+  }
   const expiry = (v,t) => {
     if (!Number.isSafeInteger(v) || v <= t || v > t+L.ttlMs) fail();
     return v;
@@ -59,6 +67,10 @@ export function createCollaborationState({hasIdentity, publicRelease, now = Date
     for (const [key,c] of claims) if (!fresh(c,t)) claims.delete(key);
   }
   function apply(input, options = {}) {
+    capture=new Set();
+    try{return admit(input,options);}finally{capture=null;}
+  }
+  function admit(input, options = {}) {
     const e = verifyEnvelope(input);
     const {actor,payload:p,kind,nonce} = e;
     if (!hasIdentity(actor)) fail();
@@ -153,7 +165,7 @@ export function createCollaborationState({hasIdentity, publicRelease, now = Date
         const sum=cs=>cs.reduce((s,c)=>s+c.bytes.length,0);
         if(other.length>=L.claims||mine.length>=L.claimsPerActor||
           sum(other)+m.size>L.bytesTotal||sum(mine)+m.size>L.bytesPerActor)fail();
-        const bytes=Buffer.from(options.bytes), c={actor,release,digest:hex,bytes,expiresAt,checkedAt:t};
+        const bytes=Buffer.from(options.bytes), c={actor,release,digest:hex,bytes,expiresAt,checkedAt:t,record:id};
         commit=()=>{prune(t);claims.set(k,c);};break;
       }
       case 'seed.stop': {
@@ -164,6 +176,8 @@ export function createCollaborationState({hasIdentity, publicRelease, now = Date
       default:fail();
     }
     commit(); records.add(id); nonces.add(n);sequence++;
+    watermark=Math.max(watermark,t);
+    if(historical===null)events.push({envelope:e,admittedAt:t,identities:[...capture].sort(),seedSize:kind==='seed.opt-in'?options.bytes.byteLength:null});
     return Object.freeze({id});
   }
   function room(id,viewer) {
@@ -206,5 +220,62 @@ export function createCollaborationState({hasIdentity, publicRelease, now = Date
     const c=claims.get(claimKey(viewer,id));
     return c&&digest(c.bytes)===c.digest?Buffer.from(c.bytes):null;
   }
-  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained});
+  // Only the authenticated owner-store may supply this checkpoint. It is not a public
+  // import or proof of historical identity verification. No historical seed bytes.
+  function checkpoint(){
+    const t=time();
+    const retention=[...claims.values()].filter(c=>fresh(c,t)).map(c=>({id:c.record,digest:c.digest,bytes:c.bytes.toString('base64')}));
+    return copy({version:1,watermark:t,events,retention});
+  }
+  function restore(s){
+    fields(s,['version','watermark','events','retention']);
+    if(s.version!==1||!Array.isArray(s.events)||s.events.length>L.records||
+      !Array.isArray(s.retention)||s.retention.length>L.claims)fail();
+    const horizon=validTime(s.watermark), latest=new Map();
+    for(const v of s.events){
+      fields(v,['envelope','admittedAt','identities','seedSize']);
+      const e=verifyEnvelope(v.envelope),t=validTime(v.admittedAt);
+      if(t<watermark||t>horizon||!Array.isArray(v.identities)||v.identities.length>256||
+        new Set(v.identities).size!==v.identities.length||v.identities.some(a=>typeof a!=='string'||!HEX.test(a))||!v.identities.includes(e.actor))fail();
+      const id=recordId(e),n=e.actor+':'+e.nonce;
+      if(records.has(id)||nonces.has(n))fail();
+      historical=new Set(v.identities);replayAt=t;
+      try{
+        if(e.kind==='seed.opt-in'||e.kind==='seed.stop'){
+          const p=e.payload;
+          fields(p,e.kind==='seed.opt-in'?['release','digest','expiresAt','rightsConfirmed']:['release','digest']);
+          const release=validId(p.release),hex=validId(p.digest),k=claimKey(e.actor,release);
+          if(e.kind==='seed.opt-in'){
+            const expiresAt=expiry(p.expiresAt,t);
+            if(p.rightsConfirmed!==true||!Number.isSafeInteger(v.seedSize)||v.seedSize<1||v.seedSize>L.bytesPerClaim)fail();
+            latest.set(k,{actor:e.actor,release,digest:hex,expiresAt,checkedAt:t,record:id,size:v.seedSize});
+          }else{
+            if(v.seedSize!==null||latest.get(k)?.digest!==hex)fail();
+            latest.delete(k);
+          }
+          records.add(id);nonces.add(n);sequence++;watermark=t;
+        }else{
+          if(v.seedSize!==null)fail();
+          admit(e);
+        }
+      }finally{historical=null;replayAt=null;}
+      events.push(copy(v));
+    }
+    watermark=horizon;
+    const byId=new Map([...latest.values()].map(c=>[c.record,c])),seen=new Set(), totals=new Map();
+    let totalBytes=0;
+    for(const v of s.retention){
+      fields(v,['id','digest','bytes']);const id=validId(v.id),c=byId.get(id);
+      if(!c||seen.has(id)||v.digest!==c.digest||typeof v.bytes!=='string'||v.bytes.length>Math.ceil(L.bytesPerClaim/3)*4)fail();
+      seen.add(id);
+      const bytes=Buffer.from(v.bytes,'base64');
+      if(bytes.toString('base64')!==v.bytes||bytes.length!==c.size||digest(bytes)!==c.digest)fail();
+      totalBytes+=bytes.length;const a=totals.get(c.actor)||{count:0,bytes:0};a.count++;a.bytes+=bytes.length;totals.set(c.actor,a);
+      if(totalBytes>L.bytesTotal||a.count>L.claimsPerActor||a.bytes>L.bytesPerActor)fail();
+      const claim={...c,bytes};
+      if(fresh(claim,time()))claims.set(claimKey(c.actor,c.release),claim);
+    }
+  }
+  if(saved!==undefined)restore(saved);
+  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained,checkpoint});
 }
