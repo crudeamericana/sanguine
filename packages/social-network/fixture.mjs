@@ -40,11 +40,12 @@ export async function createSocialFixture({journal=null,privateState=null,accoun
  }
  function view(id){
   const a=actor(id);
-  return {actors:actors.map(({label,id})=>({label,id})),viewer:id,feed:graph.feed(id,{mode:'all',limit:50}),repos:[...repos.values()].filter(x=>x.owner===id||x.reviewer===id||x.release).map(x=>({...x})),rooms:graph.rooms(id),invitations:graph.invitations(id),recognition:{display:graph.recognitionDisplay(id),achievements:graph.achievementProfile(id,id),cosmetics:graph.cosmeticsProfile(id,id),catalog:graph.cosmeticsCatalog()},stats:graph.stats()};
+  return {actors:actors.map(({label,id})=>({label,id})),viewer:id,feed:graph.feed(id,{mode:'all',limit:50}),repos:[...repos.values()].filter(x=>x.owner===id||x.reviewer===id||x.release).map(x=>({...x})),rooms:graph.rooms(id),invitations:graph.invitations(id),recognition:{recap:graph.recapView(id),display:graph.recognitionDisplay(id),achievements:graph.achievementProfile(id,id),cosmetics:graph.cosmeticsProfile(id,id),catalog:graph.cosmeticsCatalog()},stats:graph.stats()};
  }
  async function action(a,input){
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('invalid action');
   switch(input.kind){
+   case 'recap':await graph.recapAction(a.id,input.preference);break;
    case 'recognition-display':await graph.setRecognitionDisplay(a.id,input.enabled===true);break;
    case 'cosmetics-select':await graph.selectCosmetics(a.id,input.choices);break;
    case 'post':await write(a,'feed.post',{text:input.text});break;
