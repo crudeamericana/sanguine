@@ -9,9 +9,9 @@ import {createSocialFixture} from './fixture.mjs';
 const assets=new Map([['/', ['index.html','text/html; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/app.mjs',['app.mjs','application/javascript; charset=utf-8']]]);
 const get=(path)=>readFileSync(new URL('./preview/'+path,import.meta.url));
 const headers={'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin'};
-export async function startSocialPreview({journal=null,accounts=null,artifactRoot=null}={}){
+export async function startSocialPreview({journal=null,privateState=null,accounts=null,artifactRoot=null}={}){
  const temporary=!artifactRoot;let root=artifactRoot??await mkdtemp(join(tmpdir(),'paradise-local-artifacts-'));if(temporary){await chmod(root,0o700);root=await realpath(root)}const real=await realpath(root),stat=await lstat(root);if(real!==root||!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o700||stat.uid!==process.getuid?.()) {if(temporary)await rm(root,{recursive:true,force:true});throw Error('private canonical artifact root required')}
- let fixture;try{fixture=await createSocialFixture({journal,accounts,artifactRoot:root})}catch(e){if(temporary)await rm(root,{recursive:true,force:true});throw e}
+ let fixture;try{fixture=await createSocialFixture({journal,privateState,accounts,artifactRoot:root})}catch(e){if(temporary)await rm(root,{recursive:true,force:true});throw e}
  const token=randomBytes(32).toString('hex');
  let origin;
  function answer(res,status,data,type='application/json; charset=utf-8'){const b=type.startsWith('application/json')?Buffer.from(JSON.stringify(data)):data;if(b.length>512*1024){res.writeHead(413,headers);res.end();return}res.writeHead(status,{...headers,'Content-Type':type,'Content-Length':b.length});res.end(b)}
@@ -21,6 +21,7 @@ export async function startSocialPreview({journal=null,accounts=null,artifactRoo
    const u=new URL(req.url,origin);
    if(u.origin!==origin){answer(res,403,{ok:false,error:'Local origin required'});return}
    if(req.method==='GET'){
+    if(u.pathname.startsWith('/api/'))await fixture.refreshPrivate();
     if(assets.has(u.pathname)){const [path,type]=assets.get(u.pathname);answer(res,200,get(path),type);return}
     if(u.pathname==='/api/session'){answer(res,200,{ok:true,actor:fixture.first,token,data:fixture.view(fixture.first)});return}
     const a=u.searchParams.get('actor');
@@ -42,6 +43,6 @@ export async function startSocialPreview({journal=null,accounts=null,artifactRoo
  });
  s.maxConnections=8;s.maxRequestsPerSocket=20;
  await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(0,'127.0.0.1',resolve)});origin='http://127.0.0.1:'+s.address().port;
- return Object.freeze({origin,close:async()=>{await new Promise(r=>{s.close(r);s.closeAllConnections()});await fixture.flush();await fixture.graph.flush();if(temporary)await rm(root,{recursive:true,force:true})}});
+ return Object.freeze({origin,close:async()=>{await new Promise(r=>{s.close(r);s.closeAllConnections()});await fixture.flush();await fixture.graph.refreshPrivate();await fixture.graph.flush();if(temporary)await rm(root,{recursive:true,force:true})}});
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const p=await startSocialPreview();console.log('Synthetic localhost preview: '+p.origin);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{await p.close();process.exit(0)})}
