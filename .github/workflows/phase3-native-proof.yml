@@ -1,7 +1,7 @@
-name: Paradise Phase 3 future native package gate
+name: Paradise Phase 3 final integrated native verification
 on:
   push:
-    branches: [phase3-native-proof]
+    branches: [phase3-completion-native]
 permissions:
   contents: read
 jobs:
