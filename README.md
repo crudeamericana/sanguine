@@ -43,6 +43,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 - **Latest durable social candidate:** bounded signed identity, feed, private local rooms, reviewed release, encrypted local journal, reviewed app install/fork and local retention. **52/52 local and hosted tests passed**, plus actual sandboxed Chrome Publish, Following, app install/fork, retain/stop and restart with installed widget preserved. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52053923093) · [Evidence](https://github.com/crudeamericana/sanguine/blob/social-durable-local/docs/social-local-implementation.md) · [Social roadmap](https://github.com/crudeamericana/sanguine/blob/social-unified-local/docs/unified-social-roadmap.md)
 
+- **Offline public exchange proof:** 54/54 local tests on [separate exchange candidate](https://github.com/crudeamericana/sanguine/tree/social-public-exchange), including independent subprocesses exchanging selected author-signed public releases and text without private records. Not public peer federation. [Evidence](https://github.com/crudeamericana/sanguine/blob/social-public-exchange/docs/social-local-implementation.md)
+
 **Not released:** both the previous and latest integrated Mac verification jobs were canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour, BloodTorrent and BloodHeroUI remain candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
 
 ## Start here — humans and agents
