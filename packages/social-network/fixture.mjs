@@ -11,8 +11,8 @@ export function createFixtureAccounts(){
  function account(label){const {privateKey,publicKey}=generateKeyPairSync('ed25519');const raw=publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex');return {label,privateKey,raw,id:actorId(raw)}}
  return [account('Alex'),account('Morgan')];
 }
-export async function createSocialFixture({journal=null,accounts=null,artifactRoot=null}={}){
- const graph=createSocialGraph({journal});
+export async function createSocialFixture({journal=null,privateState=null,accounts=null,artifactRoot=null}={}){
+ const graph=createSocialGraph({journal,privateState});
  const actors=accounts??createFixtureAccounts(),[alice,bob]=actors;
  if(actors.length!==2||alice.id===bob.id)throw Error('two distinct synthetic accounts required');
  const actor=id=>{const a=actors.find(x=>x.id===id);if(!a)throw Error('synthetic account only');return a};
@@ -20,7 +20,7 @@ export async function createSocialFixture({journal=null,accounts=null,artifactRo
  for(const a of actors){if(!graph.identity(a.id))await write(a,'identity.register',{type:'external-human'});if(!graph.profile(a.id,a.id)?.name)await write(a,'feed.profile',{name:a.label,bio:'Local synthetic identity'});}
  const repos=new Map(),workflows=new Map(),artifactReviews=new Map();
  if(artifactRoot)for(const a of actors){const store=new AppStore(join(artifactRoot,a.id));workflows.set(a.id,{store,flow:createArtifactWorkflow({getRelease:(id,v)=>graph.release(id,v),store,resolveSigner:v=>{const z=actor(v);return {author:z.raw,privateKey:z.privateKey}}})})}
- if(journal)for(const e of journal.read()){
+ if(journal||privateState)for(const e of (journal?journal.read():privateState.read()?.social??[])){
    const p=e.payload,id=recordId(e);
    if(e.kind==='repo.create'){if(!actors.some(a=>a.id===e.actor))throw Error('unexpected synthetic owner');repos.set(id,{repo:id,owner:e.actor,title:p.name,description:p.description,draft:null,reviewer:null,share:false,review:null,release:null})}
    else if(e.kind==='repo.draft'){const r=repos.get(p.repo);if(!r)throw Error('missing synthetic repository');Object.assign(r,{draft:id,reviewer:p.reviewer,share:p.share,description:p.description,review:null,release:null})}
@@ -40,11 +40,13 @@ export async function createSocialFixture({journal=null,accounts=null,artifactRo
  }
  function view(id){
   const a=actor(id);
-  return {actors:actors.map(({label,id})=>({label,id})),viewer:id,feed:graph.feed(id,{mode:'all',limit:50}),repos:[...repos.values()].filter(x=>x.owner===id||x.reviewer===id||x.release).map(x=>({...x})),rooms:graph.rooms(id),invitations:graph.invitations(id),stats:graph.stats()};
+  return {actors:actors.map(({label,id})=>({label,id})),viewer:id,feed:graph.feed(id,{mode:'all',limit:50}),repos:[...repos.values()].filter(x=>x.owner===id||x.reviewer===id||x.release).map(x=>({...x})),rooms:graph.rooms(id),invitations:graph.invitations(id),recognition:{display:graph.recognitionDisplay(id),achievements:graph.achievementProfile(id,id),cosmetics:graph.cosmeticsProfile(id,id),catalog:graph.cosmeticsCatalog()},stats:graph.stats()};
  }
  async function action(a,input){
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('invalid action');
   switch(input.kind){
+   case 'recognition-display':await graph.setRecognitionDisplay(a.id,input.enabled===true);break;
+   case 'cosmetics-select':await graph.selectCosmetics(a.id,input.choices);break;
    case 'post':await write(a,'feed.post',{text:input.text});break;
    case 'like':await write(a,'feed.like',{target:input.target,enabled:input.enabled===true});break;
    case 'repost':await write(a,'feed.repost',{target:input.target});break;
@@ -57,6 +59,9 @@ export async function createSocialFixture({journal=null,accounts=null,artifactRo
    case 'room-create':await write(a,'room.create',{mode:'group',title:input.title});break;
    case 'room-message':await write(a,'room.message',{room:input.room,text:input.text});break;
    case 'room-invite':await write(a,'room.invite',{room:input.room,target:input.target,expiresAt:Date.now()+60000});break;
+   case 'room-revoke':await write(a,'room.revoke',{room:input.room,target:input.target});break;
+   case 'room-leave':await write(a,'room.leave',{room:input.room});break;
+   case 'room-close':await write(a,'room.close',{room:input.room});break;
    case 'room-accept':await write(a,'room.accept',{room:input.room,invitation:input.invitation});break;
    case 'seed':{const r=graph.release(input.release,a.id);if(!r||r.visibility!=='public'||input.approved!==true)throw Error('explicit public release consent required');await write(a,'seed.opt-in',{release:r.id,digest:r.digest,expiresAt:Date.now()+60000,rightsConfirmed:true},{bytes:Buffer.from(r.bundle,'utf8')});break}
    case 'unseed':{const r=graph.release(input.release,a.id);if(!r)throw Error('release unavailable');await write(a,'seed.stop',{release:r.id,digest:r.digest});break}
@@ -69,7 +74,7 @@ export async function createSocialFixture({journal=null,accounts=null,artifactRo
   const flow=w.flow,approval=()=>({ticket:input.ticket,releaseId:input.releaseId,viewer:a.id,digest:input.digest,resources:[],approved:input.approved===true,licenseReviewed:input.licenseReviewed===true});
   switch(input.kind){
    case 'inspect':{const review=flow.inspect({releaseId:input.releaseId,viewer:a.id});artifactReviews.set(a.id,{review});return {review,installed:w.store.list()}}
-   case 'install':{const saved=artifactReviews.get(a.id);artifactReviews.delete(a.id);if(!saved||saved.review.ticket!==input.ticket)throw Error('fresh exact artifact review required');const digest=flow.install(approval()),id=saved.review.manifest.id;return {digest,installed:w.store.list(),widget:w.store.render(id,new Map())}}
+   case 'install':{const saved=artifactReviews.get(a.id);artifactReviews.delete(a.id);if(!saved||saved.review.ticket!==input.ticket)throw Error('fresh exact artifact review required');const digest=flow.install(approval()),id=saved.review.manifest.id;await graph.recordInstalled({actor:a.id,releaseId:input.releaseId,packageDigest:digest});return {digest,installed:w.store.list(),widget:w.store.render(id,new Map())}}
    case 'stage-fork':{
     const previous=artifactReviews.get(a.id);artifactReviews.delete(a.id);if(!previous||previous.review.ticket!==input.ticket||typeof input.title!=='string'||!input.title.trim()||input.title.length>60||typeof input.description!=='string'||!input.description.trim()||input.description.length>300)throw Error('exact parent review and fork details required');
     const id='fork-'+randomBytes(12).toString('hex');
@@ -89,7 +94,8 @@ export async function createSocialFixture({journal=null,accounts=null,artifactRo
  }
  let queue=Promise.resolve();
  const dispatch=(id,input)=>{const result=queue.then(()=>action(actor(id),input));queue=result.catch(()=>{});return result};
- return Object.freeze({view,action:dispatch,artifact:(id,input)=>{const result=queue.then(()=>artifactAction(actor(id),input));queue=result.catch(()=>{});return result},flush:()=>queue,feed:(id,opts)=>graph.feed(actor(id).id,opts),relations:id=>graph.relations(actor(id).id),
+ await graph.refreshPrivate();
+ return Object.freeze({view,refreshPrivate:()=>graph.refreshPrivate(),action:dispatch,artifact:(id,input)=>{const result=queue.then(()=>artifactAction(actor(id),input));queue=result.catch(()=>{});return result},flush:()=>queue,feed:(id,opts)=>graph.feed(actor(id).id,opts),relations:id=>graph.relations(actor(id).id),
  repository:(id,repo)=>{const a=actor(id),p=repos.get(repo);if(!p||!p.release&&p.owner!==id&&p.reviewer!==id)throw Error('repository unavailable');const detail=graph.repository(repo,a.id);const composer=p.draft&&(p.owner===id||p.reviewer===id)&&!p.release?graph.preparePublish(repo,p.draft,id):null;return {detail,composer,state:{...p},releaseEvidence:p.release?graph.release(p.release,id)?.evidence??null:null,availability:p.release?graph.availability(p.release,id):null}},
  first:alice.id,second:bob.id,graph});
 }
