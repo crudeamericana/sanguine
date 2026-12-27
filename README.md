@@ -7,7 +7,7 @@ Imagine asking the AI you already use: “Make me a dashboard for my daily tasks
 
 Your computer, your tools, your choice of AI. Paradise is designed to be useful offline, too. Sharing is optional.
 
-**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [latest staged durable social candidate](https://github.com/crudeamericana/sanguine/tree/social-durable-local), or the [native/design baseline](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). The default branch is an overview.
+**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [latest staged durable social candidate](https://github.com/crudeamericana/sanguine/tree/social-durable-local), or the [native/design baseline](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). The default branch is an overview. Latest local lifecycle candidate: [social-private-lifecycle](https://github.com/crudeamericana/sanguine/tree/social-private-lifecycle).
 
 ## The vision
 
@@ -47,6 +47,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 **Not released:** both the previous and latest integrated Mac verification jobs were canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour, BloodTorrent and BloodHeroUI remain candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
 
+- **Latest private lifecycle candidate:** [social-private-lifecycle](https://github.com/crudeamericana/sanguine/tree/social-private-lifecycle) with encrypted private rooms and retained-copy restart/expiry/revocation, optional earned achievements, safe companion cosmetics, and opt-in recap. **86/86 local and hosted tests passed**, actual sandboxed Chrome integrated browser proof. Offline signed file handoff and synthetic issuer readiness are not live federation or real-person verification. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52062957466) · [Evidence](https://github.com/crudeamericana/sanguine/blob/social-private-lifecycle/docs/private-lifecycle-spec.md)
+
 ## Start here — humans and agents
 
 **Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged native/design candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). **Latest durable social candidate:** [`social-durable-local`](https://github.com/crudeamericana/sanguine/tree/social-durable-local), not merged or released. Prior [`social-unified-local`](https://github.com/crudeamericana/sanguine/tree/social-unified-local) is the verified ephemeral checkpoint. Intermediate branches are retained evidence snapshots, not alternate products.
@@ -60,6 +62,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 | [docs](https://github.com/crudeamericana/sanguine/tree/phase3-completion/docs) | Specs, evidence and remaining work |
 
 ### Reproduce local checks
+
+Latest local lifecycle regression: clone `social-private-lifecycle`, then run `node --test packages/social-network/*.test.mjs`. The optional localhost browser proof is **test-only**, uses synthetic identities and must not be automatically bundled with the native app. Real users, live federation, actual Apple Silicon package and public release remain separate gates.
 
 For the synthetic social preview, clone `social-durable-local`, then run `node --test packages/social-network/*.test.mjs` and `node packages/social-network/preview.mjs`. Open the printed local address. Two synthetic identities only; default CLI state clears on exit. The trusted fixture API supports encrypted journal and AppStore restart; room/seed state remains ephemeral. Never enter real credentials or private data. No live federation, public seeding or actual personhood verification.
 
