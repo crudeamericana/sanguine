@@ -7,7 +7,7 @@ Imagine asking the AI you already use: “Make me a dashboard for my daily tasks
 
 Your computer, your tools, your choice of AI. Paradise is designed to be useful offline, too. Sharing is optional.
 
-**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [current implementation branch](https://github.com/crudeamericana/sanguine/tree/phase3-completion), not the overview-only default branch.
+**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [implementation baseline](https://github.com/crudeamericana/sanguine/tree/phase3-completion) or [latest staged design candidate](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration), not the overview-only default branch.
 
 ## The vision
 
@@ -35,11 +35,13 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 - **Phase 2:** actual Apple Silicon Blood canvas, approved widget, opt-in node controls, companion, private recall, coding and global Cleanup with rollback. [Proof](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md)
 - **Phase 3 staging:** real offline AI inference (Qwen3 was a CI fixture only), local provider/ACP fixtures, BYOK consent, actual isolated Chromium, reviewed rooms, authorized local media transfer between independent processes, 1,362 Blood Watch records, signed local import/fork/rollback and selected canvas projection. **51/51 combined Linux tests passed**, plus supplemental local tests. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52028436367) · [Evidence](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase3-integration.md)
 
-**Not released:** final integrated Mac verification was canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour and BloodTorrent are candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
+- **Latest design candidate:** dark/light themes, three approved starter templates, private media offers, reviewed local room controls and literal community remix. **69/69 Linux tests passed**, including actual isolated Chromium. Native user-interface controls are staged but not verified. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52043776698) · [Evidence](https://github.com/crudeamericana/sanguine/blob/phase3-design-integration/docs/phase3-integration.md)
+
+**Not released:** both the previous and latest integrated Mac verification jobs were canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour, BloodTorrent and BloodHeroUI remain candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
 
 ## Start here — humans and agents
 
-**Canonical code:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). Intermediate `phase3-step*-finish` branches are retained evidence snapshots, not alternate products (Step 23 files match the integrated branch). `phase3-completion-native` is a separate Mac verification candidate.
+**Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration), not merged or released. Intermediate branches are retained evidence snapshots, not alternate products.
 
 | Read | Find |
 | --- | --- |
@@ -69,4 +71,4 @@ cargo test --locked --manifest-path crates/sanguine-identity/Cargo.toml
 FREENET_BINARY=/absolute/path/to/verified/freenet bash scripts/prove-network.sh
 ```
 
-See the [CI workflow](https://github.com/crudeamericana/sanguine/blob/phase3-completion/.github/workflows/phase3-completion.yml) for browser/media/provider fixtures. Blood authors: use the pinned `blood guide`, `blood test`, `blood check`, `blood lint` and `blood build`. No real accounts, production data, public network deployment or paid resources are required for these proofs.
+For the latest staged design changes, clone `phase3-design-integration` instead; its [design-system guide](https://github.com/crudeamericana/sanguine/blob/phase3-design-integration/docs/design-system.md) describes the templates and its [CI workflow](https://github.com/crudeamericana/sanguine/blob/phase3-design-integration/.github/workflows/phase3-design-integration.yml) covers the combined browser/media/provider regression and pending native acceptance. Blood authors: use the pinned `blood guide`, `blood test`, `blood check`, `blood lint` and `blood build`. No real accounts, production data, public network deployment or paid resources are required for these proofs.
