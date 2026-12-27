@@ -49,6 +49,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 - **Latest private lifecycle candidate:** [social-private-lifecycle](https://github.com/crudeamericana/sanguine/tree/social-private-lifecycle) with encrypted private rooms and retained-copy restart/expiry/revocation, optional earned achievements, safe companion cosmetics, and opt-in recap. **86/86 local and hosted tests passed**, actual sandboxed Chrome integrated browser proof. Offline signed file handoff and synthetic issuer readiness are not live federation or real-person verification. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52062957466) · [Evidence](https://github.com/crudeamericana/sanguine/blob/social-private-lifecycle/docs/private-lifecycle-spec.md)
 
+- **Latest native-intended local candidate:** [social-native-local](https://github.com/crudeamericana/sanguine/tree/social-native-local). Real local user-owned encrypted vault and signing key, explicit registration, own posts/repository shells/private literal tool installation and restart through trusted native stdio host, no fixture accounts. **101/101 local tests passed**; Apple Silicon AppKit source/package wiring staged, not compiled or run. Same-vault independent reviews denied, public federation and real human proof held. [Evidence](https://github.com/crudeamericana/sanguine/blob/social-native-local/docs/native-local-workspace.md)
+
 ## Start here — humans and agents
 
 **Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged native/design candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). **Latest durable social candidate:** [`social-durable-local`](https://github.com/crudeamericana/sanguine/tree/social-durable-local), not merged or released. Prior [`social-unified-local`](https://github.com/crudeamericana/sanguine/tree/social-unified-local) is the verified ephemeral checkpoint. Intermediate branches are retained evidence snapshots, not alternate products.
@@ -62,6 +64,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 | [docs](https://github.com/crudeamericana/sanguine/tree/phase3-completion/docs) | Specs, evidence and remaining work |
 
 ### Reproduce local checks
+
+Latest production-intended portable host proof: clone `social-native-local`, run `node --test packages/social-network/*.test.mjs`. The native local panel is staged for Apple Silicon; no current macOS package or actual native acceptance. No synthetic social preview or test identity bundled by the explicit module allowlist.
 
 Latest local lifecycle regression: clone `social-private-lifecycle`, then run `node --test packages/social-network/*.test.mjs`. The optional localhost browser proof is **test-only**, uses synthetic identities and must not be automatically bundled with the native app. Real users, live federation, actual Apple Silicon package and public release remain separate gates.
 
