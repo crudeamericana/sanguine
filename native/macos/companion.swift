@@ -193,6 +193,11 @@ final class CleanupPanel:NSObject {
 
 final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let window=NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:220,height:130),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
+    let showPet=NSButton(title:"Show companion",target:nil,action:nil)
+    let petChat=NSButton(title:"Talk to your agent",target:nil,action:nil)
+    let petPin=NSButton(checkboxWithTitle:"Keep above windows",target:nil,action:nil)
+    let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
     let discover=NSButton(title:"List installed local models",target:nil,action:nil)
     let models=NSPopUpButton()
     let compatiblePort=NSTextField(),compatibleModel=NSTextField()
@@ -211,16 +216,23 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     var last:DemoReply?
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Agent connections";window.isReleasedWhenClosed=false;window.delegate=self
-        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect))]{b.target=self;b.action=a}
+        window.title="Paradise · AI chat";window.isReleasedWhenClosed=false;window.delegate=self
+        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion))]{b.target=self;b.action=a}
         prompt.placeholderString="Message to selected agent/model"
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
         cloudModel.placeholderString="OpenAI model name";cloudKey.placeholderString="API key for this turn (not saved)"
-        let stack=NSStackView(views:[discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
+        let stack=NSStackView(views:[showPet,discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
         stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
-        window.contentView=stack;window.center();refresh()
+        let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
+        let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+        scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
+        window.contentView=scroll;window.center()
+        pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.level = .normal
+        let ps=NSStackView(views:[petStatus,petChat,petPin]);ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=6;ps.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8);pet.contentView=ps
+        petChat.setAccessibilityLabel("Talk to your agent");refresh()
     }
     func refresh(){
         discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
@@ -230,6 +242,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         cloud.isEnabled = !busy && !closed;cloudModel.isEnabled=cloud.isEnabled;cloudKey.isEnabled=cloudMode && connected && !busy && !closed
         prompt.isEnabled=connected && !busy && !closed;send.isEnabled=prompt.isEnabled;grant.isEnabled=prompt.isEnabled && !cloudMode && !acpMode
         stop.isEnabled = !closed
+        petStatus.stringValue = closed ? "Disconnected" : busy ? "Working…" : connected ? "Agent connected" : "No agent connected"
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
         guard !busy && !closed else{return};busy=true;last=nil;refresh()
@@ -260,7 +273,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     @objc func selectCompatible(){
         guard let port=Int(compatiblePort.stringValue),(1024...65535).contains(port),!compatibleModel.stringValue.isEmpty,
               confirm("Connect your existing local API?","The service is controlled by you and may forward prompts. Paradise does not promise it is offline.") else{return}
-        connected=false;cloudMode=false;cloudKey.stringValue=""
+        connected=false;cloudMode=false;acpMode=false;cloudKey.stringValue="";grant.state = .off
         request(["kind":"compatible","port":port,"model":compatibleModel.stringValue,"serviceControlled":true,"approved":true]){r in self.connected=r.ok}
     }
     @objc func selectACP(){
@@ -286,7 +299,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
         }
     }
-    func windowWillClose(_ notification:Notification){disconnect()}
+    @objc func showCompanion(){pet.makeKeyAndOrderFront(nil)}
+    @objc func showChat(){window.makeKeyAndOrderFront(nil)}
+    @objc func pinCompanion(){let pinned=petPin.state == .on;pet.isFloatingPanel=pinned;pet.level=pinned ? .floating : .normal}
+    func windowWillClose(_ notification:Notification){pet.orderOut(nil);disconnect()}
     @objc func disconnect(){
         closed=true;connected=false;cloudKey.stringValue=""
         if bridge.child.isRunning{bridge.child.terminate()}
@@ -441,9 +457,13 @@ if agentSmoke {
     do{b=try DemoBridge(executable:args[1],script:args[2])}catch{exit(51)}
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-    guard !p.send.isEnabled,!p.cloudKey.isEnabled else{exit(52)}
+    guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal else{exit(52)}
+    p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
+    p.petChat.performClick(nil);guard p.window.isVisible else{exit(59)}
+    p.petPin.state = .on;p.pinCompanion();guard p.pet.level == .floating else{exit(60)}
+    p.petPin.state = .off;p.pinCompanion();guard p.pet.level == .normal else{exit(61)}
     p.request(["kind":"compatible","port":port,"model":"fixture","serviceControlled":true,"approved":true]){r in p.connected=r.ok}
-    guard wait({!p.busy}),p.connected,p.send.isEnabled else{exit(53)}
+    guard wait({!p.busy}),p.connected,p.send.isEnabled,p.petStatus.stringValue=="Agent connected" else{exit(53)}
     p.prompt.stringValue="synthetic native agent";p.send.performClick(nil)
     guard wait({!p.busy}),p.last?.text=="native loopback fixture" else{exit(54)}
     p.cloudMode=true;p.connected=false

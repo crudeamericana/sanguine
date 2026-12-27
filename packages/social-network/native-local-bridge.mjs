@@ -6,7 +6,7 @@ import {createLocalSocialHost} from './local-social-host.mjs';
 import {createReviewSessionHost} from './review-session-host.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {lstat,realpath,mkdir} from 'node:fs/promises';
-import {join,isAbsolute} from 'node:path';
+import {join,isAbsolute,dirname} from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 const LIMIT=512*1024;
@@ -15,8 +15,21 @@ function exact(o,fields){if(!o||typeof o!=='object'||Array.isArray(o)||Object.ke
 function secret(s){if(typeof s!=='string'||Buffer.byteLength(s)<16||Buffer.byteLength(s)>1024)throw Error('Use a passphrase of at least 16 UTF-8 bytes');return Buffer.from(s,'utf8')}
 async function privateRoot(root){if(typeof root!=='string'||!isAbsolute(root)||await realpath(root)!==root)throw Error('Local private root required');const s=await lstat(root);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o777)!==0o700||s.uid!==process.getuid())throw Error('Local owner-only root required');return root}
 async function ensureChild(root,name){const p=join(root,name);try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=='EEXIST')throw e}return privateRoot(p)}
-export async function createNativeLocalService(root){
- await privateRoot(root);const vaultRoot=await ensureChild(root,'vault'),stateRoot=await ensureChild(root,'social-state'),appRoot=await ensureChild(root,'app-store');
+export async function resolveWorkspaceAppStore(root,sharedRoot=null){
+ await privateRoot(root);
+ if(sharedRoot===null)return ensureChild(root,'app-store');
+ if(sharedRoot!==join(dirname(root),'app-store'))throw Error('Only the owner workspace store is allowed');
+ await privateRoot(sharedRoot);
+ // Previous candidate stores remain intact. Never silently shadow or merge a
+ // nonempty store: owner must review and reconcile exact packages separately.
+ try{
+  const previous=await privateRoot(join(root,'app-store'));
+  if(new AppStore(previous).list().length)throw Error('Existing separate widget store requires reviewed reconciliation');
+ }catch(e){if(e.code!=='ENOENT')throw e}
+ return sharedRoot;
+}
+export async function createNativeLocalService(root,sharedRoot=null){
+ await privateRoot(root);const appRoot=await resolveWorkspaceAppStore(root,sharedRoot),vaultRoot=await ensureChild(root,'vault'),stateRoot=await ensureChild(root,'social-state');
  let vault=null,privateState=null,host=null,queue=Promise.resolve();
  async function lock(){try{await host?.close?.()}finally{host=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
  async function unlock(passphrase,create){
@@ -39,7 +52,7 @@ export async function createNativeLocalService(root){
  function perform(input){const work=queue.then(async()=>{try{return await command(input)}catch(e){return {ok:false,text:String(e.message).slice(0,400)}}});queue=work.catch(()=>{});return work}
  return Object.freeze({perform,close:async()=>{await queue;await lock()}});
 }
-async function main(){const root=process.argv[2];if(process.argv.length!==3)throw Error('Trusted local root required');const service=await createNativeLocalService(root);try{
+async function main(){const root=process.argv[2];if(![3,4].includes(process.argv.length))throw Error('Trusted local root required');const service=await createNativeLocalService(root,process.argv[3]??null);try{
  for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){if(Buffer.byteLength(line)>LIMIT)break;let reply;try{reply=await service.perform(JSON.parse(line));let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
  }finally{await service.close()}}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{process.exitCode=1});

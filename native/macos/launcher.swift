@@ -3,18 +3,23 @@ import Foundation
 import Darwin
 
 final class Launcher:NSObject,NSWindowDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:510,height:500),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:780,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
     let signature=NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
     let status=NSTextField(wrappingLabelWithString:"Local workspace. Network off until you explicitly start it.")
-    let workspace=NSButton(title:"Open workspace",target:nil,action:nil)
+    let workspace=NSButton(title:"Canvas",target:nil,action:nil)
     let sample=NSButton(title:"Approve and install sample widget",target:nil,action:nil)
     let manual=NSButton(title:"Read bundled Blood manual",target:nil,action:nil)
     let companion=NSButton(title:"Open companion (local demo)",target:nil,action:nil)
-    let localAgent=NSButton(title:"Connect installed local agent",target:nil,action:nil)
-    let phase3=NSButton(title:"Open community, media & browser tools",target:nil,action:nil)
-    let socialLocal=NSButton(title:"Open local social workspace",target:nil,action:nil)
+    let localAgent=NSButton(title:"AI chat & connections",target:nil,action:nil)
+    let phase3=NSButton(title:"Tools & catalog",target:nil,action:nil)
+    let socialLocal=NSButton(title:"Feed & people",target:nil,action:nil)
+    let repos=NSButton(title:"Repositories",target:nil,action:nil)
+    let rooms=NSButton(title:"Rooms",target:nil,action:nil)
+    let browser=NSButton(title:"Browser",target:nil,action:nil)
+    let media=NSButton(title:"Media",target:nil,action:nil)
+    let appearance=NSButton(title:"Profile & appearance",target:nil,action:nil)
     let recall=NSButton(title:"Open private recall",target:nil,action:nil)
     let node=NSButton(title:"Local node settings (isolated)",target:nil,action:nil)
     let code=NSButton(title:"Coding demo (local toolchain)",target:nil,action:nil)
@@ -33,10 +38,29 @@ final class Launcher:NSObject,NSWindowDelegate {
         let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=3
         brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
         brand.layer?.cornerRadius=8
-        let explanation=NSTextField(wrappingLabelWithString:"Internal local beta. The workspace is yours. Agent and coding demos are clearly labeled; no public network or cloud provider is connected.")
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup))] {b.target=self;b.action=a}
-        let stack=NSStackView(views:[brand,explanation,workspace,sample,manual,companion,localAgent,phase3,socialLocal,recall,node,code,cleanup,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
-        stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20);window.contentView=stack;window.center()
+        let explanation=NSTextField(wrappingLabelWithString:"Your personal workspace. Build tools, talk to your AI and organize your work. Everything starts locally; connect or share only when you choose.")
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(media,#selector(openMedia)),(appearance,#selector(openAppearance))] {b.target=self;b.action=a}
+        func group(_ title:String,_ buttons:[NSButton])->NSStackView{
+            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:13,weight:.semibold)
+            let v=NSStackView(views:([heading as NSView]+buttons.map{$0 as NSView}));v.orientation = .vertical;v.alignment = .leading;v.spacing=8
+            for b in buttons{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title)}
+            return v
+        }
+        let primary=group("Workspace",[workspace,localAgent,phase3,browser,media,recall])
+        let community=group("Community",[socialLocal,repos,rooms,appearance])
+        let support=group("Settings & help",[node,manual])
+        let experimental=group("Developer previews — optional",[sample,companion,code,cleanup])
+        let left=NSStackView(views:[primary,community]);left.orientation = .vertical;left.alignment = .leading;left.spacing=20
+        let right=NSStackView(views:[support,experimental]);right.orientation = .vertical;right.alignment = .leading;right.spacing=20
+        let columns=NSStackView(views:[left,right]);columns.orientation = .horizontal;columns.alignment = .top;columns.spacing=36;columns.distribution = .fillEqually
+        let stack=NSStackView(views:[brand,explanation,columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
+        stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
+        let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
+        let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+        scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
+        for v in [brand,explanation,columns,status] as [NSView]{v.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true}
+        window.contentView=scroll;window.minSize=NSSize(width:580,height:450);window.center()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
     func privateDir(_ url:URL)throws{
@@ -57,7 +81,10 @@ final class Launcher:NSObject,NSWindowDelegate {
         return p
     }
     func child(_ id:String,_ executable:URL,_ args:[String],cwd:URL){
-        if children[id]?.isRunning == true {status.stringValue="Already open";return}
+        if let running=children[id],running.isRunning{
+            _=NSRunningApplication(processIdentifier:running.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
+            status.stringValue="Already open: "+id+". Use its tabs to switch sections.";return
+        }
         do{let p=process(executable,args,cwd:cwd);try p.run();children[id]=p;status.stringValue="Opened "+id}
         catch{status.stringValue="Unable to open "+id}
     }
@@ -79,14 +106,21 @@ final class Launcher:NSObject,NSWindowDelegate {
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
     @objc func openLocalAgent(){child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs")],cwd:root)}
-    @objc func openPhase3(){
+    @objc func openPhase3(){openTools("catalog")}
+    @objc func openBrowser(){openTools("browser")}
+    @objc func openMedia(){openTools("media")}
+    func openTools(_ route:String){
         let d=root.appendingPathComponent("phase3-tools")
-        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path],cwd:root)}
+        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path,route],cwd:root)}
         catch{status.stringValue="Workspace tools unavailable"}
     }
-    @objc func openSocialLocal(){
+    @objc func openSocialLocal(){openSocial("feed")}
+    @objc func openRepos(){openSocial("repositories")}
+    @objc func openRooms(){openSocial("rooms")}
+    @objc func openAppearance(){openSocial("appearance")}
+    func openSocial(_ route:String){
         let d=root.appendingPathComponent("local-social")
-        do{try privateDir(d);child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),d.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="Local social workspace unavailable"}
+        do{try privateDir(d);let shared=root.appendingPathComponent("app-store");try privateDir(shared);child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),d.resolvingSymlinksInPath().path,route,shared.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="Local social workspace unavailable"}
     }
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
@@ -148,6 +182,7 @@ l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke{
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
+    guard l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
     let projection=root.appendingPathComponent("workspace/approved-widget.txt")
     if l.sample.isEnabled{
         l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
