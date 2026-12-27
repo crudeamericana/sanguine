@@ -3,6 +3,7 @@
 import {openVault,recoverVault} from './vault.mjs';
 import {openPrivateState} from './private-state.mjs';
 import {createLocalSocialHost} from './local-social-host.mjs';
+import {createReviewSessionHost} from './review-session-host.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {lstat,realpath,mkdir} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
@@ -20,7 +21,7 @@ export async function createNativeLocalService(root){
  async function lock(){try{await host?.close?.()}finally{host=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
  async function unlock(passphrase,create){
   if(host)throw Error('Lock the current workspace first');
-  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot)});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
+  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=createReviewSessionHost({vault,host:await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot)})});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
   catch(e){await lock().catch(()=>{});throw Error('Unable to open local workspace. Check passphrase and private storage.')}
   finally{key?.fill(0);pass?.fill(0)}
  }
