@@ -3,13 +3,13 @@ import {createRequire} from 'node:module';
 import {startSocialPreview} from './preview.mjs';
 import {openJournal} from './journal.mjs';
 import {createFixtureAccounts} from './fixture.mjs';
-import {mkdtemp,chmod,rm} from 'node:fs/promises';
+import {mkdtemp,chmod,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 const require=createRequire(import.meta.url);
 const {chromium}=require('playwright');
-const root=await mkdtemp(join(tmpdir(),'paradise-durable-browser-'));await chmod(root,0o700);const key=randomBytes(32),accounts=createFixtureAccounts();let journal=await openJournal({root,key});let preview=await startSocialPreview({journal,accounts});
+const root=await mkdtemp(join(tmpdir(),'paradise-durable-browser-'));await chmod(root,0o700);const key=randomBytes(32),accounts=createFixtureAccounts(),jroot=join(root,'journal'),aroot=join(root,'apps');await mkdir(jroot,{mode:0o700});await mkdir(aroot,{mode:0o700});let journal=await openJournal({root:jroot,key});let preview=await startSocialPreview({journal,accounts,artifactRoot:aroot});
 let browser;
 try{
  browser=await chromium.launch({executablePath:process.argv[2],headless:true,chromiumSandbox:true});
@@ -69,9 +69,14 @@ try{
  await page.reload();
  await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
  assert.ok(await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).isVisible());
- await preview.close();await journal.close();journal=await openJournal({root,key});preview=await startSocialPreview({journal,accounts});
+ await preview.close();await journal.close();journal=await openJournal({root:jroot,key});preview=await startSocialPreview({journal,accounts,artifactRoot:aroot});
  await page.goto(preview.origin);
  await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
  assert.ok(await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).isVisible());
+ await page.locator('#actor').selectOption({label:'Morgan'});
+ await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready');
+ await page.getByRole('button',{name:'View repository',exact:true}).click();
+ await page.getByRole('button',{name:'Inspect application'}).click();
+ await page.getByText('Already installed locally.',{exact:true}).waitFor();
  console.log('PASS: actual isolated durable synthetic browser draft → independent review → Publish card, following, inspect/install, reviewed fork draft, explicit retain/stop, reload and journal/preview reopen.');
 }finally{await browser?.close();await preview.close();await journal.close();key.fill(0);await rm(root,{recursive:true,force:true})}
