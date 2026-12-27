@@ -69,7 +69,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
         for (control,values) in [(palette,["sanguine","paper","ink"]),(banner,["plain","ribbon","release-star"]),(badge,["none","maker","builder","remixer","keeper","collaborator"]),(pet,["sanguine","rose","ink","leaf"]),(accessory,["none","bow","cap","glasses","scarf","friend-pin"]),(animation,["still","blink","celebrate"])]{control.addItems(withTitles:values)}
         reduced.state = .on
         let companion=stack([label("Optional cosmetic preferences only. Earned choices require local verified evidence."),button("My achievements & companion",#selector(recognition)),companionPreview,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,button("Save cosmetic preferences…",#selector(saveAppearance))])
-        let account=stack([label("Create your own local key or unlock an existing encrypted vault."),pass,rowButtons([button("Create vault…",#selector(createVault),false),button("Unlock…",#selector(unlock),false),button("Lock",#selector(lock),false)]),button("Local identities",#selector(accountStatus),false),button("Register local human key…",#selector(register)),actor,button("Select local identity…",#selector(selectActor)),button("Export encrypted recovery…",#selector(backup)),button("Restore empty vault…",#selector(recover),false)])
+        let account=stack([label("Create your own local key or unlock an existing encrypted vault."),pass,rowButtons([button("Create vault…",#selector(createVault),false),button("Unlock…",#selector(unlock),false),button("Lock",#selector(lock),false)]),button("Local identities",#selector(accountStatus),false),button("Register local human key…",#selector(register)),actor,button("Register existing local key…",#selector(registerExisting)),button("Select local identity…",#selector(selectActor)),button("Export encrypted recovery…",#selector(backup)),button("Restore empty vault…",#selector(recover),false)])
         for (name,content) in [("Account",account),("Home",home),("Work / Publish",work),("Rooms",rooms),("Companion",companion)]{let tab=NSTabViewItem(identifier:name);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
         output.isEditable=false;output.isSelectable=true;output.font = .monospacedSystemFont(ofSize:12,weight:.regular)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
@@ -86,7 +86,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
     func show(_ r:[String:Any]){
         status.stringValue=(r["text"] as? String) ?? "Local response"
         if let u=r["unlocked"] as? Bool{unlocked=u}
-        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{output.string=items.map{item in let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12));let release=item["release"] as? [String:Any];return author+"\\n"+((item["text"] as? String) ?? (release?["title"] as? String) ?? "Shared reference")+"\\n"+((item["id"] as? String) ?? "")}.joined(separator:"\\n\\n");refreshButtons();return}
+        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{output.string=items.map{item in let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12));let release=item["release"] as? [String:Any];return author+"\n"+((item["text"] as? String) ?? (release?["title"] as? String) ?? "Shared reference")+"\n"+((item["id"] as? String) ?? "")}.joined(separator:"\n\n");refreshButtons();return}
+        if let data=r["data"] as? [String:Any]{let cosmetics=(data["cosmetics"] as? [String:Any]) ?? (data["format"] as? String == "paradise.cosmetics.v1" ? data:nil);if let c=cosmetics{self.companionPreview.isHidden=(c["petHidden"] as? Bool) ?? false;let assets=c["assets"] as? [String:Any],color=(assets?["petColor"] as? [String:Any])?["fill"] as? String;let colors:[String:NSColor]=["#8C1D2C":NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1),"#C75B79":NSColor(srgbRed:0.78,green:0.36,blue:0.47,alpha:1),"#365F86":NSColor(srgbRed:0.21,green:0.37,blue:0.53,alpha:1),"#398054":NSColor(srgbRed:0.22,green:0.50,blue:0.33,alpha:1)];self.companionPreview.layer?.backgroundColor=(colors[color ?? ""] ?? colors["#8C1D2C"]!).cgColor}}
         var safe=r;for key in ["recovery","token","digest","passphrase","privateKey","stateKey"]{safe.removeValue(forKey:key)}
         if let data=try? JSONSerialization.data(withJSONObject:safe,options:[.prettyPrinted,.sortedKeys]),let s=String(data:data,encoding:.utf8){output.string=String(s.prefix(36000))}else{output.string=status.stringValue}
         refreshButtons()
@@ -98,7 +99,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
     func mutate(_ action:[String:Any]){
         call(["command":"prepare","action":action]){r in
             guard r["ok"] as? Bool != false,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
-            let preview=r["preview"] as? String ?? String(describing:r["data"] ?? "Review exact local action")
+            let preview:String
+            if let data=r["data"],JSONSerialization.isValidJSONObject(data),let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),let exact=String(data:bytes,encoding:.utf8){preview=exact}else{preview=r["preview"] as? String ?? "Review exact local action"}
+            guard preview.utf8.count<=12000 else{self.status.stringValue="Exact review too large for this panel; action held.";self.call(["command":"cancel"]);return}
             guard self.confirm("Review local action",preview+"\nExact review digest: "+digest) else{self.status.stringValue="Cancelled; no action applied.";return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true])
         }
@@ -109,6 +112,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
     @objc func lock(){call(["command":"lock"])}
     @objc func accountStatus(){call(["command":"status"])}
     @objc func register(){mutate(["command":"register","type":"paradise-human"])}
+    @objc func registerExisting(){mutate(["command":"register-existing","actor":actor.stringValue])}
     @objc func selectActor(){guard confirm("Select this local identity?",actor.stringValue) else{return};call(["command":"select","actor":actor.stringValue,"approved":true])}
     @objc func feed(){call(["command":"feed"])}
     @objc func post(){mutate(["command":"post","text":message.stringValue])}
