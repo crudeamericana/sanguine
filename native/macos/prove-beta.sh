@@ -13,6 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" -o "$RES/bin/social-local"
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,first-widget} "$RES/bin/"
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
@@ -30,6 +31,10 @@ cp -R "$ROOT/vendor/blood" "$RES/vendor/"
 # Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
 cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
 cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+# Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
+mkdir "$RES/packages/social-network"
+cp "$ROOT/packages/social-network/"{core,identity,feed,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,native-local-bridge}.mjs "$RES/packages/social-network/"
+if find "$RES/packages/social-network" -type f \\( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \\) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "*-proof.mjs" \) -delete
 # Base distribution contains no model weights, Ollama, or packaged browser binary.
