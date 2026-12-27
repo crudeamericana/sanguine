@@ -199,5 +199,11 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
   }
   function suppress(postId) { const row=posts.get(id(postId)); if(!row) fail('unknown post'); if(!suppressed.has(postId)){suppressed.add(postId);generation++;} }
   function restore(postId) { id(postId); if(suppressed.delete(postId)) generation++; }
-  return Object.freeze({apply,addPublished,feed,post,thread,profile,suppress,restore});
+  function relations(viewer) {
+    viewer=viewerId(viewer); if(viewer===null) fail('identity required');
+    const prefix=viewer+':', values=map=>[...map.keys()].filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length)).sort();
+    const fs=values(follows);
+    return {followingActors:fs.filter(k=>k.startsWith('actor:')).map(k=>k.slice(6)).filter(active),followingProjects:fs.filter(k=>k.startsWith('project:')).map(k=>k.slice(8)).filter(x=>publicProject(x)),muted:values(mutes),blocked:values(blocks)};
+  }
+  return Object.freeze({apply,addPublished,feed,post,thread,profile,suppress,restore,relations});
 }
