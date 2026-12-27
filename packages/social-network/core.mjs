@@ -1,0 +1,31 @@
+import {createHash,createPublicKey,sign,verify,randomBytes} from 'node:crypto';
+const HEX64=/^[0-9a-f]{64}$/;
+const HEX32=/^[0-9a-f]{32}$/;
+const HEX128=/^[0-9a-f]{128}$/;
+const KIND=/^[a-z][a-z0-9.-]{0,63}$/;
+const DOMAIN=Buffer.from('paradise-social-envelope-v1\0');
+const SPKI=Buffer.from('302a300506032b6570032100','hex');
+export const MAX_RECORD_BYTES=64*1024;
+export function canonical(value){
+  let nodes=0;
+  function encode(v,depth){
+    if(++nodes>8192||depth>24)throw Error('JSON bounds');
+    if(v===null||typeof v==='boolean')return JSON.stringify(v);
+    if(typeof v==='string'){if(v.length>32768||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(v))throw Error('string bounds');return JSON.stringify(v)}
+    if(typeof v==='number'){if(!Number.isSafeInteger(v)||Object.is(v,-0))throw Error('integer required');return String(v)}
+    if(Array.isArray(v)){if(v.length>2048||Reflect.ownKeys(v).length!==v.length+1)throw Error('array bounds');const parts=[];for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d||!Object.hasOwn(d,'value'))throw Error('array element');parts.push(encode(d.value,depth+1))}return '['+parts.join(',')+']'}
+    if(typeof v!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(v)))throw Error('plain JSON required');
+    const keys=Object.keys(v).sort();if(keys.length>256||Reflect.ownKeys(v).length!==keys.length)throw Error('object bounds');
+    return '{'+keys.map(k=>{if(k.length>128||['__proto__','constructor','prototype'].includes(k)||!Object.hasOwn(Object.getOwnPropertyDescriptor(v,k),'value'))throw Error('unsafe key');return JSON.stringify(k)+':'+encode(v[k],depth+1)}).join(',')+'}';
+  }
+  const s=encode(value,0);if(Buffer.byteLength(s)>MAX_RECORD_BYTES)throw Error('record bounds');return s;
+}
+export const hash=value=>createHash('sha256').update(canonical(value)).digest('hex');
+export function actorId(publicKey){if(typeof publicKey!=='string'||!HEX64.test(publicKey))throw Error('key');return createHash('sha256').update(Buffer.from(publicKey,'hex')).digest('hex')}
+function exact(o,keys){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).sort().join(',')!==[...keys].sort().join(','))throw Error('unexpected fields')}
+function body(e){return {version:e.version,actor:e.actor,publicKey:e.publicKey,kind:e.kind,payload:e.payload,nonce:e.nonce}}
+function check(e){exact(e,['version','actor','publicKey','kind','payload','nonce','signature']);if(e.version!==1||typeof e.kind!=='string'||!KIND.test(e.kind)||typeof e.nonce!=='string'||!HEX32.test(e.nonce)||e.actor!==actorId(e.publicKey)||typeof e.signature!=='string'||!HEX128.test(e.signature))throw Error('invalid envelope');if(!e.payload||typeof e.payload!=='object'||Array.isArray(e.payload))throw Error('payload object required')}
+function deepFreeze(v){if(v&&typeof v==='object'){Object.freeze(v);for(const x of Object.values(v))deepFreeze(x)}return v}
+export function verifyEnvelope(e){const value=JSON.parse(canonical(e));check(value);const key=createPublicKey({key:Buffer.concat([SPKI,Buffer.from(value.publicKey,'hex')]),format:'der',type:'spki'});if(!verify(null,Buffer.concat([DOMAIN,Buffer.from(canonical(body(value)))]),key,Buffer.from(value.signature,'hex')))throw Error('signature rejected');return deepFreeze(value)}
+export function signEnvelope(privateKey,kind,payload,nonce=randomBytes(16).toString('hex')){const key=createPublicKey(privateKey);if(key.asymmetricKeyType!=='ed25519')throw Error('Ed25519 required');const raw=key.export({format:'der',type:'spki'}).subarray(-32).toString('hex');const e={version:1,actor:actorId(raw),publicKey:raw,kind,payload:JSON.parse(canonical(payload)),nonce};return verifyEnvelope({...e,signature:sign(null,Buffer.concat([DOMAIN,Buffer.from(canonical(e))]),privateKey).toString('hex')})}
+export function recordId(envelope){return hash(verifyEnvelope(envelope))}
