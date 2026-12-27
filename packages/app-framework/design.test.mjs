@@ -47,9 +47,9 @@ test('strict preferences reject unknown keys, malformed colors and accessors',()
   }
 });
 
-test('three reusable templates are data-only canonical valid protocol packages',()=>{
+test('five reusable templates are data-only canonical valid protocol packages',()=>{
   const catalog=listTemplates();
-  assert.deepEqual(catalog.map(x=>x.id),['daily-planner','project-board','reading-list']);
+  assert.deepEqual(catalog.map(x=>x.id),['daily-planner','project-board','agent-brief','media-plan','reading-list']);
   assert.ok(Object.isFrozen(catalog));
   for(const t of catalog){
     const options={id:t.id,version:'1.0.0',license:'MIT'};
@@ -93,4 +93,11 @@ test('templates fail closed on resource, rendering or malformed injection',()=>{
     ['daily-planner',{version:'wrong'}],['daily-planner',{id:'../secret'}]
   ]) assert.throws(()=>createTemplatePackage(id,{...options,...patch}),/unknown|invalid|unsupported|bounded|accessors/);
   assert.throws(()=>createTemplatePackage('daily-planner',{id:'safe-template'}),/missing/);
+});
+
+test('editable templates fit the exact native projection and remain private unless explicitly shared',()=>{
+  const p=inspectPackage(createTemplatePackage('agent-brief',{id:'private-brief',version:'1.0.0',license:'UNLICENSED',values:{goal:'My task',context:'Local notes',constraints:'Ask first'}}));
+  assert.equal(p.manifest.license,'UNLICENSED');assert.deepEqual(p.resources,[]);
+  assert.ok(Buffer.byteLength(p.manifest.title+'\n'+p.widget.blocks.map(b=>b.text).join('\n'))<=1024);
+  assert.throws(()=>createTemplatePackage('agent-brief',{id:'large-brief',version:'1.0.0',license:'UNLICENSED',values:{goal:'x'.repeat(400),context:'x'.repeat(400),constraints:'x'.repeat(400)}}),/bounded/);
 });

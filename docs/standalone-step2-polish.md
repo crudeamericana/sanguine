@@ -1,0 +1,12 @@
+# Standalone Step 2 — Clear, lean, accessible
+
+Baseline: standalone-unified-workspace 135870eb5fab99156e47a63fc76971ade6ba771f (Step 1: real 137/137 portable checks).
+
+## Product acceptance
+- Home explains what Paradise is in ordinary language and offers three non-blocking actions: start with canvas, choose a template, connect existing AI (optional). No required identity, payment, model download, external account, or peer. All normal surfaces remain accessible. Local network off by default.
+- Sanguine #8C1D2C wordmark, system text/background in trusted AppKit controls, semantic Blood canvas colors with accessible borders, stable dark/light theme. System keyboard and accessibility affordances; no animation or third party UI bundle. Profile cosmetics are optional, not a trust badge.
+- Five original editable starter dashboards: Daily planner, Project board, Reading list, Agent brief, Media plan. Templates expose exact section labels and default examples, user may replace literal text. No AI call, capability, script, data fetch or network. Private local draft default UNLICENSED; user explicitly reviews content, manifest and permission before immutable install. A new draft changes review digest and invalidates the old ticket. Projection <=1024 UTF-8 bytes including labels/title. Explicit selection shows the approved literal result on Blood canvas; re-open to see theme or projection.
+- Social account only when requested; locked/no-key/selected states clear. Vault create passphrase confirmation, optional local profile editor, identity switch clears previous private content. Never confuse a local key with verified human identity.
+- AI connection panel explains existing local model/service/agent and optional metered BYOK; no downloads. Companion status remains bound to same connection.
+- Portable proof: actual edited private template -> reviewed install -> exact persisted canvas projection; invalid stale approval denied, theme preserved on host reopen, previous standalone flows intact. Native proof: actual Apple Silicon first-run route/keyboard/accessibility, no implicit children/account/network, input and visual layout, complete clean install. Existing native runner cancellations not blindly retried; no public launch or beta yet.
+- BloodHeroUI candidate remains optional and unbundled until independent compatible compile, visual parity, license and measured size gate. No claim of adoption or new native build.

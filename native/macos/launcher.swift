@@ -3,11 +3,14 @@ import Foundation
 import Darwin
 
 final class Launcher:NSObject,NSWindowDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:780,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
     let signature=NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
     let status=NSTextField(wrappingLabelWithString:"Local workspace. Network off until you explicitly start it.")
+    let startCanvas=NSButton(title:"Start with canvas",target:nil,action:nil)
+    let startTemplate=NSButton(title:"Choose a starter template",target:nil,action:nil)
+    let startAgent=NSButton(title:"Connect your AI (optional)",target:nil,action:nil)
     let workspace=NSButton(title:"Canvas",target:nil,action:nil)
     let sample=NSButton(title:"Approve and install sample widget",target:nil,action:nil)
     let manual=NSButton(title:"Read bundled Blood manual",target:nil,action:nil)
@@ -37,15 +40,26 @@ final class Launcher:NSObject,NSWindowDelegate {
         tagline.textColor = .white
         let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=3
         brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
-        brand.layer?.cornerRadius=8
-        let explanation=NSTextField(wrappingLabelWithString:"Your personal workspace. Build tools, talk to your AI and organize your work. Everything starts locally; connect or share only when you choose.")
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(media,#selector(openMedia)),(appearance,#selector(openAppearance))] {b.target=self;b.action=a}
+        brand.layer?.cornerRadius=12
+        let explanation=NSTextField(wrappingLabelWithString:"Your personal workspace, built around you and your AI. Start locally with no account, payment, model download or network required.")
+        explanation.font = .systemFont(ofSize:14)
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
         func group(_ title:String,_ buttons:[NSButton])->NSStackView{
-            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:13,weight:.semibold)
+            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:14,weight:.semibold)
             let v=NSStackView(views:([heading as NSView]+buttons.map{$0 as NSView}));v.orientation = .vertical;v.alignment = .leading;v.spacing=8
-            for b in buttons{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title)}
+            for b in buttons{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:28).isActive=true}
             return v
         }
+        let startHeading=NSTextField(labelWithString:"Start here");startHeading.font = .systemFont(ofSize:20,weight:.semibold)
+        let startHint=NSTextField(wrappingLabelWithString:"Create a workspace, choose an editable dashboard, or connect an AI you already use. You can skip any step.");startHint.font = .systemFont(ofSize:14);startHint.textColor = .secondaryLabelColor
+        let startRow=NSStackView(views:[startCanvas,startTemplate,startAgent]);startRow.orientation = .horizontal;startRow.spacing=8;startRow.distribution = .fillEqually
+        for b in [startCanvas,startTemplate,startAgent]{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true}
+        let gettingStarted=NSStackView(views:[startHeading,startHint,startRow]);gettingStarted.orientation = .vertical;gettingStarted.alignment = .leading;gettingStarted.spacing=12
+        gettingStarted.edgeInsets=NSEdgeInsets(top:16,left:16,bottom:16,right:16)
+        gettingStarted.wantsLayer=true;gettingStarted.layer?.cornerRadius=12
+        gettingStarted.layer?.borderWidth=1;gettingStarted.layer?.borderColor=NSColor.separatorColor.cgColor
+        startHint.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
+        startRow.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
         let primary=group("Workspace",[workspace,localAgent,phase3,browser,media,recall])
         let community=group("Community",[socialLocal,repos,rooms,appearance])
         let support=group("Settings & help",[node,manual])
@@ -53,14 +67,14 @@ final class Launcher:NSObject,NSWindowDelegate {
         let left=NSStackView(views:[primary,community]);left.orientation = .vertical;left.alignment = .leading;left.spacing=20
         let right=NSStackView(views:[support,experimental]);right.orientation = .vertical;right.alignment = .leading;right.spacing=20
         let columns=NSStackView(views:[left,right]);columns.orientation = .horizontal;columns.alignment = .top;columns.spacing=36;columns.distribution = .fillEqually
-        let stack=NSStackView(views:[brand,explanation,columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
+        let stack=NSStackView(views:[brand,explanation,gettingStarted,columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
         stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
         let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
-        for v in [brand,explanation,columns,status] as [NSView]{v.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true}
-        window.contentView=scroll;window.minSize=NSSize(width:580,height:450);window.center()
+        for v in [brand,explanation,gettingStarted,columns,status] as [NSView]{v.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true}
+        window.contentView=scroll;window.minSize=NSSize(width:720,height:500);window.center()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
     func privateDir(_ url:URL)throws{
@@ -107,6 +121,7 @@ final class Launcher:NSObject,NSWindowDelegate {
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
     @objc func openLocalAgent(){child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs")],cwd:root)}
     @objc func openPhase3(){openTools("catalog")}
+    @objc func openTemplates(){openTools("templates")}
     @objc func openBrowser(){openTools("browser")}
     @objc func openMedia(){openTools("media")}
     func openTools(_ route:String){
@@ -182,7 +197,7 @@ l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke{
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
-    guard l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+    guard l.startCanvas.title=="Start with canvas",l.startTemplate.title=="Choose a starter template",l.startAgent.title=="Connect your AI (optional)",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
     let projection=root.appendingPathComponent("workspace/approved-widget.txt")
     if l.sample.isEnabled{
         l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}

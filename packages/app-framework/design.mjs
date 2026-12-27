@@ -75,6 +75,20 @@ const TEMPLATES=Object.freeze({
       Object.freeze({key:'progress',label:'Progress',example:'Record what is finished.'}),
       Object.freeze({key:'next',label:'Next milestone',example:'Describe the next decision or task.'})])
   }),
+  'agent-brief':Object.freeze({
+    title:'Agent brief',description:'Organize an AI task before choosing to send it.',
+    sections:Object.freeze([
+      Object.freeze({key:'goal',label:'Outcome',example:'Describe what you want to achieve.'}),
+      Object.freeze({key:'context',label:'Context',example:'Add only information you choose to share.'}),
+      Object.freeze({key:'constraints',label:'Boundaries',example:'List limits and approval requirements.'})])
+  }),
+  'media-plan':Object.freeze({
+    title:'Media plan',description:'Plan a creative project using your own material.',
+    sections:Object.freeze([
+      Object.freeze({key:'concept',label:'Concept',example:'Describe your idea.'}),
+      Object.freeze({key:'assets',label:'Owned assets',example:'List material you own or have permission to use.'}),
+      Object.freeze({key:'next',label:'Next action',example:'Write the next creative step.'})])
+  }),
   'reading-list':Object.freeze({
     title:'Reading list',description:'Keep a list of things to explore, with no fetching.',
     sections:Object.freeze([
@@ -105,6 +119,8 @@ export function createTemplatePackage(templateId,options) {
   const blocks=template.sections.flatMap(s=>[
     {type:'text',text:s.label}, {type:'text',text:literal(own(values,s.key)?values[s.key]:s.example)}
   ]);
-  return makePackage({id:options.id,version:options.version,title:own(options,'title')?options.title:template.title,
+  const title=own(options,'title')?options.title:template.title;
+  check(typeof title==='string'&&Buffer.byteLength(title+'\n'+blocks.map(b=>b.text).join('\n'))<=1024,'template projection must be bounded to 1024 UTF-8 bytes');
+  return makePackage({id:options.id,version:options.version,title,
     license:options.license,blocks,resources:[]});
 }

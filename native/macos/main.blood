@@ -6,7 +6,7 @@ namespace sanguine_desktop
 
 pub struct Workspace {
     pub layout: Layout = Layout {},
-    pub widget_text: str = "No approved widget installed",
+    pub widget_text: str = "Choose a starter template in Tools & catalog.",
     pub appearance: Appearance = .Dark,
 }
 
@@ -62,7 +62,7 @@ pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Ma
         if !(selected.kind is .File) || selected.len > 1024 { return "Selected projection unavailable" }
         return std.sys.Fs.read_text("selected-widget.txt")?
     }
-    if !std.sys.Fs.exists("approved-widget.txt")? { return "No approved widget installed" }
+    if !std.sys.Fs.exists("approved-widget.txt")? { return "Choose a starter template in Tools & catalog." }
     let st = std.sys.Fs.stat("approved-widget.txt")?
     if !(st.kind is .File) || st.len > 1024 { return "Approved projection unavailable" }
     std.sys.Fs.read_text("approved-widget.txt")?
@@ -81,7 +81,8 @@ fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32, appe
     let light = appearance is .Light
     let fill = if light { ui.Color.srgb(255u8,255u8,255u8,1.0) } else { ui.Color.srgb(33u8,28u8,33u8,1.0) }
     let ink = if light { ui.Color.srgb(33u8,22u8,26u8,1.0) } else { ui.Color.srgb(250u8,246u8,247u8,1.0) }
-    let surface = v.style(ui.Style { bg: .Some(fill), border: .Some(ui.Color.srgb(140u8, 29u8, 44u8, 1.0)), border_w: 1.0, radius: 12.0 })
+    let border = if light { ui.Color.srgb(152u8,127u8,131u8,1.0) } else { ui.Color.srgb(144u8,127u8,137u8,1.0) }
+    let surface = v.style(ui.Style { bg: .Some(fill), border: .Some(border), border_w: 1.0, radius: 12.0 })
     let head = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
     let body = v.style(ui.Style { color: .Some(ink) })
     v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(210.0), gap: 14.0, style: surface, pad: ui.Insets.all(18.0) }) { mut v =>
@@ -117,7 +118,7 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
                 panel(mut v, "status", "Workspace", "Offline ready", 220.0, s.appearance)
             }
         }
-        v.text("note", "Reorder and resize with the buttons. Layout is saved when you close.", secondary)
+        v.text("note", "Arrange your canvas. Close and reopen after choosing a widget or changing appearance in Tools.", secondary)
     }
 }
 

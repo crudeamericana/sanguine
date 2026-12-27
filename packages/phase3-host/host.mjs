@@ -55,7 +55,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      if(!["dark","light"].includes(m.appearance))throw Error("unsupported native canvas appearance");
      const theme=await applyTheme(m.appearance);return {...result("Saved "+theme.appearance+" Sanguine theme. Reopen workspace to apply appearance; permissions unchanged."),appearance:theme.appearance}
     }
-    case "template-list":return {...result("Choose a local starter template. No code runs."),templates:listTemplates().map(x=>({id:x.id,title:x.title,description:x.description}))}
+    case "template-list":return {...result("Choose a local starter template. No code runs."),templates:listTemplates().map(x=>({id:x.id,title:x.title,description:x.description,sections:x.sections.map(s=>({key:s.key,label:s.label,example:s.example}))}))}
     case "template-draft":{
      templatePending=undefined;
      const bytes=createTemplatePackage(m.templateId,{id:m.id,version:"1.0.0",license:m.license,...(m.title===undefined?{}:{title:m.title}),...(m.values===undefined?{}:{values:m.values})}),p=inspectPackage(bytes);

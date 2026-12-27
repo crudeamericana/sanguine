@@ -49,7 +49,7 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  await assert.rejects(run({kind:"theme-apply",appearance:"unknown"}),/appearance/);
  assert.equal((await run({kind:"theme-apply",appearance:"light"})).appearance,"light");
  assert.equal(await readFile(join(workspaceRoot,"selected-theme.txt"),"utf8"),"sanguine-theme-v1:light\n");
- assert.equal((await run({kind:"template-list"})).templates.length,3);
+ const choices=(await run({kind:"template-list"})).templates;assert.equal(choices.length,5);assert.deepEqual(choices.find(x=>x.id==="agent-brief").sections.map(x=>x.key),["goal","context","constraints"]);
  let draft=await run({kind:"template-draft",templateId:"daily-planner",id:"starter-test",title:"Starter test",license:"MIT"});
  await assert.rejects(run({kind:"template-install",reviewTicket:draft.reviewTicket,reviewDigest:"bad",licenseReviewed:true}),/review/);
  draft=await run({kind:"template-draft",templateId:"daily-planner",id:"starter-test",title:"Starter test",license:"MIT",values:{priorities:"Synthetic priority"}});
@@ -57,6 +57,14 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  assert.equal((await run({kind:"template-install",reviewTicket:draft.reviewTicket,reviewDigest:draft.reviewDigest,licenseReviewed:true})).installedId,"starter-test");
  assert.equal(new AppStore(appStoreRoot).render("starter-test",new Map()).blocks[1].text,"Synthetic priority");
  await assert.rejects(run({kind:"template-install",reviewTicket:draft.reviewTicket,reviewDigest:draft.reviewDigest,licenseReviewed:true}),/review/);
+ let custom=await run({kind:"template-draft",templateId:"agent-brief",id:"my-private-brief",title:"My brief",license:"UNLICENSED",values:{goal:"Original goal",context:"Private owner notes",constraints:"Ask before sharing"}});
+ const first=custom;custom=await run({kind:"template-draft",templateId:"agent-brief",id:"my-private-brief",title:"My brief",license:"UNLICENSED",values:{goal:"Edited goal",context:"Private owner notes",constraints:"Ask before sharing"}});
+ await assert.rejects(run({kind:"template-install",reviewTicket:first.reviewTicket,reviewDigest:first.reviewDigest,licenseReviewed:true}),/review/);
+ assert.ok(!new AppStore(appStoreRoot).list().some(x=>x.id==="my-private-brief"));
+ custom=await run({kind:"template-draft",templateId:"agent-brief",id:"my-private-brief",title:"My brief",license:"UNLICENSED",values:{goal:"Edited goal",context:"Private owner notes",constraints:"Ask before sharing"}});
+ assert.equal((await run({kind:"template-install",reviewTicket:custom.reviewTicket,reviewDigest:custom.reviewDigest,licenseReviewed:true})).installedId,"my-private-brief");
+ await run({kind:"publication-project",id:"my-private-brief"});
+ assert.equal(await readFile(join(workspaceRoot,"selected-widget.txt"),"utf8"),"My brief\nOutcome\nEdited goal\nContext\nPrivate owner notes\nBoundaries\nAsk before sharing");
  const source=join(d,"source.mp4");execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","testsrc2=size=160x90:rate=10:duration=1","-an","-c:v","mpeg4","-y",source]);
  const before=await readFile(source);
  await assert.rejects(run({kind:"media-import",path:source}),/authorization/);

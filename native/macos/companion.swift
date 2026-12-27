@@ -210,7 +210,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let prompt=NSTextField(),send=NSButton(title:"Send message",target:nil,action:nil)
     let grant=NSButton(checkboxWithTitle:"Allow synthetic workspace summary",target:nil,action:nil)
     let stop=NSButton(title:"Stop and disconnect",target:nil,action:nil)
-    let response=NSTextField(wrappingLabelWithString:"Local Ollama must be running with cloud disabled. No install or account access.")
+    let response=NSTextField(wrappingLabelWithString:"Not connected. If you already run an AI locally, connect it below. You can use Paradise without AI.")
     let bridge:DemoBridge
     var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
@@ -222,13 +222,18 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
         cloudModel.placeholderString="OpenAI model name";cloudKey.placeholderString="API key for this turn (not saved)"
-        let stack=NSStackView(views:[showPet,discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
+        let heading=NSTextField(labelWithString:"Your AI, your choice");heading.font = .systemFont(ofSize:20,weight:.semibold)
+        let hint=NSTextField(wrappingLabelWithString:"Connect a model or agent you already use. No model downloads, account creation, or payment is required. Metered cloud calls require separate consent.");hint.textColor = .secondaryLabelColor;hint.font = .systemFont(ofSize:14)
+        let stack=NSStackView(views:[heading,hint,showPet,discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
         stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
         let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
+        hint.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        response.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        for b in [discover,connect,compatible,acp,cloud,send,stop,showPet]{b.setAccessibilityLabel(b.title)}
         window.contentView=scroll;window.center()
         pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.level = .normal
         let ps=NSStackView(views:[petStatus,petChat,petPin]);ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=6;ps.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8);pet.contentView=ps
