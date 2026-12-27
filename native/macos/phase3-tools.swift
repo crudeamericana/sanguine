@@ -89,12 +89,21 @@ final class LocalWebPreview:NSObject,WKNavigationDelegate,WKUIDelegate,NSWindowD
     func webView(_ webView:WKWebView,createWebViewWith configuration:WKWebViewConfiguration,for navigationAction:WKNavigationAction,windowFeatures:WKWindowFeatures)->WKWebView?{nil}
 }
 
-final class ToolPanel:NSObject,NSWindowDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:680,height:640),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+// One fixed entry route per launcher destination. No URL, command string or runtime path comes from navigation.
+enum WorkspaceRoute:String {
+    case catalog, media, browser
+    var index:Int {
+        switch self {case .catalog:return 0;case .media:return 1;case .browser:return 2}
+    }
+}
+final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate {
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:710),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
     let player=AVPlayerView()
     let tabs=NSTabView()
-    let status=NSTextField(wrappingLabelWithString:"Local tools · no public sharing or automatic downloads")
+    let status=NSTextField(wrappingLabelWithString:"Ready · local tools, no automatic downloads or public sharing")
     let output=NSTextView()
+    var tabOutput:[Int:String]=[:],tabStatus:[Int:String]=[:]
+    var visibleTab=0
     let search=NSTextField(),forkID=NSTextField(),forkTitle=NSTextField()
     let appearances=NSPopUpButton(),templates=NSPopUpButton(),templateID=NSTextField(),templateTitle=NSTextField()
     let applyTheme=NSButton(title:"Apply appearance",target:nil,action:nil)
@@ -112,40 +121,57 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     let roomHealth=NSButton(title:"Room health",target:nil,action:nil)
     let stopRoom=NSButton(title:"Stop gateway",target:nil,action:nil)
     let openRoom=NSButton(title:"Open local board",target:nil,action:nil)
-    let catalog=NSButton(title:"Import Blood Watch snapshot",target:nil,action:nil)
+    let catalog=NSButton(title:"Import catalog file",target:nil,action:nil)
     let find=NSButton(title:"Search catalog",target:nil,action:nil)
-    let inspect=NSButton(title:"Inspect signed publication",target:nil,action:nil)
-    let install=NSButton(title:"Approve local install",target:nil,action:nil)
+    let inspect=NSButton(title:"Inspect signed tool",target:nil,action:nil)
+    let install=NSButton(title:"Install reviewed tool",target:nil,action:nil)
     let installed=NSPopUpButton(),listInstalled=NSButton(title:"List installed",target:nil,action:nil)
     let project=NSButton(title:"Show on canvas",target:nil,action:nil)
-    let restoreSample=NSButton(title:"Restore sample on canvas",target:nil,action:nil)
+    let restoreSample=NSButton(title:"Restore sample",target:nil,action:nil)
     let rollback=NSButton(title:"Restore reviewed version",target:nil,action:nil)
     let remixIndex=NSTextField(),remixText=NSTextField()
     let reviewRemix=NSButton(title:"Review text remix",target:nil,action:nil)
     let saveRemix=NSButton(title:"Save reviewed remix",target:nil,action:nil)
     var remixReview:ToolReply?
-    let fork=NSButton(title:"Save unsigned fork draft",target:nil,action:nil)
-    let media=NSButton(title:"Import owned video",target:nil,action:nil)
-    let reopen=NSButton(title:"Reopen retained video",target:nil,action:nil)
-    let remove=NSButton(title:"Remove local cached video",target:nil,action:nil)
+    let fork=NSButton(title:"Save fork draft",target:nil,action:nil)
+    let media=NSButton(title:"Import video",target:nil,action:nil)
+    let reopen=NSButton(title:"Open retained video",target:nil,action:nil)
+    let remove=NSButton(title:"Remove local cache",target:nil,action:nil)
     let nativePreview=NSButton(title:"Open offline web preview",target:nil,action:nil)
     var webPreview:LocalWebPreview?
-    let browser=NSButton(title:"Start optional reviewed browser",target:nil,action:nil)
+    let browser=NSButton(title:"Check optional browser",target:nil,action:nil)
     let read=NSButton(title:"Read preview",target:nil,action:nil)
     let details=NSButton(title:"Open preview details",target:nil,action:nil)
     let stop=NSButton(title:"Stop browser",target:nil,action:nil)
     let bridge:ToolBridge,root:URL
     var busy=false,hasCatalog=false,hasPublication=false,hasVideo=false,hasBrowser=false,closing=false
     var last:ToolReply?,publicationReview:ToolReply?,installedId:String?
-    init(bridge:ToolBridge,root:URL){
+    init(bridge:ToolBridge,root:URL,route:WorkspaceRoute = .catalog){
         self.bridge=bridge;self.root=root;super.init()
-        window.title="Paradise · Workspace tools";window.delegate=self
-        search.placeholderString="Find community tools";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title";remixIndex.placeholderString="Block index";remixText.placeholderString="New literal text"
+        window.title="Paradise · Workspace";window.delegate=self;window.contentMinSize=NSSize(width:760,height:710)
+        search.placeholderString="Name or description";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title";remixIndex.placeholderString="Block index";remixText.placeholderString="New literal text"
+        search.widthAnchor.constraint(greaterThanOrEqualToConstant:200).isActive=true
+        for field in [forkID,forkTitle,templateID,templateTitle]{field.widthAnchor.constraint(greaterThanOrEqualToConstant:150).isActive=true}
+        remixIndex.widthAnchor.constraint(greaterThanOrEqualToConstant:100).isActive=true
+        remixText.widthAnchor.constraint(greaterThanOrEqualToConstant:260).isActive=true
+        search.target=self;search.action=#selector(searchCatalog)
+        search.toolTip="Search the imported Blood Watch metadata. Nothing is downloaded."
+        inspect.toolTip="Choose a signed local declaration to inspect before installing."
+        install.toolTip="Requires inspection of the exact signature, license and capabilities."
+        media.toolTip="Choose a video you own or have permission to use."
+        browser.toolTip="Checks installation and exact digest. Does not launch a runtime without approval."
         appearances.addItems(withTitles:["Dark · Sanguine","Light · Sanguine"]);templateID.placeholderString="New app ID";templateTitle.placeholderString="App title"
         for (b,a) in [(catalog,#selector(importCatalog)),(find,#selector(searchCatalog)),(inspect,#selector(inspectPublication)),(install,#selector(installPublication)),(rollback,#selector(rollbackPublication)),(project,#selector(projectWidget)),(listInstalled,#selector(refreshInstalled)),(restoreSample,#selector(clearProjection)),(fork,#selector(forkPublication)),(reviewRemix,#selector(draftRemix)),(saveRemix,#selector(saveReviewedRemix)),(media,#selector(importMedia)),(reopen,#selector(reopenMedia)),(remove,#selector(removeMedia)),(prepareCopy,#selector(prepareLocalCopy)),(acceptCopy,#selector(acceptLocalCopy)),(stopCopy,#selector(stopLocalCopy)),(removeCopy,#selector(removeLocalCopy)),(reviewRoom,#selector(reviewLocalRooms)),(startRoom,#selector(startLocalRooms)),(roomHealth,#selector(checkRoomHealth)),(stopRoom,#selector(stopLocalRooms)),(openRoom,#selector(openLocalRoom)),(applyTheme,#selector(saveTheme)),(listTemplates,#selector(refreshTemplates)),(draftTemplate,#selector(reviewTemplate)),(installTemplate,#selector(approveTemplate)),(nativePreview,#selector(openNativePreview)),(browser,#selector(startBrowser)),(read,#selector(readBrowser)),(details,#selector(openDetails)),(stop,#selector(stopBrowser))]{b.target=self;b.action=a}
-        output.isEditable=false;output.isSelectable=true
-        let scroll=NSScrollView();scroll.documentView=output;scroll.hasVerticalScroller=true;scroll.heightAnchor.constraint(equalToConstant:155).isActive=true;scroll.widthAnchor.constraint(greaterThanOrEqualToConstant:610).isActive=true
-        player.controlsStyle = .inline;player.heightAnchor.constraint(equalToConstant:170).isActive=true;player.widthAnchor.constraint(greaterThanOrEqualToConstant:610).isActive=true
+        output.isEditable=false;output.isSelectable=true;output.isRichText=false
+        output.isVerticallyResizable=true;output.isHorizontallyResizable=false;output.autoresizingMask=[.width]
+        output.textContainer?.widthTracksTextView=true
+        output.textContainerInset=NSSize(width:10,height:8)
+        output.font=NSFont.systemFont(ofSize:13)
+        let scroll=NSScrollView();scroll.documentView=output;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true
+        scroll.borderType = .bezelBorder
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:180).isActive=true
+        scroll.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
+        player.controlsStyle = .inline;player.heightAnchor.constraint(equalToConstant:170).isActive=true;player.widthAnchor.constraint(greaterThanOrEqualToConstant:650).isActive=true
         func line(_ views:[NSView])->NSStackView{let s=NSStackView(views:views);s.orientation = .horizontal;s.spacing=8;return s}
         func tab(_ label:String,_ views:[NSView]){
             let item=NSTabViewItem(identifier:label);item.label=label
@@ -153,32 +179,69 @@ final class ToolPanel:NSObject,NSWindowDelegate {
             content.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
             item.view=content;tabs.addTabViewItem(item)
         }
-        tab("Community",[NSTextField(labelWithString:"BLOOD WATCH · DISCOVERY ONLY"),line([catalog,search,find]),line([inspect,install,rollback]),line([listInstalled,installed,project,restoreSample]),line([forkID,forkTitle,fork]),line([remixIndex,remixText]),line([reviewRemix,saveRemix])])
-        tab("Media",[NSTextField(labelWithString:"AUTHORIZED LOCAL MEDIA"),line([media,reopen,remove]),player,NSTextField(labelWithString:"ONE-SHOT LOCAL COPY · NO PUBLIC SHARING"),line([prepareCopy,acceptCopy,stopCopy,removeCopy])])
-        tab("Browser",[NSTextField(labelWithString:"OFFLINE PREVIEW / OPTIONAL REVIEWED RUNTIME"),line([nativePreview]),line([browser,read,details,stop])])
-        tab("Appearance & starters",[NSTextField(labelWithString:"SANGUINE APPEARANCE · REOPEN CANVAS TO APPLY"),line([appearances,applyTheme]),NSTextField(labelWithString:"LOCAL STARTERS · NO CODE RUNS"),line([listTemplates,templates]),line([templateID,templateTitle]),line([draftTemplate,installTemplate])])
-        tab("Rooms",[NSTextField(labelWithString:"OPTIONAL REVIEWED LOCAL ROOMS · READ ONLY"),line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
-        tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:620).isActive=true;tabs.heightAnchor.constraint(equalToConstant:340).isActive=true
-        let stack=NSStackView(views:[tabs,scroll,status])
+        func heading(_ title:String)->NSTextField{
+            let label=NSTextField(labelWithString:title);label.font=NSFont.systemFont(ofSize:16,weight:.semibold);return label
+        }
+        func note(_ title:String)->NSTextField{
+            let label=NSTextField(wrappingLabelWithString:title);label.textColor = .secondaryLabelColor
+            label.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true;return label
+        }
+        tab("Discover",[heading("Discover tools"),note("Import a local Blood Watch snapshot to browse projects. Install only an individually reviewed, signed declaration."),
+            line([catalog,search,find]),line([inspect,install,rollback]),line([listInstalled,installed]),line([project,restoreSample]),
+            line([forkID,forkTitle,fork]),line([remixIndex,remixText,reviewRemix,saveRemix])])
+        tab("Media",[heading("Local videos"),note("Play authorized videos privately. No automatic playback, upload or public seeding."),
+            line([media,reopen,remove]),player,heading("Private local copy"),line([prepareCopy,acceptCopy,stopCopy,removeCopy])])
+        tab("Browser",[heading("Browse safely"),note("The built-in offline preview requires no installed browser, website, account or network access."),
+            line([nativePreview]),heading("Optional browser runtime"),note("Check whether the reviewed runtime is available. It uses a fresh isolated profile and cannot launch without exact approval."),
+            line([browser,read,details,stop])])
+        tab("Appearance & starters",[heading("Make Paradise yours"),note("Choose a theme; reopen the canvas to apply it."),
+            line([appearances,applyTheme]),heading("Starter tools"),note("Create a reviewed local declaration from a reusable template. No code runs."),
+            line([listTemplates,templates]),line([templateID,templateTitle]),line([draftTemplate,installTemplate])])
+        tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
+            line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
+        tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
+        tabs.heightAnchor.constraint(equalToConstant:370).isActive=true
+        let outputLabel=NSTextField(labelWithString:"Action details")
+        outputLabel.font=NSFont.systemFont(ofSize:13,weight:.semibold)
+        status.widthAnchor.constraint(lessThanOrEqualToConstant:700).isActive=true
+        let stack=NSStackView(views:[tabs,outputLabel,scroll,status])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8;stack.edgeInsets=NSEdgeInsets(top:12,left:16,bottom:12,right:16)
-        window.contentView=stack;window.center();refresh()
+        window.contentView=stack;window.center()
+        tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self
+        refresh()
+    }
+    func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{!busy && !closing}
+    func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
+        guard let item=tabViewItem else{return}
+        let next=tabView.indexOfTabViewItem(item)
+        guard next>=0,next != visibleTab else{return}
+        tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
+        visibleTab=next
+        output.string=tabOutput[next] ?? ""
+        status.stringValue=tabStatus[next] ?? "Ready · no automatic downloads or public sharing"
+        refresh()
+    }
+    func displayed(_ review:ToolReply?)->Bool{
+        guard let review=review,review.ok,review.reviewTicket != nil,review.reviewDigest != nil else{return false}
+        return output.string==review.text
     }
     func refresh(){
         catalog.isEnabled = !busy;find.isEnabled = !busy && hasCatalog;search.isEnabled=find.isEnabled
-        inspect.isEnabled = !busy;install.isEnabled = !busy && hasPublication;rollback.isEnabled=install.isEnabled;listInstalled.isEnabled = !busy;installed.isEnabled = !busy;project.isEnabled = !busy && (installed.numberOfItems>0 || installedId != nil);restoreSample.isEnabled = !busy;fork.isEnabled=install.isEnabled;forkID.isEnabled=fork.isEnabled;forkTitle.isEnabled=fork.isEnabled;remixIndex.isEnabled=install.isEnabled;remixText.isEnabled=install.isEnabled;reviewRemix.isEnabled=install.isEnabled;saveRemix.isEnabled = !busy && remixReview != nil
+        inspect.isEnabled = !busy;install.isEnabled = !busy && hasPublication && displayed(publicationReview);rollback.isEnabled=install.isEnabled;listInstalled.isEnabled = !busy;installed.isEnabled = !busy;project.isEnabled = !busy && (installed.numberOfItems>0 || installedId != nil);restoreSample.isEnabled = !busy;fork.isEnabled=install.isEnabled;forkID.isEnabled=fork.isEnabled;forkTitle.isEnabled=fork.isEnabled;remixIndex.isEnabled=install.isEnabled;remixText.isEnabled=install.isEnabled;reviewRemix.isEnabled=install.isEnabled;saveRemix.isEnabled = !busy && displayed(remixReview)
         media.isEnabled = !busy && !hasVideo;reopen.isEnabled = !busy && hasVideo;remove.isEnabled = !busy && hasVideo
-        prepareCopy.isEnabled = !busy && hasVideo && !receivedCopy && copyReview==nil;acceptCopy.isEnabled = !busy && copyReview != nil;stopCopy.isEnabled=acceptCopy.isEnabled;removeCopy.isEnabled = !busy && receivedCopy
-        reviewRoom.isEnabled = !busy && !roomRunning;startRoom.isEnabled = !busy && roomReview != nil && !roomRunning;roomHealth.isEnabled = !busy && roomRunning;stopRoom.isEnabled=roomHealth.isEnabled;openRoom.isEnabled = !busy && roomRunning && roomURL != nil
-        appearances.isEnabled = !busy;applyTheme.isEnabled = !busy;listTemplates.isEnabled = !busy;templates.isEnabled = !busy;templateID.isEnabled = !busy;templateTitle.isEnabled = !busy;draftTemplate.isEnabled = !busy && templates.numberOfItems>0;installTemplate.isEnabled = !busy && templateReview != nil
+        prepareCopy.isEnabled = !busy && hasVideo && !receivedCopy && copyReview==nil;acceptCopy.isEnabled = !busy && displayed(copyReview);stopCopy.isEnabled = !busy && copyReview != nil;removeCopy.isEnabled = !busy && receivedCopy
+        reviewRoom.isEnabled = !busy && !roomRunning;startRoom.isEnabled = !busy && displayed(roomReview) && !roomRunning;roomHealth.isEnabled = !busy && roomRunning;stopRoom.isEnabled=roomHealth.isEnabled;openRoom.isEnabled = !busy && roomRunning && roomURL != nil
+        appearances.isEnabled = !busy;applyTheme.isEnabled = !busy;listTemplates.isEnabled = !busy;templates.isEnabled = !busy;templateID.isEnabled = !busy;templateTitle.isEnabled = !busy;draftTemplate.isEnabled = !busy && templates.numberOfItems>0;installTemplate.isEnabled = !busy && displayed(templateReview)
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
-        guard !busy && !closing else{return};busy=true;last=nil;refresh()
+        guard !busy && !closing else{return};busy=true;last=nil;status.stringValue="Working locally…";refresh()
         var request=m;request["approved"]=true
         bridge.request(request){r in
             self.busy=false;self.last=r
             if !self.closing{
-                self.status.stringValue=r?.ok == true ? "Local action completed" : (r?.text ?? "Local workspace unavailable")
+                self.status.stringValue=r?.ok == true ? "Local action completed" : (r == nil ? "Local workspace unavailable. Close and reopen this panel." : "Action not completed. See Action details.")
+                if let r=r,!r.ok{self.output.string=r.text}
                 if let r=r{done(r)};self.refresh()
             }
         }
@@ -196,16 +259,16 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     @objc func searchCatalog(){request(["kind":"catalog-search","query":search.stringValue]){r in self.output.string=r.text}}
     func publicationPath(_ path:String){hasPublication=false;publicationReview=nil;remixReview=nil;request(["kind":"publication-inspect","path":path]){r in self.hasPublication=r.ok && r.reviewTicket != nil && r.reviewDigest != nil;self.publicationReview=self.hasPublication ? r:nil;self.output.string=r.text}}
     @objc func inspectPublication(){if let path=choose(){publicationPath(path)}}
-    func publicationAction(_ kind:String,extra:[String:Any]=[:]){guard let r=publicationReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return};var m=extra;m["kind"]=kind;m["licenseReviewed"]=true;m["reviewTicket"]=ticket;m["reviewDigest"]=digest;hasPublication=false;publicationReview=nil;request(m){reply in self.output.string=reply.text;if let id=reply.installedId{self.installedId=id};if kind=="publication-remix-draft",reply.ok,reply.reviewTicket != nil,reply.reviewDigest != nil{self.remixReview=reply}}}
+    func publicationAction(_ kind:String,extra:[String:Any]=[:]){guard displayed(publicationReview),let r=publicationReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return};var m=extra;m["kind"]=kind;m["licenseReviewed"]=true;m["reviewTicket"]=ticket;m["reviewDigest"]=digest;hasPublication=false;publicationReview=nil;request(m){reply in self.output.string=reply.text;if let id=reply.installedId{self.installedId=id};if kind=="publication-remix-draft",reply.ok,reply.reviewTicket != nil,reply.reviewDigest != nil{self.remixReview=reply}}}
     func confirmedInstall(){publicationAction("publication-install")}
-    @objc func installPublication(){if confirm("Install this exact local declaration?","Review the signature, attribution, license and capabilities displayed above. No code runs; resource-bearing imports are refused."){confirmedInstall()}}
+    @objc func installPublication(){if confirm("Install this exact local declaration?","Review the signature, attribution, license and capabilities in Action details. No code runs; resource-bearing imports are refused."){confirmedInstall()}}
     @objc func draftRemix(){
         guard let index=Int(remixIndex.stringValue),index>=0,!remixText.stringValue.isEmpty,!forkID.stringValue.isEmpty,!forkTitle.stringValue.isEmpty else{return}
         remixReview=nil
         publicationAction("publication-remix-draft",extra:["id":forkID.stringValue,"title":forkTitle.stringValue,"edits":[["index":index,"text":remixText.stringValue]]])
     }
     @objc func saveReviewedRemix(){
-        guard let r=remixReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,
+        guard displayed(remixReview),let r=remixReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,
               confirm("Save this exact unsigned remix?","Review the new literal content, inherited license and attribution. No code runs and nothing is published.") else{return}
         remixReview=nil;request(["kind":"publication-remix-save","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text}
     }
@@ -232,7 +295,7 @@ final class ToolPanel:NSObject,NSWindowDelegate {
         }
     }
     func confirmedLocalCopy(){
-        guard let r=copyReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
+        guard displayed(copyReview),let r=copyReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
         copyReview=nil
         request(["kind":"media-copy-accept","reviewTicket":ticket,"reviewDigest":digest,"rightsConfirmed":true]){v in self.receivedCopy=v.ok;self.output.string=v.text}
     }
@@ -241,7 +304,7 @@ final class ToolPanel:NSObject,NSWindowDelegate {
     @objc func removeLocalCopy(){if confirm("Remove the received copy?","Only the separate local received cache changes."){request(["kind":"media-copy-remove"]){r in if r.ok{self.receivedCopy=false};self.output.string=r.text}}}
     @objc func reviewLocalRooms(){roomReview=nil;request(["kind":"room-review"]){r in self.roomReview=r.ok && r.reviewTicket != nil ? r:nil;self.output.string=r.text}}
     @objc func startLocalRooms(){
-        guard let r=roomReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,
+        guard displayed(roomReview),let r=roomReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,
               confirm("Start reviewed local gateway?","Exact review "+digest+"; loopback only, read-only. No public deployment.") else{return}
         roomReview=nil;request(["kind":"room-start","reviewTicket":ticket,"reviewDigest":digest]){v in
             self.roomRunning=v.ok;self.output.string=v.text
@@ -266,7 +329,7 @@ final class ToolPanel:NSObject,NSWindowDelegate {
         }
     }
     func confirmedTemplateInstall(){
-        guard let r=templateReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
+        guard displayed(templateReview),let r=templateReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
         templateReview=nil
         request(["kind":"template-install","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text;if let id=v.installedId{self.installedId=id}}
     }
@@ -286,19 +349,40 @@ final class ToolPanel:NSObject,NSWindowDelegate {
 }
 let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==9 && args[0]=="--smoke"
 let a=smoke ? Array(args.dropFirst()) : args
-guard a.count==5 || (smoke && a.count==8) else{exit(2)}
+guard (smoke && a.count==8) || (!smoke && (a.count==5 || a.count==6)) else{exit(2)}
+let route:WorkspaceRoute
+if !smoke && a.count==6{
+    guard let selected=WorkspaceRoute(rawValue:a[5]) else{exit(2)}
+    route=selected
+}else{route = .catalog}
 guard let rawRoot=canonicalPath(a[2]),(try? FileManager.default.attributesOfItem(atPath:a[2])[.type] as? FileAttributeType) == .typeDirectory else{exit(2)}
 let root=URL(fileURLWithPath:rawRoot)
 guard let bridge=try? ToolBridge(node:a[0],script:a[1],root:rawRoot,appStore:a[3],workspace:a[4],diagnostic:smoke) else{exit(2)}
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
-let panel=ToolPanel(bridge:bridge,root:root);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
+let panel=ToolPanel(bridge:bridge,root:root,route:route);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke {
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !panel.find.isEnabled,!panel.install.isEnabled,!panel.remove.isEnabled else{exit(3)}
+    // Verify all fixed route indices and independent output when navigating before a local action.
+    guard WorkspaceRoute(rawValue:"catalog")?.index==0,WorkspaceRoute(rawValue:"media")?.index==1,
+          WorkspaceRoute(rawValue:"browser")?.index==2,WorkspaceRoute(rawValue:"other")==nil,
+          panel.visibleTab==0 else{exit(22)}
+    panel.output.string="Synthetic Discover details";panel.tabs.selectTabViewItem(at:2)
+    guard panel.visibleTab==2,panel.output.string.isEmpty,!panel.hasBrowser else{exit(23)}
+    panel.output.string="Synthetic Browser details";panel.tabs.selectTabViewItem(at:0)
+    guard panel.visibleTab==0,panel.output.string=="Synthetic Discover details",!panel.hasBrowser else{exit(24)}
+    panel.output.string=""
+    print("PASS: fixed entry routes and separate per-tab action details without runtime start.")
     panel.catalogPath(a[5]);guard wait({!panel.busy}),panel.hasCatalog,panel.find.isEnabled else{print("FAIL synthetic catalog: "+(panel.last?.text ?? "bridge response missing"));exit(4)}
     print("PASS: native synthetic catalog import.")
     panel.search.stringValue="widget";panel.find.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Synthetic") else{print("FAIL synthetic search: "+(panel.last?.text ?? "response missing"));exit(5)}
     panel.publicationPath(a[6]);guard wait({panel.hasPublication && !panel.busy}),panel.install.isEnabled else{print("FAIL synthetic publication inspection: "+(panel.last?.text ?? "response missing"));exit(6)}
+    let inspectedText=panel.output.string
+    panel.output.string="Different result";panel.refresh()
+    guard !panel.install.isEnabled else{exit(25)}
+    panel.confirmedInstall();guard !panel.busy,panel.hasPublication else{exit(26)}
+    panel.output.string=inspectedText;panel.refresh()
+    guard panel.install.isEnabled else{exit(27)}
     panel.confirmedInstall();guard wait({!panel.busy}),panel.output.string.contains("Synthetic approved widget"),panel.project.isEnabled else{print("FAIL synthetic publication install: "+(panel.last?.text ?? "response missing"));exit(7)}
     panel.project.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Reopen workspace") else{exit(13)}
     panel.request(["kind":"publication-clear-projection"]){r in panel.output.string=r.text};guard wait({!panel.busy}),panel.output.string.contains("cleared") else{exit(14)}
