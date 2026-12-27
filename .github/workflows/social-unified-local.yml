@@ -1,0 +1,32 @@
+name: Paradise unified social local gate
+on:
+  push:
+    branches: [social-unified-local]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '24'}
+      - name: Pin disposable reviewed browser fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/social-preview" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+      - name: Actual signed graph regression and browser UI in loopback-only namespace
+        shell: bash
+        run: |
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            runuser -u "$1" -- env NODE_PATH="$2/node_modules" "$3" --test packages/social-network/*.test.mjs
+            runuser -u "$1" -- env NODE_PATH="$2/node_modules" "$3" packages/social-network/browser-proof.mjs "$4"
+          ' bash "$(id -un)" "$RUNNER_TEMP/social-preview" "$(command -v node)" "$(command -v google-chrome)"
