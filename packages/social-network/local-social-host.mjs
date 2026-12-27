@@ -1,0 +1,191 @@
+// Trusted native/in-process boundary. Never expose perform() to a widget,
+// public HTTP listener, remote agent, or untrusted IPC. The caller authenticates
+// the owner by opening the vault and presents exact consent itself.
+import {randomBytes} from 'node:crypto';
+import {canonical,hash,verifyEnvelope,actorId} from './core.mjs';
+import {createSocialGraph} from './graph.mjs';
+import {createArtifactWorkflow} from './artifact-workflow.mjs';
+import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
+import {inspectBundle} from '../community-index/controls.mjs';
+
+const H=/^[a-f0-9]{64}$/, TOKEN=/^[a-f0-9]{32}$/, TTL=120000, MAX_PENDING_INPUT=64*1024;
+const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+const id=x=>{check(typeof x==='string'&&H.test(x),'invalid id');return x};
+const literal=(x,n)=>{check(typeof x==='string'&&x.trim().length>0&&Buffer.byteLength(x)<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x),'invalid text');return x};
+const bool=x=>{check(typeof x==='boolean','invalid boolean');return x};
+function exact(x,required,optional=[]){check(x&&typeof x==='object'&&!Array.isArray(x)&&required.every(k=>Object.hasOwn(x,k))&&Object.keys(x).every(k=>required.includes(k)||optional.includes(k)),'invalid command fields')}
+const viewRelease=r=>r?{id:r.id,actor:r.actor,repo:r.repo,title:r.title,description:r.description,version:r.version,visibility:r.visibility,share:r.share,artifact:r.artifact,digest:r.digest,size:r.size}:null;
+function withoutBundle(obj){if(!obj)return null;const {bundle,...safe}=obj;return safe}
+function viewRepository(r){if(!r)return null;return {...r,drafts:r.drafts.map(withoutBundle)}}
+
+export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}={}){
+ check(vault&&['list','createIdentity','sign','close'].every(k=>typeof vault[k]==='function')&&privateState&&['read','replace','close'].every(k=>typeof privateState[k]==='function'),'unlocked local vault and private state required');
+ check(typeof now==='function','trusted clock required');
+ const graph=createSocialGraph({privateState,now});
+ const artifact=appStore?createArtifactWorkflow({getRelease:(id,v)=>graph.release(id,v),store:appStore,resolveSigner:()=>null,now}):null;
+ let selected=null,pending=null,closing=false,closed=false,tail=Promise.resolve(),closePromise,queued=0;
+ const owned=actor=>vault.list().some(x=>x.id===actor);
+ function actor(){check(selected&&owned(selected)&&graph.identity(selected)?.active,'select an active local identity');return selected}
+ const time=()=>{const t=now();check(Number.isSafeInteger(t)&&t>=0&&t<=Number.MAX_SAFE_INTEGER-TTL,'invalid clock');return t};
+ function cancel(){pending=null;artifact?.cancel()}
+ function stat(){return {localOnly:true,persistent:true,selected,identities:vault.list().map(x=>({id:x.id,publicKey:x.publicKey,type:x.type,registered:Boolean(graph.identity(x.id)),active:graph.identity(x.id)?.active===true})),publishRequiresIndependentReview:true}}
+ function independent(other){id(other);check(!owned(other)&&graph.identity(other)?.active===true,'independent external graph identity required')}
+ function inspectRelease(releaseId,a){check(artifact,'local artifact store not configured');const r=artifact.inspect({releaseId:id(releaseId),viewer:a});const {ticket,expiresAt,...safe}=r;artifact.cancel();return safe}
+ function localWidget(x){const bytes=makePackage({id:x.id,version:x.version,title:x.title,license:'UNLICENSED',blocks:[{type:'text',text:x.text}],resources:[]});return {bytes,review:inspectPackage(bytes)}}
+ function preview(a,action){
+  const c=action.command;
+  if(c==='register'){exact(action,['command','type']);check(['paradise-human','external-human'].includes(action.type),'local pseudonymous identity type required');return {type:action.type,assurance:'key-only',noPersonhoodClaim:true}}
+  if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
+  check(a!==null,'active local identity required');
+  switch(c){
+   case 'profile':exact(action,['command','name','bio']);literal(action.name,80);check(typeof action.bio==='string'&&Buffer.byteLength(action.bio)<=256,'invalid bio');break;
+   case 'post':exact(action,['command','text']);literal(action.text,512);break;
+   case 'reply':exact(action,['command','target','text']);id(action.target);literal(action.text,512);check(graph.post(action.target,a),'post unavailable');break;
+   case 'repost':exact(action,['command','target']);id(action.target);check(graph.post(action.target,a),'post unavailable');break;
+   case 'like':case 'mute':case 'block':exact(action,['command','target','enabled']);id(action.target);bool(action.enabled);break;
+   case 'follow':exact(action,['command','targetType','target','enabled']);check(['actor','project'].includes(action.targetType),'invalid follow target');id(action.target);bool(action.enabled);break;
+   case 'room-create':exact(action,['command','title']);literal(action.title,80);break;
+   case 'room-invite':exact(action,['command','room','target','expiresAt']);id(action.room);independent(action.target);check(Number.isSafeInteger(action.expiresAt)&&action.expiresAt>time()&&action.expiresAt<=time()+24*3600*1000,'invalid invitation expiry');break;
+   case 'room-accept':exact(action,['command','room','invitation']);id(action.room);id(action.invitation);break;
+   case 'room-message':exact(action,['command','room','text']);id(action.room);literal(action.text,512);break;
+   case 'create-local-widget': {exact(action,['command','title','text','id','version']);check(appStore,'local app store unavailable');literal(action.title,128);literal(action.text,1024);const {review}=localWidget(action);return {manifest:review.manifest,digest:review.digest,resources:review.resources,preview:review.widget.blocks,published:false}}
+   case 'repo-create':case 'draft':exact(action,['command','title','text']);literal(action.title,128);literal(action.text,2048);return {...action,publicationHeld:true,kind:'working repository description only; no signed artifact or feed share'};
+   case 'repo-draft': {
+    exact(action,['command','repo','bundle','description','reviewer','visibility','share']);id(action.repo);literal(action.bundle,32768);literal(action.description,2048);independent(action.reviewer);
+    check(graph.repository(action.repo,a)?.owner===a,'local repo owner required');
+    check(['public','private'].includes(action.visibility)&&typeof action.share==='boolean'&&(!action.share||action.visibility==='public'),'visibility choice required');
+    // Signed artifact must already exist and match vault actor; graph validates all bytes at commit.
+    const review=inspectBundle(action.bundle);check(actorId(review.author)===a,'artifact owner must match local actor');const leaf=JSON.parse(action.bundle).chain.at(-1);const pkg=inspectPackage(leaf.package);return {...action,bundle:undefined,bundleDigest:review.digest,manifest:review.manifest,resources:review.resources,licenseText:review.licenseText,attribution:review.attribution,lineage:review.lineage,preview:pkg.widget.blocks};
+   }
+   case 'repo-review':case 'publish': {
+    const publish=c==='publish';exact(action,publish?['command','repo','draft','review','approvalDigest','visibility','share']:['command','repo','draft','approvalDigest']);
+    id(action.repo);id(action.draft);id(action.approvalDigest);
+    const r=graph.repository(action.repo,a),p=graph.preparePublish(action.repo,action.draft,a);
+    check(r&&p&&p.approvalDigest===action.approvalDigest,'exact reviewed draft required');
+    if(publish){independent(p.reviewer);check(r.owner===a&&p.readyToPublish,'independent review not complete');id(action.review);check(action.visibility===p.visibility&&action.share===p.share,'review visibility differs')}
+    else {independent(r.owner);check(p.reviewer===a&&!p.reviewed,'independent reviewer required')}
+    return {...action,review:withoutBundle(p)};
+   }
+   case 'artifact-install': {
+    exact(action,['command','releaseId','licenseReviewed']);check(action.licenseReviewed===true,'explicit license review required');
+    const r=inspectRelease(action.releaseId,a);check(r.canInstall&&r.resources.length===0,'resource-bearing artifact held');return r;
+   }
+   case 'seed':case 'unseed': {
+    exact(action,c==='seed'?['command','releaseId','rightsConfirmed','expiresAt']:['command','releaseId']);
+    const r=graph.release(id(action.releaseId),a);check(r?.visibility==='public','public release unavailable');
+    if(c==='seed')check(action.rightsConfirmed===true&&Number.isSafeInteger(action.expiresAt)&&action.expiresAt>time(),'explicit rights and expiry required');
+    return {release:viewRelease(r),...(c==='seed'?{rightsConfirmed:true,expiresAt:action.expiresAt}:{})};
+   }
+   case 'recognition-display':exact(action,['command','enabled']);bool(action.enabled);break;
+   case 'cosmetics-select':exact(action,['command','choices']);break;
+   case 'recap-prefs':exact(action,['command','prefs']);break;
+   case 'recap-dismiss':exact(action,['command','cursor']);id(action.cursor);break;
+   case 'recap-challenge':exact(action,['command','challenge']);literal(action.challenge,64);break;
+   case 'recap-cancel':exact(action,['command']);break;
+   default:throw Error('unsupported local mutation');
+  }
+  return action;
+ }
+ async function commit(a,x){
+  const c=x.command;
+  if(c==='register'){
+   const key=await vault.createIdentity(x.type);check(owned(key.id),'new local identity unavailable');
+   await graph.submit(vault.sign(key.id,'identity.register',{type:x.type}));selected=key.id;return stat();
+  }
+  if(c==='register-existing'){const key=vault.list().find(v=>v.id===x.actor);await graph.submit(vault.sign(key.id,'identity.register',{type:key.type}));selected=key.id;return stat()}
+  check(actor()===a,'local actor changed');
+  const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
+  switch(c){
+   case 'profile':return signed('feed.profile',{name:x.name,bio:x.bio});
+   case 'post':return signed('feed.post',{text:x.text});
+   case 'reply':return signed('feed.reply',{target:x.target,text:x.text});
+   case 'repost':return signed('feed.repost',{target:x.target});
+   case 'like':case 'mute':case 'block':return signed('feed.'+c,{target:x.target,enabled:x.enabled});
+   case 'follow':return signed('feed.follow',{targetType:x.targetType,target:x.target,enabled:x.enabled});
+   case 'room-create':return signed('room.create',{mode:'group',title:x.title});
+   case 'room-invite':return signed('room.invite',{room:x.room,target:x.target,expiresAt:x.expiresAt});
+   case 'room-accept':return signed('room.accept',{room:x.room,invitation:x.invitation});
+   case 'room-message':return signed('room.message',{room:x.room,text:x.text});
+   case 'create-local-widget': {const {bytes,review}=localWidget(x);const digest=await appStore.install(bytes,{digest:review.digest,resources:[]});check(digest===review.digest,'local widget install mismatch');return {installed:true,id:review.manifest.id,version:review.manifest.version,digest,published:false}}
+   case 'repo-create':case 'draft':return signed('repo.create',{name:x.title,description:x.text});
+   case 'repo-draft':return signed('repo.draft',{repo:x.repo,bundle:x.bundle,description:x.description,reviewer:x.reviewer,visibility:x.visibility,share:x.share});
+   case 'repo-review':return signed('repo.review',{repo:x.repo,draft:x.draft,approvalDigest:x.approvalDigest,approve:true});
+   case 'publish':return signed('publish.release',{repo:x.repo,draft:x.draft,review:x.review,approvalDigest:x.approvalDigest,visibility:x.visibility,share:x.share});
+   case 'artifact-install':{
+    const r=artifact.inspect({releaseId:x.releaseId,viewer:a});check(r.canInstall&&r.resources.length===0,'artifact capabilities held');
+    const installed=await artifact.install({ticket:r.ticket,releaseId:x.releaseId,viewer:a,digest:r.digest,resources:[],approved:true,licenseReviewed:true});
+    const release=graph.release(x.releaseId,a);
+    if(release&&!owned(release.actor))await graph.recordInstalled({actor:a,releaseId:x.releaseId,packageDigest:r.packageDigest});
+    return {installed:true,packageDigest:r.packageDigest,releaseId:x.releaseId};
+   }
+   case 'seed':{
+    const release=graph.release(x.releaseId,a);
+    return signed('seed.opt-in',{release:x.releaseId,digest:release.digest,expiresAt:x.expiresAt,rightsConfirmed:true},{bytes:Buffer.from(release.bundle,'utf8')});
+   }
+   case 'unseed':{const release=graph.release(x.releaseId,a);return signed('seed.stop',{release:x.releaseId,digest:release.digest})}
+   case 'recognition-display':await graph.setRecognitionDisplay(a,x.enabled);return {enabled:x.enabled};
+   case 'cosmetics-select':await graph.selectCosmetics(a,x.choices);return {selected:true};
+   case 'recap-prefs':await graph.recapAction(a,{kind:'prefs',prefs:x.prefs});return graph.recapView(a);
+   case 'recap-dismiss':await graph.recapAction(a,{kind:'dismiss',cursor:x.cursor});return graph.recapView(a);
+   case 'recap-challenge':await graph.recapAction(a,{kind:'challenge',challenge:x.challenge});return graph.recapView(a);
+   case 'recap-cancel':await graph.recapAction(a,{kind:'cancel'});return graph.recapView(a);
+  }
+  throw Error('unsupported command');
+ }
+ function opts(x,fields){const result={};for(const k of fields)if(Object.hasOwn(x,k))result[k]=x[k];return result}
+ function read(x){
+  if(x.command==='status'){exact(x,['command']);return stat()}
+  const a=actor();
+  switch(x.command){
+   case 'feed':exact(x,['command'],['mode','query','limit','cursor']);return graph.feed(a,opts(x,['mode','query','limit','cursor']));
+   case 'post-detail':exact(x,['command','post']);return graph.post(id(x.post),a);
+   case 'thread':exact(x,['command','post'],['limit','cursor']);return graph.thread(id(x.post),a,opts(x,['limit','cursor']));
+   case 'relations':exact(x,['command']);return graph.relations(a);
+   case 'rooms':exact(x,['command']);return {rooms:graph.rooms(a),invitations:graph.invitations(a)};
+   case 'room':exact(x,['command','room']);return graph.room(id(x.room),a);
+   case 'local-widgets':exact(x,['command']);return appStore?.list()??[];
+   case 'repositories':exact(x,['command']);return (privateState.read()?.social??[]).filter(e=>e.kind==='repo.create').map(e=>viewRepository(graph.repository(hash(verifyEnvelope(e)),a))).filter(Boolean);
+   case 'repository':exact(x,['command','repo']);return viewRepository(graph.repository(id(x.repo),a));
+   case 'artifact-inspect':exact(x,['command','releaseId']);return inspectRelease(x.releaseId,a);
+   case 'recognition':exact(x,['command']);return {achievements:graph.achievementProfile(a,a),earned:graph.earned(a),display:graph.recognitionDisplay(a),cosmetics:graph.cosmeticsProfile(a,a),catalog:graph.cosmeticsCatalog()};
+   case 'recap':exact(x,['command']);return graph.recapView(a);
+   default:throw Error('unsupported local read');
+  }
+ }
+ function safePreview(p){const v={...p};delete v.bundle;delete v.ticket;return v}
+ function previewDigest(a,input,review){return hash({domain:'paradise.native.local-social-consent.v1',actor:a,input,review:safePreview(review)})}
+ async function run(x){
+  if(x.command==='cancel'){exact(x,['command']);cancel();return {ok:true,text:'Canceled.'}}
+  if(x.command==='select'){
+   exact(x,['command','actor','approved']);check(x.approved===true&&owned(id(x.actor))&&graph.identity(x.actor)?.active,'explicit active local identity selection required');cancel();selected=x.actor;return {ok:true,text:'Local identity selected.',data:stat()};
+  }
+  if(x.command==='prepare'){
+   exact(x,['command','action']);cancel();const a=['register','register-existing'].includes(x.action?.command)?null:actor(),review=preview(a,x.action);
+   // Canonical preview has no undefined members; exact action still includes signed bundle bytes.
+   const clean=safePreview(review),digest=previewDigest(a,x.action,clean),token=randomBytes(16).toString('hex');
+   pending={a,input:x.action,digest,token,issued:time()};
+   return {ok:true,text:'Review and confirm this exact local action.',token,digest,data:clean};
+  }
+  if(x.command==='confirm'){
+   const p=pending;cancel();exact(x,['command','token','digest','approved']);
+   check(p&&TOKEN.test(x.token)&&x.token===p.token&&x.digest===p.digest&&x.approved===true&&time()>=p.issued&&time()<=p.issued+TTL,'fresh exact approval required');
+   check(p.a===null||actor()===p.a,'local actor changed');
+   const current=preview(p.a,p.input);
+   check(previewDigest(p.a,p.input,current)===p.digest,'review changed; prepare again');
+   return {ok:true,text:'Local action completed.',data:await commit(p.a,p.input)};
+  }
+  if(x.command!=='status')await graph.refreshPrivate();
+  return {ok:true,text:'Local view.',data:read(x)};
+ }
+ function perform(raw){
+  if(closing||closed)return Promise.resolve({ok:false,text:'Local host closed.'});
+  let x;
+  try{const s=canonical(raw);check(Buffer.byteLength(s)<=MAX_PENDING_INPUT,'request size');x=JSON.parse(s);check(typeof x.command==='string','command required')}
+  catch{return Promise.resolve({ok:false,text:'Invalid local request.'})}
+  if(queued>=32)return Promise.resolve({ok:false,text:'Local request queue full.'});queued++;
+  const work=tail.then(async()=>{if(closed)return {ok:false,text:'Local host closed.'};try{return await run(x)}catch{if(x.command==='prepare'||x.command==='confirm')cancel();return {ok:false,text:'Local request rejected. Check identity, permissions, consent and availability.'}}}).finally(()=>{queued--});
+  tail=work.catch(()=>{});return work;
+ }
+ function close(){if(!closePromise){closing=true;closePromise=tail.then(async()=>{cancel();selected=null;closed=true;await graph.flush()})}return closePromise}
+ return Object.freeze({perform,close});
+}
