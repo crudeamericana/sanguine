@@ -42,6 +42,7 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
  function reviewRequestFor(a,request){
   const p=inspectReviewRequest(request,{reviewer:a,now:time()});
   independent(p.owner);check(p.reviewer===a,'request reviewer mismatch');
+  const envelope=verifyEnvelope(request);check(canonical(graph.registrationEvidence(p.owner))===canonical(envelope.payload.ownerRegistration)&&canonical(graph.registrationEvidence(a))===canonical(envelope.payload.reviewerRegistration),'request registration differs from pinned contacts');
   return p;
  }
  function responseFor(a,request,response){
