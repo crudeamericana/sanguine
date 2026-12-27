@@ -1,0 +1,44 @@
+// Trusted native product process. No listeners, fixtures, ambient identities or model bundles.
+// The only credential transport is the private parent-child stdin pipe.
+import {openVault,recoverVault} from './vault.mjs';
+import {openPrivateState} from './private-state.mjs';
+import {createLocalSocialHost} from './local-social-host.mjs';
+import {AppStore} from '../app-framework/store.mjs';
+import {lstat,realpath,mkdir} from 'node:fs/promises';
+import {join,isAbsolute} from 'node:path';
+import {createInterface} from 'node:readline';
+import {pathToFileURL} from 'node:url';
+const LIMIT=512*1024;
+const ok=(text,data={})=>({ok:true,text,...data});
+function exact(o,fields){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).length!==fields.length||!fields.every(k=>Object.hasOwn(o,k)))throw Error('Unexpected local request')}
+function secret(s){if(typeof s!=='string'||Buffer.byteLength(s)<16||Buffer.byteLength(s)>1024)throw Error('Use a passphrase of at least 16 UTF-8 bytes');return Buffer.from(s,'utf8')}
+async function privateRoot(root){if(typeof root!=='string'||!isAbsolute(root)||await realpath(root)!==root)throw Error('Local private root required');const s=await lstat(root);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o777)!==0o700||s.uid!==process.getuid())throw Error('Local owner-only root required');return root}
+async function ensureChild(root,name){const p=join(root,name);try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=='EEXIST')throw e}return privateRoot(p)}
+export async function createNativeLocalService(root){
+ await privateRoot(root);const vaultRoot=await ensureChild(root,'vault'),stateRoot=await ensureChild(root,'social-state'),appRoot=await ensureChild(root,'app-store');
+ let vault=null,privateState=null,host=null,queue=Promise.resolve();
+ async function lock(){try{await host?.close?.()}finally{host=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
+ async function unlock(passphrase,create){
+  if(host)throw Error('Lock the current workspace first');
+  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot)});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
+  catch(e){await lock().catch(()=>{});throw Error('Unable to open local workspace. Check passphrase and private storage.')}
+  finally{key?.fill(0);pass?.fill(0)}
+ }
+ async function command(input){
+  if(!input||typeof input.command!=='string')throw Error('Local command required');
+  switch(input.command){
+   case 'status':exact(input,['command']);return host?{...await host.perform(input),unlocked:true}:ok('Local workspace locked',{unlocked:false});
+   case 'unlock':exact(input,['command','passphrase','create','approved']);if(input.approved!==true||typeof input.create!=='boolean')throw Error('Explicit local unlock approval required');return unlock(input.passphrase,input.create);
+   case 'lock':exact(input,['command']);await lock();return ok('Local workspace locked',{unlocked:false});
+   case 'backup':{exact(input,['command','passphrase','approved']);if(!host||input.approved!==true)throw Error('Unlock and explicitly approve encrypted backup');const pass=secret(input.passphrase);let bytes;try{bytes=await vault.exportRecovery({passphrase:pass,approved:true})}finally{pass.fill(0)}const data=Buffer.from(bytes);if(data.length<1||data.length>LIMIT/2)throw Error('Encrypted backup exceeds local limit');return ok('Encrypted identity recovery package ready. Private workspace data is not included.',{recovery:data.toString('base64')})}
+   case 'recover':{exact(input,['command','recovery','passphrase','newPassphrase','approved']);if(host||input.approved!==true||typeof input.recovery!=='string'||input.recovery.length>LIMIT/2)throw Error('Explicit empty-vault recovery required');const bytes=Buffer.from(input.recovery,'base64');if(bytes.toString('base64')!==input.recovery)throw Error('Invalid recovery package');const old=secret(input.passphrase),next=secret(input.newPassphrase);try{const recovered=await recoverVault({root:vaultRoot,recovery:bytes,passphrase:old,newPassphrase:next,approved:true});await recovered.close();return unlock(input.newPassphrase,false)}catch{throw Error('Recovery refused. Existing vaults are never overwritten.')}finally{old.fill(0);next.fill(0)}}
+   default:if(!host)throw Error('Unlock local workspace first');return await host.perform(input);
+  }
+ }
+ function perform(input){const work=queue.then(async()=>{try{return await command(input)}catch(e){return {ok:false,text:String(e.message).slice(0,400)}}});queue=work.catch(()=>{});return work}
+ return Object.freeze({perform,close:async()=>{await queue;await lock()}});
+}
+async function main(){const root=process.argv[2];if(process.argv.length!==3)throw Error('Trusted local root required');const service=await createNativeLocalService(root);try{
+ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){if(Buffer.byteLength(line)>LIMIT)break;let reply;try{reply=await service.perform(JSON.parse(line));let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
+ }finally{await service.close()}}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{process.exitCode=1});
