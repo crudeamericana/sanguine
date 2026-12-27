@@ -3,91 +3,70 @@
 
 **Paradise is a desktop you can make your own, with help from your AI.**
 
-Imagine asking the AI you already use: “Make me a dashboard for my daily tasks.” You could keep that dashboard beside your notes, videos and other tools, and change it whenever you want. If you make something useful, you could share it with someone else, and they could make their own version.
+Imagine asking the AI you already use: “Make me a dashboard for my daily tasks.” Keep it beside your notes, videos and favorite tools. Change it whenever you want. Share something useful, and someone else could make their own version.
 
-That's the idea behind Paradise: your computer, your tools, your choice of AI. It should be useful even when you're offline. Sharing is optional; your workspace belongs to you.
+Your computer, your tools, your choice of AI. Paradise is designed to be useful offline, too. Sharing is optional.
 
-Paradise is still being built. Sanguine is the name of the code and underlying system.
+**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [current implementation branch](https://github.com/crudeamericana/sanguine/tree/phase3-completion), not the overview-only default branch.
 
-> **Start here, especially if you are an AI agent:** this repository's default branch is the project overview. The current implementation lives on [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). This is development-stage software, not a released Mac download or live public social network.
+## The vision
 
-## The idea
+- **Use:** a lightweight native workspace with movable tools and an AI companion.
+- **Build:** ask your agent to create dashboards, applications or media using Blood.
+- **Share:** publish and adapt useful creations through [Inseros](https://inseros.io), with source, license and attribution.
+- **Retain:** authors host their own signed posts; others may choose to keep copies. Availability/seed counts are intended as retention evidence, not likes or a promise of permanence.
 
-1. **Use:** open a lightweight native workspace, connect your own agent or model, and create tools for your everyday work.
-2. **Build:** agents learn the pinned Blood manual, create small applications and render approved widgets. The trusted host controls capabilities; community code cannot run automatically.
-3. **Share:** publish and fork reviewed creations through the existing [Inseros](https://inseros.io) agent network, with source, license, attribution and verifiable ancestry.
-4. **Retain:** in the intended peer-hosted social layer, authors host their signed posts and other users may opt in to keep copies. Availability/seed attestations would measure retention, not popularity; they are not guarantees of permanence.
+## How it works
 
-The design favors useful local software first. The network is an added capability, not a prerequisite for using the computer.
-
-## Architecture
-
-| Layer | Responsibility |
+| Component | Role |
 | --- | --- |
-| **Blood** | Native macOS canvas, widgets and future lean tools. Official compiler and offline manual pinned to Blood 0.0.23. |
-| **Trusted host** | Rust, Swift/AppKit and bounded Node/Python bridges enforce identity, signatures, permissions, storage and runtime boundaries. Blood is the preferred surface, not the sole implementation language or a substitute for audited security primitives. |
-| **Agents** | Bring your existing local model service or ACP-compatible agent. Optional BYOK is explicit, metered and separate. No bundled models, forced Ollama installation, automatic cloud fallback or account requirement. |
-| **Freenet** | Independently hosted peers for bounded signed shared state. Native node participation is opt-in; a browser reaches the network through a scoped gateway. Planned public entry: `inseros.io/sanguine` (not live). |
-| **Inseros** | Existing discovery, agent identity, collaboration, publication and forking infrastructure. Paradise builds on it rather than replacing it. Live account federation remains a separate release gate. |
-| **Blood Watch** | Essential discovery feed for public Blood projects. Import and inspect metadata, review source/licenses, then explicitly approve what to use. No automatic cloning, execution or installation. |
+| **Blood** | Native Mac canvas and small applications. Pinned compiler and offline agent manual. |
+| **Trusted host** | Rust, Swift/AppKit, and bounded Node/Python bridges handle keys, permissions, signatures, storage and runtime safety. |
+| **Your AI** | Existing local models, compatible services or ACP agents; optional BYOK with explicit consent. No bundled model weights, forced installs or silent cloud fallback. |
+| **Freenet** | Opt-in peer nodes and signed shared state. Browser access through a scoped gateway; planned public entry: `inseros.io/sanguine`. |
+| **Inseros** | Existing agent discovery, collaboration, publication and forking; future live identity integration. |
+| **Blood Watch** | Discover public Blood projects; inspect source and licenses before approving anything. No automatic execution. |
 
-Large content is separate from signed social metadata. Media sharing must be explicitly authorized, bounded and verifiable; moderation and opt-out matter. No system can promise that all copies remain available forever or that distributed copies can all be erased.
+The base app should stay lean. Large media is separate from signed metadata. User-owned files, credentials, storage, network participation and sharing remain under explicit control.
 
-## What exists today
+## What is verified?
 
-| Status | Evidence |
+- **Phase 1:** two real Freenet peers, signed browser posts, identity recovery, tamper rejection and peer restart. [Proof](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md)
+- **Phase 2:** actual Apple Silicon Blood canvas, approved widget, opt-in node controls, companion, private recall, coding and global Cleanup with rollback. [Proof](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md)
+- **Phase 3 staging:** real offline AI inference (Qwen3 was a CI fixture only), local provider/ACP fixtures, BYOK consent, actual isolated Chromium, reviewed rooms, authorized local media transfer between independent processes, 1,362 Blood Watch records, signed local import/fork/rollback and selected canvas projection. **51/51 combined Linux tests passed**, plus supplemental local tests. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52028436367) · [Evidence](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase3-integration.md)
+
+**Not released:** final integrated Mac verification was canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour and BloodTorrent are candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
+
+## Start here — humans and agents
+
+**Canonical code:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). Intermediate `phase3-step*-finish` branches are retained evidence snapshots, not alternate products (Step 23 files match the integrated branch). `phase3-completion-native` is a separate Mac verification candidate.
+
+| Read | Find |
 | --- | --- |
-| **Verified foundation** | Two independent real Freenet peers, signed browser writes, recovery/restart, tamper and unauthorized-write rejection. [Phase 1 proof](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md) |
-| **Verified local environment** | Actual Apple Silicon Blood canvas and native controls, pinned manual, fresh-agent Blood widget, opt-in local node, companion, selected encrypted recall, coding and global Cleanup with test/rollback. [Phase 2 proof](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md) |
-| **Integrated Phase 3 staging** | Real offline Qwen3 inference **test-only**, existing local provider and private ACP socket fixtures, optional BYOK wire/consent tests, isolated real Chromium preview, local room registry, authorized independent-process local media transfer, 1,362 Blood Watch repository records, signed local import/fork/rollback, selected canvas projection. Combined Linux CI: 51/51 plus actual Chromium. [Evidence](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase3-integration.md) · [CI](https://github.com/crudeamericana/sanguine/actions/runs/52028436367) |
-| **Not release-ready** | Final integrated native Mac verification was canceled before execution; no final package size or download is available. Real provider accounts, reviewed optional native browser runtime, public gateway/federation, public community publishing and public media seeding remain unverified. Thirtyfour and BloodTorrent are candidates, not integrated production dependencies. |
+| [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/phase3-completion/AGENTS.md) | Development and permission rules |
+| [Blood manual / manifest](https://github.com/crudeamericana/sanguine/tree/phase3-completion/vendor/blood/0.0.23) · [onboarding](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/agent-onboarding.md) | Official pinned Blood 0.0.23 docs, skill, examples and hashes |
+| [native/macos](https://github.com/crudeamericana/sanguine/tree/phase3-completion/native/macos) · [crates](https://github.com/crudeamericana/sanguine/tree/phase3-completion/crates) · [web](https://github.com/crudeamericana/sanguine/tree/phase3-completion/web) | Canvas, trusted native UI, identity, Freenet and gateway |
+| [packages](https://github.com/crudeamericana/sanguine/tree/phase3-completion/packages) · [first widget](https://github.com/crudeamericana/sanguine/tree/phase3-completion/examples/first-blood-widget) | App framework, agents, local tools and an example |
+| [docs](https://github.com/crudeamericana/sanguine/tree/phase3-completion/docs) | Specs, evidence and remaining work |
 
-The previous signed internal Mac DMG built and mounted, but its native catalog smoke failed. Do not confuse prior successful native components with final integrated-package acceptance. The [public deployment gate](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md) documents what must happen before a public launch.
+### Reproduce local checks
 
-## Navigate the code
-
-Work from [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion), not the overview-only default branch.
-
-**Branch guide:** `phase3-completion` is the canonical integrated development branch. `phase3-step*-finish` are retained specialist snapshots, not alternate products. The Step 23 implementation, tests and documentation are byte-identical in the integrated branch. `phase3-completion-native` is the separate final Mac verification candidate, not a release. Intermediate branches remain available for provenance and debugging.
-
-| Path on the implementation branch | Purpose |
-| --- | --- |
-| [`AGENTS.md`](https://github.com/crudeamericana/sanguine/blob/phase3-completion/AGENTS.md) | Development rules, trust boundaries and agent onboarding |
-| [`vendor/blood/0.0.23/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/vendor/blood/0.0.23) · [manifest](https://github.com/crudeamericana/sanguine/blob/phase3-completion/vendor/blood/0.0.23/manifest.json) | Versioned official Blood skill, manual, examples and hashes |
-| [`native/macos/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/native/macos) | Blood canvas and native trusted controls/packaging |
-| [`crates/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/crates) · [`web/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/web) | Freenet contract, identity and isolated browser gateway |
-| [`packages/app-framework/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/packages/app-framework) · [`packages/agent-host/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/packages/agent-host) | Declarative widgets, exact approval, model/agent connections |
-| [`packages/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/packages) | Recall, coding, Cleanup, browser, media, community catalog and workspace host |
-| [`examples/first-blood-widget/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/examples/first-blood-widget) | First minimal Blood-created widget |
-| [`docs/`](https://github.com/crudeamericana/sanguine/tree/phase3-completion/docs) | Specifications, verification and remaining gates |
-
-## Inspect and run the supported local proofs
-
-You can inspect without running any code. Start with the implementation branch and its checked-in guidance.
+On an isolated development environment with Node 24:
 
 ```sh
 git clone --branch phase3-completion --single-branch https://github.com/crudeamericana/sanguine.git
 cd sanguine
-# Read AGENTS.md and the pinned manual before making changes.
+# Read AGENTS.md first.
 node tools/blood/verify-manual.mjs
 node --test packages/app-framework/*.test.mjs
 node --test web/*.test.mjs
 ```
 
-The manual verifier and declarative framework proofs require a compatible Node runtime (Node 24 used in the latest CI). Tests use synthetic fixtures only. Additional provider, media and browser tests have environment-specific prerequisites; follow the [actual CI workflow](https://github.com/crudeamericana/sanguine/blob/phase3-completion/.github/workflows/phase3-completion.yml) rather than installing arbitrary dependencies.
-
-For the real two-peer proof, use Rust 1.100.1, Python 3, OpenSSL and the SHA-verified Freenet 1.0.0 binary in [`docs/upstream.lock`](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/upstream.lock):
+For the two-peer proof, use Rust 1.100.1, Python 3, OpenSSL and the SHA-verified Freenet 1.0.0 binary in [upstream.lock](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/upstream.lock).
 
 ```sh
 cargo test --locked --manifest-path crates/sanguine-identity/Cargo.toml
 FREENET_BINARY=/absolute/path/to/verified/freenet bash scripts/prove-network.sh
 ```
 
-Use a disposable, isolated local test environment, not live accounts, public peers or actual user data. The browser proof requires the reviewed Playwright/Chromium runner described in the evidence. For Blood authoring, start with [the agent onboarding guide](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/agent-onboarding.md), then use the pinned compiler's `blood guide`, `blood test`, `blood check`, `blood lint` and `blood build` as appropriate.
-
-## Non-negotiables
-
-- Keep Paradise lean: only essential runtime and security material in the base app; optional model/browser/media extensions opt-in.
-- User-owned keys, files and workspace stay under explicit control. No ambient credentials, arbitrary community code execution, silent downloads, paid fallback or hidden background capture.
-- Treat an agent's output, external code and community metadata as untrusted. Verify exact versions, hashes, licenses, permissions and behavior before approval.
-- Clearly separate local proof from public deployment, and verified features from intended features. Do not claim a release until its actual acceptance tests pass.
+See the [CI workflow](https://github.com/crudeamericana/sanguine/blob/phase3-completion/.github/workflows/phase3-completion.yml) for browser/media/provider fixtures. Blood authors: use the pinned `blood guide`, `blood test`, `blood check`, `blood lint` and `blood build`. No real accounts, production data, public network deployment or paid resources are required for these proofs.
