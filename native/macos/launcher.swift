@@ -14,6 +14,7 @@ final class Launcher:NSObject,NSWindowDelegate {
     let companion=NSButton(title:"Open companion (local demo)",target:nil,action:nil)
     let localAgent=NSButton(title:"Connect installed local agent",target:nil,action:nil)
     let phase3=NSButton(title:"Open community, media & browser tools",target:nil,action:nil)
+    let socialLocal=NSButton(title:"Open local social workspace",target:nil,action:nil)
     let recall=NSButton(title:"Open private recall",target:nil,action:nil)
     let node=NSButton(title:"Local node settings (isolated)",target:nil,action:nil)
     let code=NSButton(title:"Coding demo (local toolchain)",target:nil,action:nil)
@@ -33,8 +34,8 @@ final class Launcher:NSObject,NSWindowDelegate {
         brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
         brand.layer?.cornerRadius=8
         let explanation=NSTextField(wrappingLabelWithString:"Internal local beta. The workspace is yours. Agent and coding demos are clearly labeled; no public network or cloud provider is connected.")
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup))] {b.target=self;b.action=a}
-        let stack=NSStackView(views:[brand,explanation,workspace,sample,manual,companion,localAgent,phase3,recall,node,code,cleanup,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup))] {b.target=self;b.action=a}
+        let stack=NSStackView(views:[brand,explanation,workspace,sample,manual,companion,localAgent,phase3,socialLocal,recall,node,code,cleanup,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
         stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20);window.contentView=stack;window.center()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
@@ -82,6 +83,10 @@ final class Launcher:NSObject,NSWindowDelegate {
         let d=root.appendingPathComponent("phase3-tools")
         do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path],cwd:root)}
         catch{status.stringValue="Workspace tools unavailable"}
+    }
+    @objc func openSocialLocal(){
+        let d=root.appendingPathComponent("local-social")
+        do{try privateDir(d);child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),d.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="Local social workspace unavailable"}
     }
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
