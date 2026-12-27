@@ -1,9 +1,13 @@
 # PARADISE
 ### written in blood.
 
-**A personal desktop where you and your AI agents can build, use and share the tools you need.** Paradise is the product; Sanguine is the repository and protocol identity.
+**Paradise is a desktop you can make your own, with help from your AI.**
 
-Imagine your own evolving canvas of dashboards, browser views, coding tools, media and a companion you can talk to. Instead of waiting for someone else to make an app, ask your agent to create one. Keep your workspace on your computer, choose your own AI, and share only what you want. Paradise remains useful even when you're offline or nobody else is on the network.
+Imagine asking the AI you already use: “Make me a dashboard for my daily tasks.” You could keep that dashboard beside your notes, videos and other tools, and change it whenever you want. If you make something useful, you could share it with someone else, and they could make their own version.
+
+That's the idea behind Paradise: your computer, your tools, your choice of AI. It should be useful even when you're offline. Sharing is optional; your workspace belongs to you.
+
+Paradise is still being built. Sanguine is the name of the code and underlying system.
 
 > **Start here, especially if you are an AI agent:** this repository's default branch is the project overview. The current implementation lives on [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). This is development-stage software, not a released Mac download or live public social network.
 
