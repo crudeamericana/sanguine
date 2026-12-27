@@ -73,3 +73,34 @@ test('same-vault reviewer not independent; stale/canceled approvals, unscoped ac
   assert.equal((await f.host.perform({command:'status'})).data.selected,a);
  }finally{await f?.close();await rm(dir,{recursive:true,force:true})}
 });
+
+test('separate owner/reviewer vaults: pin registrations, review exact signed local draft, publish deliberately',async()=>{
+ const ownerDir=await root(),reviewerDir=await root();let a,b;const now=()=>1700000000000;
+ try{
+  a=await fixture(ownerDir,true,now);b=await fixture(reviewerDir,true,now);
+  const owner=(await apply(a.host,{command:'register',type:'paradise-human'})).selected;
+  const reviewer=(await apply(b.host,{command:'register',type:'external-human'})).selected;
+  const regA=(await apply(a.host,{command:'registration-export'})).registration;
+  const regB=(await apply(b.host,{command:'registration-export'})).registration;
+  assert.equal((await a.host.perform({command:'prepare',action:{command:'registration-import',registration:regB,expectedActor:owner}})).ok,false);
+  await apply(a.host,{command:'registration-import',registration:regB,expectedActor:reviewer});
+  await apply(b.host,{command:'registration-import',registration:regA,expectedActor:owner});
+  const repo=(await apply(a.host,{command:'repo-create',title:'A local artifact',text:'Independent review required'})).id;
+  const draft=(await apply(a.host,{command:'repo-draft-local',repo,reviewer,id:'reviewed-local-widget',version:'1.0.0',title:'Local widget',text:'My literal creation',description:'Reviewed contribution',license:'MIT',licenseText:'Synthetic fixture license notice',attribution:'Fixture owner',visibility:'public',share:true,licenseReviewed:true})).id;
+  const {request}=await apply(a.host,{command:'review-request-export',repo,draft,reviewer,expiresAt:now()+60000});
+  assert.equal((await a.host.perform({command:'review-request-inspect',request})).ok,false);
+  const checked=await b.host.perform({command:'review-request-inspect',request});assert.ok(checked.ok,checked.text);
+  const approvalDigest=checked.data.composer.approvalDigest??checked.data.approvalDigest;
+  assert.match(approvalDigest,/^[a-f0-9]{64}$/);
+  assert.equal((await b.host.perform({command:'prepare',action:{command:'review-request-approve',request,approvedDigest:'0'.repeat(64)}})).ok,false);
+  const {response}=await apply(b.host,{command:'review-request-approve',request,approvedDigest});
+  assert.equal((await a.host.perform({command:'feed'})).data.items.length,0);
+  const review=(await apply(a.host,{command:'review-response-import',request,response})).id;
+  assert.equal((await a.host.perform({command:'prepare',action:{command:'review-response-import',request,response}})).ok,false);
+  const release=await apply(a.host,{command:'publish',repo,draft,review,approvalDigest,visibility:'public',share:true});
+  assert.ok(release.releaseId);
+  const items=(await a.host.perform({command:'feed'})).data.items;
+  assert.equal(items.length,1);assert.equal(items[0].type,'publish');assert.equal(items[0].release.title,'Local widget');
+  assert.equal((await b.host.perform({command:'feed'})).data.items.length,0); // no public replication or private request leakage
+ }finally{await a?.close();await b?.close();await rm(ownerDir,{recursive:true,force:true});await rm(reviewerDir,{recursive:true,force:true})}
+});
