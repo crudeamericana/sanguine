@@ -105,3 +105,35 @@ test('revoked room owner invalidates pending invitations, revoked DM counterpart
   assert.deepEqual(s.invitations(b.id),[]);assert.throws(()=>act(s,b,'room.accept',{room:group,invitation:i}));
   assert.equal(s.room(dm,c.id),null);assert.throws(()=>act(s,c,'room.message',{room:dm,text:'no longer authorized'}));
 });
+function reopen(f, checkpoint){return createCollaborationState({hasIdentity:id=>f.identities.has(id),publicRelease:id=>f.releases.get(id),now:f.now,checkpoint});}
+test('private checkpoint replays signed room admissions with original timestamps and restored replay protection',()=>{
+  const f=fixture(),{s,a,b,c,now,advance}=f, room=act(s,a,'room.create',{mode:'group',title:'local'});
+  act(s,a,'room.message',{room,text:'earlier'});
+  const i=act(s,a,'room.invite',{room,target:b.id,expiresAt:now()+100});
+  act(s,b,'room.accept',{room,invitation:i});
+  const signed=b.sign('room.message',{room,text:'after admission'});s.apply(signed);
+  const expired=act(s,a,'room.invite',{room,target:c.id,expiresAt:now()+50});
+  const cp=s.checkpoint();advance(101);
+  const again=reopen(f,cp);assert.deepEqual(again.room(room,b.id).messages.map(m=>m.text),['after admission']);
+  assert.throws(()=>again.apply(signed));assert.throws(()=>act(again,c,'room.accept',{room,invitation:expired}));
+  f.identities.delete(b.id);const revoked=reopen(f,again.checkpoint());assert.equal(revoked.room(room,b.id),null);
+  assert.equal(revoked.room(room,a.id).messages.length,2);
+  const corrupted=structuredClone(cp);corrupted.events[3].envelope.payload.text='forged';
+  assert.throws(()=>reopen(f,corrupted));
+});
+test('restart keeps only latest live exact seed copy; no removed/expired/withdrawn claim resurrection',()=>{
+  const f=fixture(),{s,a,b,release,now,advance}=f,r=release();
+  const p={release:r.id,digest:r.digest,expiresAt:now()+100,rightsConfirmed:true};
+  act(s,a,'seed.opt-in',p,{bytes});act(s,b,'seed.opt-in',p,{bytes});
+  const earlier=s.checkpoint();act(s,a,'seed.stop',{release:r.id,digest:r.digest});
+  const cp=s.checkpoint();assert.equal(cp.retention.length,1);
+  const reopened=reopen(f,cp);assert.equal(reopened.readRetained(r.id,a.id),null);
+  assert.deepEqual(reopened.readRetained(r.id,b.id),bytes);
+  const resurrect=structuredClone(cp);resurrect.retention.push(earlier.retention[0]);assert.throws(()=>reopen(f,resurrect));
+  const bad=structuredClone(cp);bad.retention[0].bytes=Buffer.from('corrupted').toString('base64');assert.throws(()=>reopen(f,bad));
+  const missing=structuredClone(cp);missing.retention=[];assert.equal(reopen(f,missing).availability(r.id,b.id).localRetentions,0);
+  advance(100);const expired=reopen(f,cp);assert.equal(expired.availability(r.id,b.id).localRetentions,0);assert.deepEqual(expired.checkpoint().retention,[]);
+  advance(-99);assert.equal(reopen(f,expired.checkpoint()).availability(r.id,b.id).localRetentions,0);
+  advance(100);act(s,b,'seed.opt-in',{...p,expiresAt:now()+100},{bytes});
+  f.releases.delete(r.id);assert.deepEqual(s.checkpoint().retention,[]);
+});
