@@ -7,7 +7,7 @@ Imagine asking the AI you already use: “Make me a dashboard for my daily tasks
 
 Your computer, your tools, your choice of AI. Paradise is designed to be useful offline, too. Sharing is optional.
 
-**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [latest staged social candidate](https://github.com/crudeamericana/sanguine/tree/social-unified-local), or the [native/design baseline](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). The default branch is an overview.
+**Still in development.** Paradise is the product; Sanguine is the code and underlying system. Start with the [latest staged durable social candidate](https://github.com/crudeamericana/sanguine/tree/social-durable-local), or the [native/design baseline](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). The default branch is an overview.
 
 ## The vision
 
@@ -41,13 +41,13 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 - **Latest design candidate:** dark/light themes, three approved starter templates, private media offers, reviewed local room controls and literal community remix. **69/69 Linux tests passed**, including actual isolated Chromium. Native user-interface controls are staged but not verified. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52043776698) · [Evidence](https://github.com/crudeamericana/sanguine/blob/phase3-design-integration/docs/phase3-integration.md)
 
-- **Latest social candidate:** bounded signed identity, feed, private local rooms, reviewed release and retention controls in a two-identity synthetic local preview. **33/33 local and hosted tests passed**, plus actual sandboxed Chrome draft → review → Publish, retain/stop and browser reload. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52053106001). [Evidence](https://github.com/crudeamericana/sanguine/blob/social-unified-local/docs/social-local-implementation.md) · [Social roadmap](https://github.com/crudeamericana/sanguine/blob/social-unified-local/docs/unified-social-roadmap.md)
+- **Latest durable social candidate:** bounded signed identity, feed, private local rooms, reviewed release, encrypted local journal, reviewed app install/fork and local retention. **52/52 local and hosted tests passed**, plus actual sandboxed Chrome Publish, Following, app install/fork, retain/stop and restart with installed widget preserved. [CI](https://github.com/crudeamericana/sanguine/actions/runs/52053923093) · [Evidence](https://github.com/crudeamericana/sanguine/blob/social-durable-local/docs/social-local-implementation.md) · [Social roadmap](https://github.com/crudeamericana/sanguine/blob/social-unified-local/docs/unified-social-roadmap.md)
 
 **Not released:** both the previous and latest integrated Mac verification jobs were canceled before execution. No final download or package size. Live provider accounts, native optional browser runtime, public gateway/federation/publishing and public media seeding remain unverified. Thirtyfour, BloodTorrent and BloodHeroUI remain candidates, not integrated production dependencies. [Release gates](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/deployment-gate.md)
 
 ## Start here — humans and agents
 
-**Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged native/design candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). **Latest social candidate:** [`social-unified-local`](https://github.com/crudeamericana/sanguine/tree/social-unified-local), not merged or released. Intermediate branches are retained evidence snapshots, not alternate products.
+**Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged native/design candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). **Latest durable social candidate:** [`social-durable-local`](https://github.com/crudeamericana/sanguine/tree/social-durable-local), not merged or released. Prior [`social-unified-local`](https://github.com/crudeamericana/sanguine/tree/social-unified-local) is the verified ephemeral checkpoint. Intermediate branches are retained evidence snapshots, not alternate products.
 
 | Read | Find |
 | --- | --- |
@@ -59,7 +59,7 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 ### Reproduce local checks
 
-For the synthetic social preview, clone `social-unified-local`, then run `node --test packages/social-network/*.test.mjs` and `node packages/social-network/preview.mjs`. Open the printed local address. Two synthetic identities only; memory state clears on exit. Never enter real credentials or private data. No live federation, public seeding or actual personhood verification.
+For the synthetic social preview, clone `social-durable-local`, then run `node --test packages/social-network/*.test.mjs` and `node packages/social-network/preview.mjs`. Open the printed local address. Two synthetic identities only; default CLI state clears on exit. The trusted fixture API supports encrypted journal and AppStore restart; room/seed state remains ephemeral. Never enter real credentials or private data. No live federation, public seeding or actual personhood verification.
 
 
 On an isolated development environment with Node 24:
