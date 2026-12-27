@@ -1,0 +1,3 @@
+import {openPrivateState} from './private-state.mjs';
+import {createSocialGraph} from './graph.mjs';
+process.once('message',async m=>{let store;try{store=await openPrivateState({root:m.root,key:m.key});m.key.fill(0);const graph=createSocialGraph({privateState:store});await graph.refreshPrivate();const result={room:graph.room(m.room,m.viewer),availability:graph.availability(m.release,m.viewer),profile:graph.achievementProfile(m.viewer,m.viewer)};await store.close();process.send({ok:true,result},()=>process.disconnect())}catch(e){await store?.close().catch(()=>{});if(Buffer.isBuffer(m?.key))m.key.fill(0);process.send({ok:false,error:String(e.message).slice(0,180)},()=>process.disconnect());process.exitCode=1}});
