@@ -6,7 +6,7 @@ const status=s=>{$('status').textContent=s};
 async function api(path,body){const response=await fetch(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Paradise-Local':state.token}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const j=await response.json();if(!response.ok||j.ok===false)throw Error(j.error||'Request failed');return j}
 function route(path,params={}){return path+'?'+new URLSearchParams({actor:state.actor,...params})}
 async function execute(fn){if(state.busy)return;state.busy=true;status('Working…');try{await fn();status('Ready')}catch(e){status(e.message)}finally{state.busy=false}}
-function tab(id){for(const x of ['feed','repos','rooms'])$(x).hidden=x!==id;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===id))}
+function tab(id){for(const x of ['feed','repos','rooms','recognition'])$(x).hidden=x!==id;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===id))}
 for(const b of document.querySelectorAll('[data-tab]'))b.addEventListener('click',()=>tab(b.dataset.tab));
 function closeThread(){state.thread=null;state.threadTrail=[];$('thread-detail').replaceChildren();$('thread-detail').hidden=true}
 async function loadFeed(append=false){
@@ -97,8 +97,19 @@ async function renderThread(focus=false){
   section.replaceChildren(head,root,replies,compose);section.hidden=false;
   if(focus){title.focus({preventScroll:true});section.scrollIntoView({block:'start'})}
 }
+function renderRecognition(){
+ const r=state.data?.recognition;if(!r)return;const panel=$('recognition-panel'),p=r.cosmetics;panel.replaceChildren();
+ const card=el('article');card.append(el('h2','Your achievements'));
+ if(!r.achievements.length)card.append(el('p','Make something useful when you feel like it. No milestones required.'));else for(const a of r.achievements)card.append(el('p',a.kind.replaceAll('-',' ')+' · local synthetic evidence'+(a.corrected?' · corrected':''),{class:'pill'}));
+ const display=el('label',null,{class:'check'}),toggle=el('input',null,{type:'checkbox'});toggle.checked=r.display;toggle.disabled=!r.achievements.length;display.append(toggle,document.createTextNode(' Display achievement badges'));toggle.addEventListener('change',()=>execute(()=>action({kind:'recognition-display',enabled:toggle.checked})));card.append(display);panel.append(card);
+ const form=el('form');form.append(el('h2','Customize your companion'));
+ const pet=el('div',null,{class:'companion-preview','aria-label':'Decorative local companion preview'});if(!p.petHidden){const face=el('div','• •',{class:'pet-face','data-color':p.selected.petColor});face.append(el('small',p.selected.accessory==='none'?'':p.selected.accessory));pet.append(face)}else pet.append(el('p','Companion hidden'));form.append(pet);
+ const selects={},checks={};for(const [key,items] of Object.entries(r.catalog.catalog)){const label=el('label',key),select=el('select',null,{'aria-label':'Companion '+key});for(const item of items){const o=el('option',item.label??item.id,{value:item.id});o.disabled=!p.available[key].includes(item.id);select.append(o)}select.value=p.available[key].includes(p.selected[key])?p.selected[key]:p.available[key][0];label.append(select);form.append(label);selects[key]=select}
+ for(const key of ['reducedMotion','hidePet','hideCosmetics','publicProfile']){const label=el('label',null,{class:'check'}),input=el('input',null,{type:'checkbox'});input.checked=p.selected[key];label.append(input,document.createTextNode(' '+key));form.append(label);checks[key]=input}
+ form.append(el('button','Save cosmetic choices'));form.addEventListener('submit',e=>{e.preventDefault();const choices=Object.fromEntries(Object.entries(selects).map(([k,v])=>[k,v.value]));for(const [k,v] of Object.entries(checks))choices[k]=v.checked;execute(()=>action({kind:'cosmetics-select',choices}))});panel.append(form)
+}
 function render(){
-  const d=state.data;renderFeed();
+  const d=state.data;renderFeed();renderRecognition();
   $('repository-list').replaceChildren(...d.repos.map(p=>{const a=el('article');a.append(el('h2',p.title),el('p',p.release?'Published':'Draft — not in the feed'),button('Open repository',()=>detail(p.repo)));return a}));
   $('room-list').replaceChildren(...(d.invitations??[]).map(i=>{const a=el('article');a.append(el('h2','Invitation: '+i.title),button('Accept',()=>action({kind:'room-accept',room:i.room,invitation:i.invitation})));return a}),...(Array.isArray(d.rooms)?d.rooms:[]).map(r=>{const a=el('article');a.append(el('h2',r.title??'Local room'),el('p','Private fixture room'));for(const m of r.messages??[])a.append(el('p',(d.actors.find(x=>x.id===m.author)?.label??'Member')+': '+(m.redacted?'Removed':m.text)));const form=el('form'),input=el('input',null,{placeholder:'Room message','aria-label':'Room message',maxlength:'512'});form.append(input,el('button','Send'));form.addEventListener('submit',e=>{e.preventDefault();execute(()=>action({kind:'room-message',room:r.id,text:input.value}))});a.append(form);const other=d.actors.find(x=>x.id!==state.actor);if(other&&r.owner===state.actor&&!r.members.includes(other.id))a.append(button('Invite '+other.label,()=>action({kind:'room-invite',room:r.id,target:other.id})));return a}));
 }
@@ -184,7 +195,7 @@ $('actor').addEventListener('change',()=>{if(state.busy){$('actor').value=state.
   state.actor=$('actor').value;state.repo=null;state.mode='all';state.query='';state.data=null;
   state.feed={items:[],nextCursor:null};state.relations={followingActors:[],followingProjects:[],muted:[],blocked:[]};
   $('feed-query').value='';closeThread();$('repo-detail').hidden=true;
-  for(const id of ['timeline','repository-list','repo-detail','room-list','people-list','project-follows'])$(id).replaceChildren();
+  for(const id of ['timeline','repository-list','repo-detail','room-list','people-list','project-follows','recognition-panel'])$(id).replaceChildren();
   $('more-feed').hidden=true;await refresh()
 })});
 execute(async()=>{const r=await api('/api/session');state.actor=r.actor;state.token=r.token;state.data=r.data;for(const a of r.data.actors)$('actor').append(el('option',a.label,{value:a.id}));$('actor').value=state.actor;await refreshSocial();render();tab('feed')});
