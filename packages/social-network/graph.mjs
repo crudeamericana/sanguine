@@ -5,6 +5,7 @@ import {createPublicationState} from './publication.mjs';
 import {createCollaborationState} from './collaboration.mjs';
 import {createAchievementState} from './achievements.mjs';
 import {createCosmetics} from './cosmetics.mjs';
+import {createRecapState} from './recap.mjs';
 
 const MAX_EVENTS=768, MAX_BYTES=4*1024*1024;
 const scopeFor=kind=>{
@@ -13,17 +14,18 @@ const scopeFor=kind=>{
  if(kind.startsWith('seed.'))return 'seed';
  return ({'feed.reply':'comment','feed.repost':'repost','feed.follow':'follow','feed.like':'like'})[kind]??'post';
 };
-export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null,privateState=null}={}){
+export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Date.now,journal=null,privateState=null}={}){
  if(typeof now!=='function')throw Error('trusted clock');
  // Bounded local fixture, optionally backed by a trusted synthetic signed-event journal.
  // No public socket, real credential integration or peer replication. Room/seed lifecycle remains ephemeral.
  let history=[],bytes=0;const seen=new Map(),receipts=[];
  if(privateState&&journal)throw Error('choose one private persistence adapter');
  if(privateState&&!['read','replace'].every(k=>typeof privateState[k]==='function'))throw Error('trusted private state required');
- const restored=privateState?privateState.read():null;let recognition=restored?.recognition??{evidence:[],display:[],cosmetics:null};
- function recognitionFor(data){const a=createAchievementState();for(const e of data.evidence)a.record(e);for(const id of data.display)a.setDisplay(id,true);const c=createCosmetics({getEntitlements:id=>a.earned(id)});if(data.cosmetics)c.restore(data.cosmetics);return {a,c}}
+ const restored=privateState?privateState.read():null;let recognition=restored?.recognition??{evidence:[],display:[],cosmetics:null,recapLog:[]};
+ function recognitionFor(data){const a=createAchievementState();for(const e of data.evidence)a.record(e);for(const id of data.display)a.setDisplay(id,true);const c=createCosmetics({getEntitlements:id=>a.earned(id)});if(data.cosmetics)c.restore(data.cosmetics);const recap=createRecapState();for(const x of data.recapLog??[]){if(x.kind==='prefs')recap.preferences(x.actor,x.prefs);else if(x.kind==='evidence')recap.record(x.evidence);else if(x.kind==='dismiss'){recap.recap(x.actor);recap.dismiss(x.actor,x.cursor)}else if(x.kind==='challenge')recap.selectChallenge(x.actor,x.challenge);else if(x.kind==='cancel')recap.cancelChallenge(x.actor);else throw Error('unknown recap record')}return {a,c,recap}}
  let awards=recognitionFor(recognition);
- function recognize(data,evidence){const d=structuredClone(data);const a=recognitionFor(d).a;const r=a.record(evidence);if(!d.evidence.some(e=>e.eventId===evidence.eventId))d.evidence.push(evidence);return d}
+ function recapPrefs(d,actor){return [...(d.recapLog??[])].reverse().find(x=>x.kind==='prefs'&&x.actor===actor)?.prefs??{enabled:false,paused:false,calendar:false}}
+ function recognize(data,evidence){const d=structuredClone(data);const a=recognitionFor(d).a;a.record(evidence);if(!d.evidence.some(e=>e.eventId===evidence.eventId)){d.evidence.push(evidence);const pref=recapPrefs(d,evidence.actor);d.recapLog??=[];if(pref.enabled&&!pref.paused&&d.recapLog.length<1024){const kind=({'first-publish':'publish','first-install':'independent-install','first-reviewed-fork':'reviewed-fork','first-retention':'voluntary-retention','first-collaboration':'collaboration'})[evidence.kind];d.recapLog.push({kind:'evidence',evidence:{...evidence,kind,day:new Date(now()).toISOString().slice(0,10)}})}}return d}
  const evidence=(kind,actor,independentActor,id)=>({kind,actor,independentActor,eventId:hash({domain:'paradise.local-qualifying-event.v1',kind,id}),scope:'local-synthetic',verified:true});
  if(journal&&(!['read','append'].every(k=>typeof journal[k]==='function')))throw Error('trusted journal required');
  let pending=Promise.resolve();
@@ -52,6 +54,7 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null,pr
  function prepare(input,options){
   const e=verifyEnvelope(input),id=recordId(e),nonce=e.actor+':'+e.nonce,prev=seen.get(nonce);
   if(prev){if(prev.id!==id)throw Error('nonce conflict');return {duplicate:true,result:structuredClone(prev.result)}}
+  if(e.kind==='identity.attest'&&verifyFreshPersonhood&&!verifyFreshPersonhood({actor:e.actor,proof:e.payload.proof}))throw Error('fresh synthetic personhood receipt required');
   const length=Buffer.byteLength(canonical(e));
   if(seen.size>=MAX_EVENTS||bytes+length>MAX_BYTES)throw Error('local graph capacity');
   let result,candidate,collabCandidate,persistable=true;
@@ -100,6 +103,8 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null,pr
  function recordInstalled({actor,releaseId,packageDigest}){const r=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,actor);if(!state.identity.has(actor)||!r||r.actor===actor||r.id!==releaseId||detail?.evidence?.manifestDigest!==packageDigest)return Promise.resolve();return updateRecognition(d=>recognize(d,evidence('first-install',r.actor,actor,hash({releaseId,actor,packageDigest}))))}
  function setRecognitionDisplay(actor,enabled){if(!state.identity.has(actor)||typeof enabled!=='boolean')throw Error('active local identity required');return updateRecognition(d=>{const a=recognitionFor(d).a;a.setDisplay(actor,enabled);d.display=d.display.filter(x=>x!==actor);if(enabled)d.display.push(actor);return d})}
  function selectCosmetics(actor,choices){if(!state.identity.has(actor))throw Error('active local identity required');return updateRecognition(d=>{const c=recognitionFor(d).c;c.select(actor,choices);d.cosmetics=c.checkpoint();return d})}
+ function recapAction(actor,action){if(!state.identity.has(actor))throw Error('active local identity required');return updateRecognition(d=>{d.recapLog??=[];if(d.recapLog.length>=1024)throw Error('local recap preference limit');const recap=recognitionFor(d).recap;if(action.kind==='prefs'){recap.preferences(actor,action.prefs);d.recapLog.push({kind:'prefs',actor,prefs:action.prefs})}else if(action.kind==='dismiss'){recap.recap(actor);recap.dismiss(actor,action.cursor);d.recapLog.push({kind:'dismiss',actor,cursor:action.cursor})}else if(action.kind==='challenge'){recap.selectChallenge(actor,action.challenge);d.recapLog.push({kind:'challenge',actor,challenge:action.challenge})}else if(action.kind==='cancel'){recap.cancelChallenge(actor);d.recapLog.push({kind:'cancel',actor})}else throw Error('unsupported recap preference');return d})}
+ function recapView(actor){viewer(actor);const r=awards.recap;return {preferences:recapPrefs(recognition,actor),...r.recap(actor),calendar:r.calendar(actor),challenge:r.challenge(actor)}}
  function publicDisclosure({owner,releaseId,postIds,approved}){
   if(approved!==true||!state.identity.has(owner)||!Array.isArray(postIds)||postIds.length>8||new Set(postIds).size!==postIds.length)throw Error('explicit bounded public disclosure required');
   const card=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,null);
@@ -110,7 +115,7 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null,pr
   return structuredClone({card,composer:detail.evidence,bundle:detail.bundle,proof,posts});
  }
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
- return Object.freeze({submit,refreshPrivate,publicDisclosure,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,identity:id=>state.identity.view(id),
+ return Object.freeze({submit,refreshPrivate,publicDisclosure,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,recapAction,recapView,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
   thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   repository:(id,v=null)=>state.publication.repository(id,viewer(v)),release:(id,v=null)=>state.publication.release(id,viewer(v)),
