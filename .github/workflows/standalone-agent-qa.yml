@@ -1,0 +1,33 @@
+name: Paradise standalone agent QA
+on:
+  push:
+    branches: [standalone-agent-qa]
+    paths: ['.github/workflows/standalone-agent-qa.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '24.24.0'}
+      - name: Confirm reviewed synthetic media dependency
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+            test -n "$version" && test "$version" != "(none)"
+            sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          fi
+          ffmpeg -version | head -1
+      - name: Exact standalone candidate synthetic protocols
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          node --version
+          bash -n native/macos/prove-beta.sh
+          node --test packages/agent-host/*.test.mjs packages/phase3-host/host.test.mjs
