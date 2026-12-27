@@ -14,3 +14,27 @@ test("native private-pipe protocol selects existing service, optional provider n
  assert.equal((await send({kind:"disconnect",approved:true})).ok,true);assert.equal(calls,1);
  }finally{const ended=once(child,"exit");child.stdin.end();await ended;lines.close();await new Promise(r=>server.close(r))}
 });
+
+test("hardware, optional provider choices and MCP exact call over real private pipe; no cloud or model download",async()=>{
+ let calls=0;const server=http.createServer(async(q,r)=>{let s="";for await(const c of q)s+=c;const m=JSON.parse(s);r.setHeader("content-type","application/json");const result=v=>r.end(JSON.stringify({jsonrpc:"2.0",id:m.id,result:v}));if(m.method==="server/discover")return result({capabilities:{tools:{}}});if(m.method==="tools/list")return result({tools:[{name:"echo",description:"Synthetic only",inputSchema:{type:"object"}}]});if(m.method==="tools/call"){calls++;return result({content:[{type:"text",text:m.params.arguments.text}]})}r.statusCode=400;r.end("{}")});
+ await new Promise(r=>server.listen(0,"127.0.0.1",r));
+ const child=spawn(process.execPath,[new URL("./local-bridge.mjs",import.meta.url).pathname],{stdio:["pipe","pipe","pipe"],env:{PATH:"/usr/bin:/bin"}}),lines=readline.createInterface({input:child.stdout});
+ const send=async m=>{const pending=once(lines,"line");child.stdin.write(JSON.stringify({...m,approved:true})+"\n");return JSON.parse((await pending)[0])};
+ try{
+  const options=await send({kind:"provider-options"});assert.equal(options.ok,true);assert.deepEqual(JSON.parse(options.details).map(x=>x.id),["openai","anthropic","gemini","openrouter"]);assert.ok(JSON.parse(options.details).every(x=>!x.byosEnabled));
+  const hw=await send({kind:"hardware"});assert.equal(hw.ok,true);assert.ok(JSON.parse(hw.details).hardware.cpuCount>0);assert.equal(JSON.parse(hw.details).cards.length,3);
+  assert.equal((await send({kind:"model-pull-start",ticket:"wrong",digest:"wrong"})).ok,false);
+  assert.equal((await send({kind:"cloud",provider:"anthropic",model:"synthetic"})).ok,true);
+  assert.equal((await send({kind:"prompt",text:"never send"})).ok,false);
+  const port=server.address().port;
+  assert.equal((await send({kind:"mcp-connect",port,protocol:"2026-07-28"})).ok,false);
+  assert.equal((await send({kind:"mcp-connect",port,protocol:"2026-07-28",serviceControlled:true})).ok,true);
+  assert.match((await send({kind:"mcp-list"})).text,/echo/);
+  const p=await send({kind:"mcp-prepare",name:"echo",args:{text:"synthetic approved call"}});assert.equal(p.ok,true);assert.equal(calls,0);
+  const d=JSON.parse(p.details);assert.equal((await send({kind:"mcp-call",ticket:d.ticket,digest:"wrong"})).ok,false);assert.equal(calls,0);
+  assert.match((await send({kind:"mcp-call",ticket:d.ticket,digest:d.digest})).text,/synthetic approved call/);assert.equal(calls,1);
+  assert.equal((await send({kind:"mcp-call",ticket:d.ticket,digest:d.digest})).ok,false);
+  assert.equal((await send({kind:"mcp-close"})).ok,true);
+  assert.equal((await send({kind:"disconnect"})).ok,true);
+ }finally{const ended=once(child,"exit");child.stdin.end();await ended;lines.close();await new Promise(r=>server.close(r))}
+});

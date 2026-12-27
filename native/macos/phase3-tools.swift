@@ -118,6 +118,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var sectionFields:[String:NSTextField]=[:]
     var reviewedForm:StarterForm?
     let listTemplates=NSButton(title:"List starter templates",target:nil,action:nil)
+    let externalDraft=NSButton(title:"Review external agent draft file",target:nil,action:nil)
     let draftTemplate=NSButton(title:"Review local starter",target:nil,action:nil)
     let installTemplate=NSButton(title:"Approve starter install",target:nil,action:nil)
     var templateReview:ToolReply?,copyReview:ToolReply?,roomReview:ToolReply?,roomURL:URL?
@@ -180,7 +181,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         templateSections.orientation = .vertical;templateSections.alignment = .leading;templateSections.spacing=6
         themePreview.setContentHuggingPriority(.required,for:.horizontal)
         previewTheme()
-        for (b,a) in [(catalog,#selector(importCatalog)),(find,#selector(searchCatalog)),(inspect,#selector(inspectPublication)),(install,#selector(installPublication)),(rollback,#selector(rollbackPublication)),(project,#selector(projectWidget)),(listInstalled,#selector(refreshInstalled)),(restoreSample,#selector(clearProjection)),(fork,#selector(forkPublication)),(reviewRemix,#selector(draftRemix)),(saveRemix,#selector(saveReviewedRemix)),(media,#selector(importMedia)),(reopen,#selector(reopenMedia)),(remove,#selector(removeMedia)),(prepareCopy,#selector(prepareLocalCopy)),(acceptCopy,#selector(acceptLocalCopy)),(stopCopy,#selector(stopLocalCopy)),(removeCopy,#selector(removeLocalCopy)),(reviewRoom,#selector(reviewLocalRooms)),(startRoom,#selector(startLocalRooms)),(roomHealth,#selector(checkRoomHealth)),(stopRoom,#selector(stopLocalRooms)),(openRoom,#selector(openLocalRoom)),(applyTheme,#selector(saveTheme)),(readTheme,#selector(loadTheme)),(listTemplates,#selector(refreshTemplates)),(draftTemplate,#selector(reviewTemplate)),(installTemplate,#selector(approveTemplate)),(nativePreview,#selector(openNativePreview)),(browser,#selector(startBrowser)),(read,#selector(readBrowser)),(details,#selector(openDetails)),(stop,#selector(stopBrowser))]{b.target=self;b.action=a}
+        for (b,a) in [(catalog,#selector(importCatalog)),(find,#selector(searchCatalog)),(inspect,#selector(inspectPublication)),(install,#selector(installPublication)),(rollback,#selector(rollbackPublication)),(project,#selector(projectWidget)),(listInstalled,#selector(refreshInstalled)),(restoreSample,#selector(clearProjection)),(fork,#selector(forkPublication)),(reviewRemix,#selector(draftRemix)),(saveRemix,#selector(saveReviewedRemix)),(media,#selector(importMedia)),(reopen,#selector(reopenMedia)),(remove,#selector(removeMedia)),(prepareCopy,#selector(prepareLocalCopy)),(acceptCopy,#selector(acceptLocalCopy)),(stopCopy,#selector(stopLocalCopy)),(removeCopy,#selector(removeLocalCopy)),(reviewRoom,#selector(reviewLocalRooms)),(startRoom,#selector(startLocalRooms)),(roomHealth,#selector(checkRoomHealth)),(stopRoom,#selector(stopLocalRooms)),(openRoom,#selector(openLocalRoom)),(applyTheme,#selector(saveTheme)),(readTheme,#selector(loadTheme)),(listTemplates,#selector(refreshTemplates)),(externalDraft,#selector(reviewExternalDraft)),(draftTemplate,#selector(reviewTemplate)),(installTemplate,#selector(approveTemplate)),(nativePreview,#selector(openNativePreview)),(browser,#selector(startBrowser)),(read,#selector(readBrowser)),(details,#selector(openDetails)),(stop,#selector(stopBrowser))]{b.target=self;b.action=a}
         output.isEditable=false;output.isSelectable=true;output.isRichText=false
         output.isVerticallyResizable=true;output.isHorizontallyResizable=false;output.autoresizingMask=[.width]
         output.textContainer?.widthTracksTextView=true
@@ -217,7 +218,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             line([appearances,themePreview,applyTheme,readTheme]),themeState,
             heading("Starter tools"),note("Choose a template and edit its three literal sections. Installation stays local; no code runs."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,licenseChoice]),templateSections,
-            line([draftTemplate,installTemplate])])
+            line([draftTemplate,installTemplate,externalDraft])])
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
         tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
@@ -256,7 +257,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         listTemplates.isEnabled = !busy;templates.isEnabled = !busy && templates.numberOfItems>0
         templateID.isEnabled = !busy && templates.numberOfItems>0;templateTitle.isEnabled=templateID.isEnabled;licenseChoice.isEnabled=templateID.isEnabled
         for field in sectionFields.values{field.isEnabled=templateID.isEnabled}
-        draftTemplate.isEnabled = !busy && starterForm() != nil
+        externalDraft.isEnabled = !busy;draftTemplate.isEnabled = !busy && starterForm() != nil
         installTemplate.isEnabled = !busy && displayed(templateReview) && reviewedForm != nil && reviewedForm==starterForm()
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
@@ -407,6 +408,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         refresh()
     }
     func controlTextDidChange(_ notification:Notification){templateEdited()}
+    @objc func reviewExternalDraft(){let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.allowsMultipleSelection=false;guard panel.runModal() == .OK,let url=panel.url else{return};templateReview=nil;reviewedForm=nil;request(["kind":"agent-draft-inspect","path":url.path]){r in self.output.string=r.text;guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest,self.confirm("Approve exact private agent draft?",r.text+"\nThis installs only literal local content. Nothing is published or executed.") else{return};self.request(["kind":"template-install","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){rr in self.output.string=rr.text;if let id=rr.installedId{self.refreshInstalled();self.status.stringValue="Installed "+id+"; select it in Tools to show on canvas."}}}}
     @objc func reviewTemplate(){
         guard let form=starterForm() else{return}
         templateReview=nil;reviewedForm=nil

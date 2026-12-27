@@ -30,7 +30,9 @@ for d in vendor packages scripts examples tools native web; do mkdir -p "$RES/$d
 cp -R "$ROOT/vendor/blood" "$RES/vendor/"
 # Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
 cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
-cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+mkdir -p "$RES/packages/agent-host"
+cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,local-bridge,draft-mcp,demo-bridge}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
 cp "$ROOT/packages/social-network/"{core,identity,feed,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"

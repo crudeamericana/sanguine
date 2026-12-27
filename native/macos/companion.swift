@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int }
+struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int; let details: String? }
 final class DemoBridge {
     let child = Process(), input = Pipe(), output = Pipe()
     let queue = DispatchQueue(label:"sanguine.local-demo")
@@ -198,6 +198,14 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let petChat=NSButton(title:"Talk to your agent",target:nil,action:nil)
     let petPin=NSButton(checkboxWithTitle:"Keep above windows",target:nil,action:nil)
     let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
+    let scanSpecs=NSButton(title:"Check this Mac & recommend models",target:nil,action:nil)
+    let recommendations=NSPopUpButton(),reviewDownload=NSButton(title:"Review optional download",target:nil,action:nil)
+    let downloadStatus=NSButton(title:"Download progress",target:nil,action:nil),cancelDownload=NSButton(title:"Cancel download request",target:nil,action:nil)
+    let externalSetup=NSButton(title:"Connect an external agent (MCP setup)",target:nil,action:nil)
+    let provider=NSPopUpButton(),providerInfo=NSButton(title:"Provider & subscription options",target:nil,action:nil)
+    let mcpPort=NSTextField(),mcpProtocol=NSPopUpButton(),mcpConnect=NSButton(title:"Connect local MCP",target:nil,action:nil)
+    let mcpList=NSButton(title:"List available tools",target:nil,action:nil),mcpName=NSTextField(),mcpArgs=NSTextField(),mcpReview=NSButton(title:"Review tool call",target:nil,action:nil),mcpClose=NSButton(title:"Disconnect MCP",target:nil,action:nil)
+    var mcpConnected=false,downloadActive=false
     let discover=NSButton(title:"List installed local models",target:nil,action:nil)
     let models=NSPopUpButton()
     let compatiblePort=NSTextField(),compatibleModel=NSTextField()
@@ -205,7 +213,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let acpSocket=NSTextField(),acpDirectory=NSTextField()
     let acp=NSButton(title:"Connect existing private ACP service",target:nil,action:nil)
     let cloudModel=NSTextField(),cloudKey=NSSecureTextField()
-    let cloud=NSButton(title:"Choose optional OpenAI BYOK",target:nil,action:nil)
+    let cloud=NSButton(title:"Choose API-key provider (optional)",target:nil,action:nil)
     let connect=NSButton(title:"Connect selected model",target:nil,action:nil)
     let prompt=NSTextField(),send=NSButton(title:"Send message",target:nil,action:nil)
     let grant=NSButton(checkboxWithTitle:"Allow synthetic workspace summary",target:nil,action:nil)
@@ -217,14 +225,15 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
         window.title="Paradise · AI chat";window.isReleasedWhenClosed=false;window.delegate=self
-        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion))]{b.target=self;b.action=a}
+        for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion)),(scanSpecs,#selector(scanHardware)),(reviewDownload,#selector(reviewModelDownload)),(downloadStatus,#selector(checkDownload)),(cancelDownload,#selector(cancelModelDownload)),(providerInfo,#selector(showProviderOptions)),(mcpConnect,#selector(connectMCP)),(mcpList,#selector(listMCP)),(mcpReview,#selector(reviewMCP)),(mcpClose,#selector(disconnectMCP)),(externalSetup,#selector(showExternalSetup))]{b.target=self;b.action=a}
         prompt.placeholderString="Message to selected agent/model"
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
-        cloudModel.placeholderString="OpenAI model name";cloudKey.placeholderString="API key for this turn (not saved)"
+        provider.addItems(withTitles:["OpenAI","Anthropic","Google Gemini","OpenRouter"]);provider.selectItem(at:0)
+        cloudModel.placeholderString="Provider model ID";mcpPort.placeholderString="Local MCP port";mcpProtocol.addItems(withTitles:["2026-07-28","2025-11-25"]);mcpName.placeholderString="Exact tool name from list";mcpArgs.placeholderString="JSON object arguments";mcpArgs.stringValue="{}";cloudKey.placeholderString="API key for this turn (not saved)"
         let heading=NSTextField(labelWithString:"Your AI, your choice");heading.font = .systemFont(ofSize:20,weight:.semibold)
         let hint=NSTextField(wrappingLabelWithString:"Connect a model or agent you already use. No model downloads, account creation, or payment is required. Metered cloud calls require separate consent.");hint.textColor = .secondaryLabelColor;hint.font = .systemFont(ofSize:14)
-        let stack=NSStackView(views:[heading,hint,showPet,discover,models,connect,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),cloudModel,cloud,cloudKey,grant,prompt,send,stop,response])
+        let stack=NSStackView(views:[heading,hint,showPet,NSTextField(labelWithString:"LOCAL MODELS · NO ACCOUNT REQUIRED"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),provider,providerInfo,cloudModel,cloud,cloudKey,NSTextField(labelWithString:"LOCAL MCP · REVIEW EACH TOOL CALL"),mcpPort,mcpProtocol,mcpConnect,mcpList,mcpName,mcpArgs,mcpReview,mcpClose,externalSetup,grant,prompt,send,stop,response])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
         stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
@@ -233,7 +242,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
         hint.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
         response.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
-        for b in [discover,connect,compatible,acp,cloud,send,stop,showPet]{b.setAccessibilityLabel(b.title)}
+        for b in [discover,connect,compatible,acp,cloud,send,stop,showPet,scanSpecs,reviewDownload,downloadStatus,cancelDownload,providerInfo,mcpConnect,mcpList,mcpReview,mcpClose,externalSetup]{b.setAccessibilityLabel(b.title)}
         window.contentView=scroll;window.center()
         pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.level = .normal
         let ps=NSStackView(views:[petStatus,petChat,petPin]);ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=6;ps.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8);pet.contentView=ps
@@ -246,6 +255,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         acp.isEnabled = !busy && !closed;acpSocket.isEnabled=acp.isEnabled;acpDirectory.isEnabled=acp.isEnabled
         cloud.isEnabled = !busy && !closed;cloudModel.isEnabled=cloud.isEnabled;cloudKey.isEnabled=cloudMode && connected && !busy && !closed
         prompt.isEnabled=connected && !busy && !closed;send.isEnabled=prompt.isEnabled;grant.isEnabled=prompt.isEnabled && !cloudMode && !acpMode
+        scanSpecs.isEnabled = !busy && !closed;recommendations.isEnabled = !busy && !closed;reviewDownload.isEnabled = !busy && !closed && !downloadActive && recommendations.numberOfItems>0
+        downloadStatus.isEnabled = !busy && !closed && downloadActive;cancelDownload.isEnabled=downloadStatus.isEnabled
+        provider.isEnabled = !busy && !closed;providerInfo.isEnabled=provider.isEnabled
+        mcpConnect.isEnabled = !busy && !closed;mcpList.isEnabled = !busy && !closed && mcpConnected;mcpClose.isEnabled=mcpList.isEnabled;mcpReview.isEnabled=mcpList.isEnabled
         stop.isEnabled = !closed
         petStatus.stringValue = closed ? "Disconnected" : busy ? "Working…" : connected ? "Agent connected" : "No agent connected"
     }
@@ -287,15 +300,31 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         connected=false;cloudMode=false;acpMode=true;cloudKey.stringValue="";grant.state = .off
         request(["kind":"acp","socketPath":acpSocket.stringValue,"cwd":acpDirectory.stringValue,"serviceControlled":true,"approved":true]){r in self.connected=r.ok}
     }
+    func details(_ reply:DemoReply)->[String:Any]?{guard let text=reply.details,let data=text.data(using:.utf8) else{return nil};return (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]}
+    @objc func scanHardware(){request(["kind":"hardware","approved":true]){r in self.recommendations.removeAllItems();guard r.ok,let cards=self.details(r)?["cards"] as? [[String:Any]] else{return};for c in cards where c["recommended"] as? Bool == true{if let id=c["id"] as? String{self.recommendations.addItem(withTitle:id)}}}}
+    @objc func reviewModelDownload(){guard let model=recommendations.titleOfSelectedItem else{return};request(["kind":"model-review","modelId":model,"approved":true]){r in guard r.ok,let d=self.details(r),let ticket=d["ticket"] as? String,let digest=d["digest"] as? String,self.confirm("Download this optional local model?",r.text+"\n\nYour local Ollama downloads the model. This does not connect it automatically. Canceling may leave partial files.") else{return};self.request(["kind":"model-pull-start","ticket":ticket,"digest":digest,"approved":true]){x in self.downloadActive=x.ok}}}
+    @objc func checkDownload(){request(["kind":"model-pull-status","approved":true]){r in if let state=self.details(r)?["state"] as? String{self.downloadActive=state=="running"}}}
+    @objc func cancelModelDownload(){guard confirm("Cancel local model download request?","Your local daemon may retain partial files. No files are deleted by Paradise.") else{return};request(["kind":"model-pull-cancel","approved":true]){_ in self.downloadActive=true}}
+    @objc func showExternalSetup(){guard let executable=bridge.child.executableURL?.path,let script=bridge.child.arguments?.first else{return};let entry=URL(fileURLWithPath:script).deletingLastPathComponent().appendingPathComponent("draft-mcp.mjs").path
+        let configuration=["mcpServers":["paradise":["command":executable,"args":[entry]]]] as [String:Any]
+        guard let data=try? JSONSerialization.data(withJSONObject:configuration,options:[.prettyPrinted,.sortedKeys]),let json=String(data:data,encoding:.utf8) else{return}
+        let alert=NSAlert();alert.messageText="Optional external agent connection";alert.informativeText="Paste this configuration into a compatible existing MCP client you control. It only allows listing and drafting private templates; it does not grant access to your workspace, account, keys, execution or publishing.\n\n"+json;alert.addButton(withTitle:"Copy setup");alert.addButton(withTitle:"Close");if alert.runModal() == .alertFirstButtonReturn{NSPasteboard.general.clearContents();NSPasteboard.general.setString(json,forType:.string)}
+    }
+    @objc func showProviderOptions(){request(["kind":"provider-options","approved":true]){_ in}}
+    @objc func connectMCP(){guard let port=Int(mcpPort.stringValue),(1024...65535).contains(port),let version=mcpProtocol.titleOfSelectedItem,confirm("Connect your local MCP service?","Only 127.0.0.1 /mcp. You control this service; it might have external side effects. Each call needs exact review; nothing sends its results to an AI automatically.") else{return};mcpConnected=false;request(["kind":"mcp-connect","port":port,"protocol":version,"serviceControlled":true,"approved":true]){r in self.mcpConnected=r.ok}}
+    @objc func listMCP(){request(["kind":"mcp-list","approved":true]){_ in}}
+    @objc func reviewMCP(){guard let bytes=mcpArgs.stringValue.data(using:.utf8),bytes.count<=8192,let args=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],!mcpName.stringValue.isEmpty else{return};request(["kind":"mcp-prepare","name":mcpName.stringValue,"args":args,"approved":true]){r in guard r.ok,let d=self.details(r),let ticket=d["ticket"] as? String,let digest=d["digest"] as? String,let exact=r.details,exact.utf8.count<=12000,self.confirm("Approve this exact MCP tool call?",exact+"\n\nThis may have side effects in the service you control. Result is untrusted and will not be sent to AI.") else{return};self.request(["kind":"mcp-call","ticket":ticket,"digest":digest,"approved":true]){_ in}}}
+    @objc func disconnectMCP(){request(["kind":"mcp-close","approved":true]){r in if r.ok{self.mcpConnected=false}}}
     @objc func selectCloud(){
-        guard !cloudModel.stringValue.isEmpty,confirm("Choose OpenAI BYOK?","Optional provider, no key is saved. Each request requires separate paid-use approval; no automatic fallback.") else{return}
+        let ids=["openai","anthropic","gemini","openrouter"];let index=provider.indexOfSelectedItem
+        guard ids.indices.contains(index),!cloudModel.stringValue.isEmpty,confirm("Choose this API-key provider?",(provider.titleOfSelectedItem ?? "")+"\nOptional provider, no key is saved. Each request requires separate paid-use approval; no automatic fallback.") else{return}
         connected=false;cloudMode=true;acpMode=false;cloudKey.stringValue="";grant.state = .off
-        request(["kind":"cloud","model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
+        request(["kind":"cloud","provider":ids[index],"model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
     }
     @objc func turn(){
         guard connected,!prompt.stringValue.isEmpty,prompt.stringValue.utf8.count<=8192 else{return}
         if cloudMode {
-            guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and your API key are sent to OpenAI. No workspace, recall, tools or previous history. Provider charges may apply.") else{return}
+            guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and API key are sent to the selected provider. No workspace, recall, tools or previous history. Provider charges may apply.") else{return}
             let key=cloudKey.stringValue;cloudKey.stringValue=""
             request(["kind":"prompt","text":prompt.stringValue,"grants":[],"key":key,"meteredApproved":true,"approved":true]){_ in}
         }else{
@@ -309,7 +338,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     @objc func pinCompanion(){let pinned=petPin.state == .on;pet.isFloatingPanel=pinned;pet.level=pinned ? .floating : .normal}
     func windowWillClose(_ notification:Notification){pet.orderOut(nil);disconnect()}
     @objc func disconnect(){
-        closed=true;connected=false;cloudKey.stringValue=""
+        closed=true;connected=false;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
         if bridge.child.isRunning{bridge.child.terminate()}
         response.stringValue="Disconnected. Your existing service was not modified."
         refresh()
@@ -462,7 +491,9 @@ if agentSmoke {
     do{b=try DemoBridge(executable:args[1],script:args[2])}catch{exit(51)}
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-    guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal else{exit(52)}
+    guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal,p.provider.numberOfItems==4,!p.mcpList.isEnabled,!p.reviewDownload.isEnabled else{exit(52)}
+    p.scanSpecs.performClick(nil);guard wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
+    p.providerInfo.performClick(nil);guard wait({!p.busy}),p.last?.text.contains("ChatGPT plan sign-in")==true else{exit(63)}
     p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
     p.petChat.performClick(nil);guard p.window.isVisible else{exit(59)}
     p.petPin.state = .on;p.pinCompanion();guard p.pet.level == .floating else{exit(60)}

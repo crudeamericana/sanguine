@@ -3,29 +3,8 @@ import {AgentHost,loopbackAdapter} from "./host.mjs";
 import {ollamaAdapter,discoverOllama} from "./ollama.mjs";
 import {acpAdapter} from "./acp.mjs";
 import {lstat,realpath} from "node:fs/promises";import {dirname} from "node:path";import net from "node:net";
-const MODEL=/^[a-zA-Z0-9_.:/-]{1,100}$/;
-const MAX=65536;
-const ENDPOINTS=Object.freeze({openai:"https://api.openai.com/v1/chat/completions"});
-// Trusted host receives key through its own credential custody. Never request it from an agent/widget.
-export function byokAdapter({provider,model,withSecret,transport=fetch}={}){
- if(!Object.hasOwn(ENDPOINTS,provider)||typeof model!=="string"||!MODEL.test(model)||typeof withSecret!=="function"||typeof transport!=="function")throw Error("invalid trusted cloud provider");
- let active=null;
- return Object.freeze({cancel(){active?.abort()},async turn({prompt,toolResult}){
-  if(active||toolResult||typeof prompt!=="string"||!prompt.trim()||Buffer.byteLength(prompt)>8192)throw Error("cloud turn denied");
-  const signal=new AbortController();active=signal;
-  try{return await withSecret(async secret=>{
-   if(typeof secret!=="string"||secret.length<8||secret.length>512||/[\r\n]/.test(secret))throw Error("credential unavailable");
-   // No tools, files, recall, history, retry or fallback. Every cloud turn must be explicitly authorized above.
-   let response;try{response=await transport(ENDPOINTS[provider],{method:"POST",redirect:"error",signal:AbortSignal.any([signal.signal,AbortSignal.timeout(30000)]),headers:{"content-type":"application/json","authorization":"Bearer "+secret},body:JSON.stringify({model,messages:[{role:"user",content:prompt}],stream:false,store:false,max_completion_tokens:512})})}catch{throw Error("cloud request unavailable")}
-   if(!response.ok||!response.body)throw Error("cloud response unavailable");
-   const reader=response.body.getReader(),parts=[];let size=0;
-   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX)throw Error("cloud reply too large");parts.push(Buffer.from(value))}}finally{await reader.cancel().catch(()=>{})}
-   let text;try{const m=JSON.parse(Buffer.concat(parts).toString("utf8"))?.choices?.[0]?.message;if(m?.tool_calls?.length)throw Error();text=m?.content}catch{throw Error("cloud response invalid")}
-   if(typeof text!=="string"||!text.trim()||Buffer.byteLength(text)>8192)throw Error("cloud response invalid");
-   return {text}
-  })}finally{active=null}
- }})
-}
+import {byokAdapter} from "./providers.mjs";
+export {byokAdapter} from "./providers.mjs";
 export function createConnections(summary){
  const host=new AgentHost(summary);let ordinal=0,current=null,busy=false,epoch=0;
  function select(adapter,kind,metadata){

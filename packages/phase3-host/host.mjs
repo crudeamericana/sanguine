@@ -64,6 +64,14 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      templatePending={bytes,p,ticket,expires:Date.now()+120000};
      return {...result("Local starter draft: "+p.manifest.title+"\nLicense: "+p.manifest.license+"\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
     }
+    case "agent-draft-inspect":{
+     templatePending=undefined;
+     const raw=await readSelected(m.path,32768),d=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)),p=inspectPackage(d.bytes);
+     if(d.digest!==p.digest||d.installed!==false||d.published!==false||p.manifest.toolchain!=="data-v1"||p.manifest.license!=="UNLICENSED"||p.resources.length||p.bytes.source!==p.bytes.artifact||p.widget.blocks.some(b=>b.type!=="text"))throw Error("private literal external draft required");
+     if(Buffer.byteLength(p.manifest.title+"\n"+p.widget.blocks.map(b=>b.text).join("\n"))>1024)throw Error("draft exceeds canvas limit");
+     const ticket=randomBytes(16).toString("hex");templatePending={bytes:p.bytes,p,ticket,expires:Date.now()+120000};
+     return {...result("External agent private draft: "+p.manifest.title+"\nLicense: UNLICENSED\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
+    }
     case "template-install":{
      const t=templatePending;templatePending=undefined;
      if(!t||Date.now()>t.expires||m.reviewTicket!==t.ticket||m.reviewDigest!==t.p.digest||m.licenseReviewed!==true)throw Error("fresh exact template review required");
