@@ -8,16 +8,16 @@ final class LocalSocialBridge {
     private let worker=DispatchQueue(label:"paradise.local.social.pipe")
     private var buffer=Data()
     private var closed=false
-    init(node:String,script:String,root:String)throws{
+    init(node:String,script:String,root:String,appStoreRoot:String?=nil)throws{
         process.executableURL=URL(fileURLWithPath:node)
-        process.arguments=[script,root];process.currentDirectoryURL=URL(fileURLWithPath:root)
+        process.arguments=[script,root]+(appStoreRoot.map{[$0]} ?? []);process.currentDirectoryURL=URL(fileURLWithPath:root)
         process.environment=["PATH":"/usr/bin:/bin","HOME":root,"BLOOD_OFFLINE":"1","BLOOD_TOOLCHAIN_AUTO":"0"]
         process.standardInput=input;process.standardOutput=output;process.standardError=FileHandle.nullDevice
         try process.run()
     }
     func send(_ request:[String:Any],completion:@escaping ([String:Any])->Void){
         worker.async{
-            var reply:[String:Any]=["ok":false,"text":"Local service unavailable."]
+            var reply:[String:Any]=["ok":false,"unlocked":false,"text":"Local service unavailable."]
             do{
                 guard !self.closed,self.process.isRunning else{throw NSError(domain:"Paradise",code:1)}
                 var bytes=try JSONSerialization.data(withJSONObject:request)
@@ -38,58 +38,143 @@ final class LocalSocialBridge {
     }
     func close(){worker.async{if !self.closed{self.closed=true;try? self.input.fileHandleForWriting.close()}}}
 }
-final class LocalSocialPanel:NSObject,NSWindowDelegate{
+final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
+    static let routes=["account","feed","repositories","rooms","appearance","review"]
+    let tabs=NSTabView()
+    private var desiredRoute:String
+    private var selectedActor:String?
+    private var identityRoutePending=true
+    private var tabTransition=false
+    private var vaultButtons:[NSButton]=[],lockedButtons:[NSButton]=[]
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let bridge:LocalSocialBridge
     let status=NSTextField(wrappingLabelWithString:"Locked. Create or unlock your own local workspace.")
     let output=NSTextView()
     let pass=NSSecureTextField()
-    let actor=NSTextField()
-    let message=NSTextField()
-    let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSTextField(),draftID=NSTextField(),reviewID=NSTextField(),approvalDigest=NSTextField()
+    let actor=NSComboBox()
+    let message=NSTextField(),feedQuery=NSTextField(),postID=NSComboBox(),replyText=NSTextField()
+    let feedMode=NSPopUpButton()
+    let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSComboBox(),draftID=NSComboBox(),reviewID=NSTextField(),approvalDigest=NSTextField()
     let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewNotice=NSTextField(),reviewAttribution=NSTextField(),reviewDigest=NSTextField()
     private var outgoingReviewDigest:String?,encryptedReviewDigest:String?
-    let roomName=NSTextField(),roomID=NSTextField(),roomText=NSTextField(),releaseID=NSTextField(),widgetID=NSTextField(),widgetTitle=NSTextField(),widgetText=NSTextField()
+    let roomName=NSTextField(),roomID=NSComboBox(),roomText=NSTextField(),releaseID=NSComboBox(),widgetID=NSTextField(),widgetTitle=NSTextField(),widgetText=NSTextField()
     let companionPreview=NSTextField(labelWithString:"•  •")
     let palette=NSPopUpButton(),banner=NSPopUpButton(),badge=NSPopUpButton(),pet=NSPopUpButton(),accessory=NSPopUpButton(),animation=NSPopUpButton()
     let reduced=NSButton(checkboxWithTitle:"Reduced motion",target:nil,action:nil),hide=NSButton(checkboxWithTitle:"Hide companion",target:nil,action:nil),hideCosmetics=NSButton(checkboxWithTitle:"Hide cosmetics",target:nil,action:nil),publicProfile=NSButton(checkboxWithTitle:"Show cosmetic profile locally",target:nil,action:nil)
     private var busy=false,unlocked=false
     private var mutators:[NSButton]=[]
-    init(bridge:LocalSocialBridge){
-        self.bridge=bridge;super.init()
-        window.title="Paradise — Local network workspace";window.delegate=self
+    init(bridge:LocalSocialBridge,route:String="feed"){
+        self.bridge=bridge;self.desiredRoute=route;super.init()
+        window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
         let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1)
-        let notice=NSTextField(wrappingLabelWithString:"Your own local identity and work. No public network, verified-human badge, imported accounts, or independent review until separately available.")
-        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Local actor ID from status";message.placeholderString="Write a local post"
+        let notice=NSTextField(wrappingLabelWithString:"Your local workspace. Posts, private rooms and creations stay on this device unless you explicitly exchange approved files. A local key is not proof of personhood.")
+        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");message.placeholderString="Write a local post"
         reviewerKey.placeholderString="Independently verified reviewer key fingerprint";reviewLicense.placeholderString="License identifier";reviewNotice.placeholderString="Exact license notice";reviewAttribution.placeholderString="Author attribution";reviewDigest.placeholderString="Exact reviewed composer digest";repository.placeholderString="Repository name";descriptionField.placeholderString="Description";repositoryID.placeholderString="Repository ID";draftID.placeholderString="Reviewed draft ID";reviewID.placeholderString="Independent review ID";approvalDigest.placeholderString="Exact review digest"
         roomName.placeholderString="Room name";roomID.placeholderString="Room ID";roomText.placeholderString="Private room message";releaseID.placeholderString="Exact release ID";widgetID.placeholderString="Local tool ID (lowercase)";widgetTitle.placeholderString="Tool title";widgetText.placeholderString="Literal text for your tool"
+        for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.completes=false}
+        feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
         companionPreview.font = .systemFont(ofSize:30,weight:.bold);companionPreview.textColor = .white;companionPreview.wantsLayer=true;companionPreview.layer?.backgroundColor=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1).cgColor;companionPreview.layer?.cornerRadius=24;companionPreview.alignment = .center;companionPreview.widthAnchor.constraint(equalToConstant:80).isActive=true;companionPreview.heightAnchor.constraint(equalToConstant:64).isActive=true
-        let tabs=NSTabView()
-        let home=stack([label("Your local timeline"),button("Refresh feed",#selector(feed)),message,button("Post…",#selector(post))])
-        let work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease))])
-        let review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Work tab for repository ID, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
-        let rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,roomText,button("Send private message…",#selector(roomSend))])
+        let home=stack([label("Your feed · local posts and deliberately published creations"),row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),message,button("Post…",#selector(post)),label("Select a post to interact with it."),postID,rowButtons([button("Like…",#selector(like)),button("Unlike…",#selector(unlike)),button("Repost…",#selector(repost)),button("Read replies",#selector(thread))]),replyText,button("Reply…",#selector(replyPost))])
+        let work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease)),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
+        let review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Repositories for the selected repository, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
+        let rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,button("Open room",#selector(roomView)),roomText,button("Send private message…",#selector(roomSend))])
         for (control,values) in [(palette,["sanguine","paper","ink"]),(banner,["plain","ribbon","release-star"]),(badge,["none","maker","builder","remixer","keeper","collaborator"]),(pet,["sanguine","rose","ink","leaf"]),(accessory,["none","bow","cap","glasses","scarf","friend-pin"]),(animation,["still","blink","celebrate"])]{control.addItems(withTitles:values)}
         reduced.state = .on
         let companion=stack([label("Optional cosmetic preferences only. Earned choices require local verified evidence."),button("My achievements & companion",#selector(recognition)),companionPreview,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,button("Save cosmetic preferences…",#selector(saveAppearance))])
-        let account=stack([label("Create your own local key or unlock an existing encrypted vault."),pass,rowButtons([button("Create vault…",#selector(createVault),false),button("Unlock…",#selector(unlock),false),button("Lock",#selector(lock),false)]),button("Local identities",#selector(accountStatus),false),button("Register local human key…",#selector(register)),actor,button("Register existing local key…",#selector(registerExisting)),button("Select local identity…",#selector(selectActor)),button("Export encrypted recovery…",#selector(backup)),button("Restore empty vault…",#selector(recover),false)])
-        for (name,content) in [("Account",account),("Home",home),("Work / Publish",work),("Independent review",review),("Rooms",rooms),("Companion",companion)]{let tab=NSTabViewItem(identifier:name);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
-        output.isEditable=false;output.isSelectable=true;output.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
+        let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
+        lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
+        let account=stack([label("First, create or unlock your encrypted vault. Then create or select your local identity. No online account required."),pass,rowButtons([create,open,close]),button("Refresh identities",#selector(accountStatus),false),createIdentity,actor,rowButtons([select,registerKey]),recoverKey,restore])
+        for (route,name,content) in [("account","Account",account),("feed","Feed",home),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
+        tabs.delegate=self
+        tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
+        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true
+        output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .monospacedSystemFont(ofSize:12,weight:.regular)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
         let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=10;all.edgeInsets=NSEdgeInsets(top:16,left:18,bottom:18,right:18);all.translatesAutoresizingMaskIntoConstraints=false
-        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36)]);window.contentView=container;window.center();refreshButtons()
+        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36)]);window.contentView=container;window.center();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
     }
     func label(_ s:String)->NSTextField{NSTextField(wrappingLabelWithString:s)}
     func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);if protected{mutators.append(b)};return b}
     func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=8;return s}
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
     func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=8;s.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-24).isActive=true};for view in views where view is NSTextField && (view as! NSTextField).isBordered{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-24).isActive=true};return sc}
-    func refreshButtons(){for b in mutators{b.isEnabled=unlocked && !busy}}
+    func refreshButtons(){
+        for b in mutators{b.isEnabled=unlocked && selectedActor != nil && !busy}
+        for b in vaultButtons{b.isEnabled=unlocked && !busy}
+        for b in lockedButtons{b.isEnabled = !unlocked && !busy}
+        pass.isEnabled = !unlocked && !busy
+        actor.isEnabled=unlocked && !busy
+    }
+    private func routeName()->String{(tabs.selectedTabViewItem?.identifier as? String) ?? "account"}
+    func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{
+        guard let route=tabViewItem?.identifier as? String else{return false}
+        if route=="account"{return !busy}
+        guard unlocked,selectedActor != nil,!busy else{
+            if !busy{desiredRoute=route;identityRoutePending=true;status.stringValue=unlocked ? "Choose your local identity first." : "Unlock your own vault first."}
+            return false
+        }
+        return true
+    }
+    func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
+        guard !tabTransition,let route=tabViewItem?.identifier as? String else{return}
+        output.string=""
+        if route=="account"{accountStatus();return}
+        desiredRoute=route
+        refreshRoute(route)
+    }
+    private func refreshRoute(_ route:String){
+        guard unlocked,selectedActor != nil,!busy else{return}
+        switch route {
+        case "feed":feed()
+        case "repositories":reposRead()
+        case "rooms":roomsRead()
+        case "appearance":recognition()
+        case "review":output.string="Exchange signed contacts before starting a private review. The reviewed draft stays private until you explicitly Publish."
+        default:break
+        }
+    }
+    private func enterDesiredRoute(){
+        guard identityRoutePending,unlocked,selectedActor != nil,!busy else{return}
+        identityRoutePending=false
+        let route=desiredRoute
+        tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
+        output.string=""
+        if route=="account"{accountStatus()}else{refreshRoute(route)}
+    }
+    private func clearPrivateViews(){
+        output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
+        let privateFields:[NSTextField]=[message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
+        for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
+        for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
+        outgoingReviewDigest=nil;encryptedReviewDigest=nil;identityRoutePending=true
+        companionPreview.isHidden=true
+        for control in [palette,banner,badge,pet,accessory,animation]{control.selectItem(at:0)}
+        reduced.state = .on;hide.state = .off;hideCosmetics.state = .off;publicProfile.state = .off
+        tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
+    }
+    private func applyIdentityStatus(_ data:[String:Any])->Bool{
+        guard let identities=data["identities"] as? [[String:Any]] else{return false}
+        let next=data["selected"] as? String
+        if let previous=selectedActor,previous != next{clearPrivateViews()}
+        selectedActor=next
+        actor.removeAllItems();actor.addItems(withObjectValues:identities.compactMap{$0["id"] as? String})
+        if let next=next{actor.stringValue=next}
+        output.string=identities.isEmpty ? "No identities yet. Create a local identity to start." : identities.map{item in
+            let id=item["id"] as? String ?? "";let active=(item["active"] as? Bool)==true;let registered=(item["registered"] as? Bool)==true
+            return (id==next ? "Selected · " : "")+(active ? "Active local key" : registered ? "Inactive local key" : "Unregistered local key")+"\n"+id
+        }.joined(separator:"\n\n")
+        status.stringValue=next==nil ? "Vault unlocked. Select an active local identity or create one." : "Your local identity is active."
+        refreshButtons()
+        enterDesiredRoute()
+        return true
+    }
     func confirm(_ title:String,_ body:String)->Bool{let a=NSAlert();a.messageText=title;a.informativeText=String(body.prefix(12000));a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel");return a.runModal() == .alertFirstButtonReturn}
     func show(_ r:[String:Any]){
         status.stringValue=(r["text"] as? String) ?? "Local response"
-        if let u=r["unlocked"] as? Bool{unlocked=u}
-        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{output.string=items.map{item in let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12));let release=item["release"] as? [String:Any];return author+"\n"+((item["text"] as? String) ?? (release?["title"] as? String) ?? "Shared reference")+"\n"+((item["id"] as? String) ?? "")}.joined(separator:"\n\n");refreshButtons();return}
+        if let u=r["unlocked"] as? Bool{unlocked=u;if !u{clearPrivateViews();output.string="Workspace locked. Private views cleared.";refreshButtons();return}}
+        if unlocked,let data=r["data"] as? [String:Any],applyIdentityStatus(data){return}
+        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{output.string=items.map{item in let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12));let release=item["release"] as? [String:Any];let kind=item["type"] as? String ?? "post";let likes=item["likes"] as? Int ?? 0;return author+" · "+kind+" · "+String(likes)+" likes"+"\n"+((item["text"] as? String) ?? (release?["title"] as? String) ?? "Shared reference")+"\n"+((item["id"] as? String) ?? "")}.joined(separator:"\n\n");if items.isEmpty{output.string="No posts yet. Write your first local post."};refreshButtons();return}
         if let data=r["data"] as? [String:Any]{let cosmetics=(data["cosmetics"] as? [String:Any]) ?? (data["format"] as? String == "paradise.cosmetics.v1" ? data:nil);if let c=cosmetics{self.companionPreview.isHidden=(c["petHidden"] as? Bool) ?? false;let assets=c["assets"] as? [String:Any],color=(assets?["petColor"] as? [String:Any])?["fill"] as? String;let colors:[String:NSColor]=["#8C1D2C":NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1),"#C75B79":NSColor(srgbRed:0.78,green:0.36,blue:0.47,alpha:1),"#365F86":NSColor(srgbRed:0.21,green:0.37,blue:0.53,alpha:1),"#398054":NSColor(srgbRed:0.22,green:0.50,blue:0.33,alpha:1)];self.companionPreview.layer?.backgroundColor=(colors[color ?? ""] ?? colors["#8C1D2C"]!).cgColor}}
         var safe=r;for key in ["recovery","token","digest","passphrase","privateKey","stateKey"]{safe.removeValue(forKey:key)}
         if let data=try? JSONSerialization.data(withJSONObject:safe,options:[.prettyPrinted,.sortedKeys]),let s=String(data:data,encoding:.utf8){output.string=String(s.prefix(36000))}else{output.string=status.stringValue}
@@ -105,11 +190,29 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
             let preview:String
             if let data=r["data"],JSONSerialization.isValidJSONObject(data),let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),let exact=String(data:bytes,encoding:.utf8){preview=exact}else{preview=r["preview"] as? String ?? "Review exact local action"}
             guard preview.utf8.count<=12000 else{self.status.stringValue="Exact review too large for this panel; action held.";self.call(["command":"cancel"]);return}
-            guard self.confirm("Review local action",preview+"\nExact review digest: "+digest) else{self.status.stringValue="Cancelled; no action applied.";return}
-            self.call(["command":"confirm","token":token,"digest":digest,"approved":true])
+            guard self.confirm("Review local action",preview+"\nExact review digest: "+digest) else{self.call(["command":"cancel"]);return}
+            self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
+                self.show(result)
+                guard result["ok"] as? Bool == true else{return}
+                let data=result["data"] as? [String:Any]
+                switch action["command"] as? String {
+                case "post":self.message.stringValue="";self.feed()
+                case "like","repost":self.feed()
+                case "reply":self.replyText.stringValue="";self.thread()
+                case "repo-create":
+                    if let id=data?["id"] as? String{self.repositoryID.stringValue=id}
+                    self.repository.stringValue="";self.reposRead()
+                case "room-create":
+                    if let id=data?["id"] as? String{self.roomID.stringValue=id}
+                    self.roomName.stringValue="";self.roomsRead()
+                case "room-message":self.roomText.stringValue="";self.roomView()
+                case "cosmetics-select":self.recognition()
+                default:break
+                }
+            }
         }
     }
-    func login(_ create:Bool){let secret=pass.stringValue;pass.stringValue="";guard confirm(create ? "Create encrypted local vault?":"Unlock local vault?","This creates or unlocks only your local keys. A key is not verified personhood.") else{return};call(["command":"unlock","passphrase":secret,"create":create,"approved":true])}
+    func login(_ create:Bool){let secret=pass.stringValue;pass.stringValue="";guard confirm(create ? "Create encrypted local vault?":"Unlock local vault?","This creates or unlocks only your local keys. A key is not verified personhood.") else{return};call(["command":"unlock","passphrase":secret,"create":create,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
     @objc func createVault(){login(true)}
     @objc func unlock(){login(false)}
     @objc func lock(){call(["command":"lock"])}
@@ -117,17 +220,75 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
     @objc func register(){mutate(["command":"register","type":"paradise-human"])}
     @objc func registerExisting(){mutate(["command":"register-existing","actor":actor.stringValue])}
     @objc func selectActor(){guard confirm("Select this local identity?",actor.stringValue) else{return};call(["command":"select","actor":actor.stringValue,"approved":true])}
-    @objc func feed(){call(["command":"feed"])}
+    @objc func feed(){
+        let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
+        call(["command":"feed","mode":mode,"query":feedQuery.stringValue]){r in
+            self.show(r)
+            if r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{self.IDs(self.postID,items)}
+        }
+    }
+    @objc func like(){mutate(["command":"like","target":postID.stringValue,"enabled":true])}
+    @objc func unlike(){mutate(["command":"like","target":postID.stringValue,"enabled":false])}
+    @objc func repost(){mutate(["command":"repost","target":postID.stringValue])}
+    @objc func replyPost(){mutate(["command":"reply","target":postID.stringValue,"text":replyText.stringValue])}
+    @objc func thread(){call(["command":"thread","post":postID.stringValue]){r in
+        self.show(r)
+        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]],items.isEmpty{self.output.string="No replies yet."}
+    }}
     @objc func post(){mutate(["command":"post","text":message.stringValue])}
     @objc func repoCreate(){mutate(["command":"repo-create","title":repository.stringValue,"text":descriptionField.stringValue])}
-    @objc func reposRead(){call(["command":"repositories"])}
+    private func IDs(_ field:NSComboBox,_ rows:[[String:Any]]){
+        let prior=field.stringValue;field.removeAllItems()
+        field.addItems(withObjectValues:rows.compactMap{$0["id"] as? String})
+        field.stringValue=prior
+    }
+    @objc func reposRead(){call(["command":"repositories"]){r in
+        self.show(r)
+        guard r["ok"] as? Bool == true,let rows=r["data"] as? [[String:Any]] else{return}
+        self.IDs(self.repositoryID,rows)
+        self.output.string=rows.isEmpty ? "No repositories yet. Create one to organize your work." : rows.map{
+            let name=$0["name"] as? String ?? "Repository";let summary=$0["description"] as? String ?? "";let id=$0["id"] as? String ?? ""
+            return name+"\n"+summary+"\nID: "+id
+        }.joined(separator:"\n\n")
+    }}
     @objc func createTool(){mutate(["command":"create-local-widget","id":widgetID.stringValue,"title":widgetTitle.stringValue,"text":widgetText.stringValue,"version":"1.0.0"])}
     @objc func inspectRelease(){call(["command":"artifact-inspect","releaseId":releaseID.stringValue])}
     @objc func installRelease(){mutate(["command":"artifact-install","releaseId":releaseID.stringValue,"licenseReviewed":true])}
-    @objc func repoView(){call(["command":"repository","repo":repositoryID.stringValue])}
+    @objc func seed(){
+        guard confirm("Retain this local release?","Keep only its verified bytes for one hour. Confirm you have retention rights. No public network sharing.") else{return}
+        mutate(["command":"seed","releaseId":releaseID.stringValue,"rightsConfirmed":true,"expiresAt":Int(Date().timeIntervalSince1970*1000)+3600000])
+    }
+    @objc func unseed(){mutate(["command":"unseed","releaseId":releaseID.stringValue])}
+    @objc func repoView(){call(["command":"repository","repo":repositoryID.stringValue]){r in
+        self.show(r)
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{return}
+        let drafts=data["drafts"] as? [[String:Any]] ?? [],releases=data["releases"] as? [[String:Any]] ?? []
+        self.IDs(self.draftID,drafts);self.IDs(self.releaseID,releases)
+        let name=data["name"] as? String ?? "Repository",summary=data["description"] as? String ?? ""
+        let draftRows=drafts.map{($0["title"] as? String ?? "Draft")+" · "+($0["id"] as? String ?? "")}
+        let releaseRows=releases.map{($0["title"] as? String ?? "Release")+" · "+($0["version"] as? String ?? "")+"\n"+($0["id"] as? String ?? "")}
+        self.output.string=name+"\n"+summary+"\n\nDRAFTS\n"+(draftRows.isEmpty ? "None" : draftRows.joined(separator:"\n"))+"\n\nRELEASES\n"+(releaseRows.isEmpty ? "None" : releaseRows.joined(separator:"\n\n"))
+    }}
     @objc func publish(){mutate(["command":"publish","repo":repositoryID.stringValue,"draft":draftID.stringValue,"review":reviewID.stringValue,"approvalDigest":approvalDigest.stringValue,"visibility":"public","share":true])}
     @objc func roomCreate(){mutate(["command":"room-create","title":roomName.stringValue])}
-    @objc func roomsRead(){call(["command":"rooms"])}
+    @objc func roomsRead(){call(["command":"rooms"]){r in
+        self.show(r)
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["rooms"] as? [[String:Any]] else{return}
+        self.IDs(self.roomID,rows)
+        self.output.string=rows.isEmpty ? "No private rooms yet. Create a room or stay on your personal workspace." : rows.map{
+            let title=$0["title"] as? String ?? "Room",id=$0["id"] as? String ?? ""
+            return title+"\nID: "+id
+        }.joined(separator:"\n\n")
+    }}
+    @objc func roomView(){call(["command":"room","room":roomID.stringValue]){r in
+        self.show(r)
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["messages"] as? [[String:Any]] else{return}
+        let title=data["title"] as? String ?? "Private room"
+        self.output.string=title+"\n\n"+(rows.isEmpty ? "No messages yet." : rows.map{row in
+            let author=String((row["author"] as? String ?? "").prefix(12));let text=(row["redacted"] as? Bool)==true ? "[Removed]" : (row["text"] as? String ?? "")
+            return author+"\n"+text
+        }.joined(separator:"\n\n"))
+    }}
     @objc func roomSend(){mutate(["command":"room-message","room":roomID.stringValue,"text":roomText.stringValue])}
     @objc func recognition(){call(["command":"recognition"])}
     @objc func saveAppearance(){let choices:[String:Any]=["palette":palette.titleOfSelectedItem ?? "sanguine","banner":banner.titleOfSelectedItem ?? "plain","badge":badge.titleOfSelectedItem ?? "none","petColor":pet.titleOfSelectedItem ?? "sanguine","accessory":accessory.titleOfSelectedItem ?? "none","animation":animation.titleOfSelectedItem ?? "still","reducedMotion":reduced.state == .on,"hidePet":hide.state == .on,"hideCosmetics":hideCosmetics.state == .on,"publicProfile":publicProfile.state == .on];mutate(["command":"cosmetics-select","choices":choices])}
@@ -170,9 +331,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate{
             let p=NSSavePanel();p.nameFieldStringValue="Paradise-recovery.enc";if p.runModal() == .OK,let url=p.url{do{try data.write(to:url,options:.withoutOverwriting);self.status.stringValue="Encrypted recovery saved."}catch{self.status.stringValue="Unable to save without overwriting."}}
         }
     }
-    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return};defer{try? file.close()};guard let bytes=try? file.read(upToCount:256*1024+1),bytes.count<=256*1024,let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true])}
+    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return};defer{try? file.close()};guard let bytes=try? file.read(upToCount:256*1024+1),bytes.count<=256*1024,let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
     func windowWillClose(_ notification:Notification){bridge.close();NSApp.terminate(nil)}
 }
 let a=Array(CommandLine.arguments.dropFirst())
-guard a.count==3,let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2]) else{exit(2)}
-let app=NSApplication.shared;app.setActivationPolicy(.regular);let panel=LocalSocialPanel(bridge:bridge);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
+guard (3...5).contains(a.count) else{exit(2)}
+let route=a.count>=4 ? a[3]:"feed"
+guard LocalSocialPanel.routes.contains(route),let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2],appStoreRoot:a.count==5 ? a[4]:nil) else{exit(2)}
+let app=NSApplication.shared;app.setActivationPolicy(.regular);let panel=LocalSocialPanel(bridge:bridge,route:route);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
