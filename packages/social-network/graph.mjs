@@ -3,6 +3,8 @@ import {createIdentityState} from './identity.mjs';
 import {createFeedState} from './feed.mjs';
 import {createPublicationState} from './publication.mjs';
 import {createCollaborationState} from './collaboration.mjs';
+import {createAchievementState} from './achievements.mjs';
+import {createCosmetics} from './cosmetics.mjs';
 
 const MAX_EVENTS=768, MAX_BYTES=4*1024*1024;
 const scopeFor=kind=>{
@@ -11,11 +13,18 @@ const scopeFor=kind=>{
  if(kind.startsWith('seed.'))return 'seed';
  return ({'feed.reply':'comment','feed.repost':'repost','feed.follow':'follow','feed.like':'like'})[kind]??'post';
 };
-export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null}={}){
+export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null,privateState=null}={}){
  if(typeof now!=='function')throw Error('trusted clock');
  // Bounded local fixture, optionally backed by a trusted synthetic signed-event journal.
  // No public socket, real credential integration or peer replication. Room/seed lifecycle remains ephemeral.
- let history=[],bytes=0;const seen=new Map();
+ let history=[],bytes=0;const seen=new Map(),receipts=[];
+ if(privateState&&journal)throw Error('choose one private persistence adapter');
+ if(privateState&&!['read','replace'].every(k=>typeof privateState[k]==='function'))throw Error('trusted private state required');
+ const restored=privateState?privateState.read():null;let recognition=restored?.recognition??{evidence:[],display:[],cosmetics:null};
+ function recognitionFor(data){const a=createAchievementState();for(const e of data.evidence)a.record(e);for(const id of data.display)a.setDisplay(id,true);const c=createCosmetics({getEntitlements:id=>a.earned(id)});if(data.cosmetics)c.restore(data.cosmetics);return {a,c}}
+ let awards=recognitionFor(recognition);
+ function recognize(data,evidence){const d=structuredClone(data);const a=recognitionFor(d).a;const r=a.record(evidence);if(!d.evidence.some(e=>e.eventId===evidence.eventId))d.evidence.push(evidence);return d}
+ const evidence=(kind,actor,independentActor,id)=>({kind,actor,independentActor,eventId:hash({domain:'paradise.local-qualifying-event.v1',kind,id}),scope:'local-synthetic',verified:true});
  if(journal&&(!['read','append'].every(k=>typeof journal[k]==='function')))throw Error('trusted journal required');
  let pending=Promise.resolve();
  function build(records){
@@ -38,37 +47,59 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null}={
   return {identity,publication,feed,dispatch};
  }
  let state=build(history);
- const collaboration=createCollaborationState({hasIdentity:id=>state.identity.has(id),publicRelease:id=>state.publication.publicRelease(id),now});
+ const collabFor=(s,checkpoint)=>createCollaborationState({hasIdentity:id=>(privateState?s:state).identity.has(id),publicRelease:id=>(privateState?s:state).publication.publicRelease(id),now,...(checkpoint?{checkpoint}:{})});
+ let collaboration=collabFor(state);
  function prepare(input,options){
   const e=verifyEnvelope(input),id=recordId(e),nonce=e.actor+':'+e.nonce,prev=seen.get(nonce);
   if(prev){if(prev.id!==id)throw Error('nonce conflict');return {duplicate:true,result:structuredClone(prev.result)}}
   const length=Buffer.byteLength(canonical(e));
   if(seen.size>=MAX_EVENTS||bytes+length>MAX_BYTES)throw Error('local graph capacity');
-  let result,candidate,persistable=true;
+  let result,candidate,collabCandidate,persistable=true;
   if(e.kind.startsWith('room.')||e.kind.startsWith('seed.')){
    if(!state.identity.has(e.actor)||!state.identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
    // Room membership/retained bytes are intentionally ephemeral in durable mode until lifecycle replay is defined.
-   result=collaboration.apply(e,options);persistable=false;
+   collabCandidate=privateState?collabFor(state,collaboration.checkpoint()):collaboration;
+   result=collabCandidate.apply(e,options);persistable=false;
   }else{
    candidate=build(history);result=candidate.dispatch(e);
+   if(privateState)collabCandidate=collabFor(candidate,collaboration.checkpoint());
   }
   const safeResult={id,kind:e.kind,accepted:true};
   if(e.kind==='publish.release')safeResult.releaseId=result.id;
-  return {e,persistable,result:safeResult,commit(){
+  const receipt={actor:e.actor,nonce:e.nonce,...safeResult};
+  let nextRecognition=recognition;
+  if(e.kind==='publish.release'){const details=candidate.publication.release(result.id,e.actor);const reviewer=details?.review?.actor;if(reviewer&&reviewer!==e.actor){nextRecognition=recognize(nextRecognition,evidence('first-publish',e.actor,reviewer,id));if(details.evidence?.parent)nextRecognition=recognize(nextRecognition,evidence('first-reviewed-fork',e.actor,reviewer,id))}}
+  if(e.kind==='room.accept'){const room=collabCandidate.room(e.payload.room,e.actor);if(room?.owner&&room.owner!==e.actor)nextRecognition=recognize(nextRecognition,evidence('first-collaboration',e.actor,room.owner,id))}
+  if(e.kind==='seed.opt-in'){const release=state.publication.publicRelease(e.payload.release);if(release?.actor&&release.actor!==e.actor)nextRecognition=recognize(nextRecognition,evidence('first-retention',e.actor,release.actor,id))}
+  return {e,persistable,result:safeResult,snapshot:privateState?{version:1,social:candidate?[...history,e]:history,collaboration:collabCandidate.checkpoint(),receipts:[...receipts,receipt],recognition:nextRecognition}:null,commit(){
     if(candidate){state=candidate;history.push(e)}
+    if(privateState)collaboration=collabCandidate;
+    receipts.push(receipt);recognition=nextRecognition;awards=recognitionFor(recognition);
     seen.set(nonce,{id,result:safeResult});bytes+=length;
     return structuredClone(safeResult)
   }};
  }
  function syncSubmit(input,options){const p=prepare(input,options);return p.duplicate?p.result:p.commit()}
+ if(restored){
+  const social=restored.social;state=build(social);history=structuredClone(social);collaboration=collabFor(state,restored.collaboration);
+  const all=[...social,...collaboration.checkpoint().events.map(x=>x.event??x.e??x.envelope)];const ids=new Map(all.map(e=>[recordId(e),e]));
+  if(ids.size!==all.length||restored.receipts.length!==all.length)throw Error('private receipt history mismatch');
+  for(const r of restored.receipts){const e=ids.get(r.id),key=r.actor+':'+r.nonce;if(!e||e.actor!==r.actor||e.nonce!==r.nonce||e.kind!==r.kind||r.accepted!==true||seen.has(key)||r.kind==='publish.release'&&r.releaseId!==r.id)throw Error('private receipt mismatch');const {actor,nonce,...result}=r;seen.set(key,{id:r.id,result});receipts.push(r);bytes+=Buffer.byteLength(canonical(e))}
+  if(seen.size>MAX_EVENTS||bytes>MAX_BYTES)throw Error('restored graph capacity');
+ }
  if(journal){for(const e of journal.read()){if(e.kind.startsWith('room.')||e.kind.startsWith('seed.'))throw Error('unsupported durable private lifecycle');syncSubmit(e)}}
  function submit(input,options){
-  if(!journal)return syncSubmit(input,options);
+  if(!journal&&!privateState)return syncSubmit(input,options);
   // Serialize candidate preparation through durability confirmation. Reject uncertain persistent writes;
   // journal itself fails closed. No visible publication until exact event is durably committed.
-  const work=pending.then(async()=>{const p=prepare(input,options);if(p.duplicate)return p.result;if(p.persistable)await journal.append(p.e);return p.commit()});
+  const work=pending.then(async()=>{const p=prepare(input,options);if(p.duplicate)return p.result;if(privateState)await privateState.replace(p.snapshot);else if(p.persistable)await journal.append(p.e);return p.commit()});
   pending=work.catch(()=>{});return work;
  }
+ function refreshPrivate(){if(!privateState)return Promise.resolve();const work=pending.then(async()=>{const next=collabFor(state,collaboration.checkpoint()),checkpoint=next.checkpoint(),snapshot={version:1,social:history,collaboration:checkpoint,receipts,recognition};const prior=privateState.read();const retainedIds=x=>(x?.retention??[]).map(r=>r.id+':'+r.digest).sort().join(',');if(!prior||retainedIds(prior.collaboration)!==retainedIds(checkpoint))await privateState.replace(snapshot);collaboration=next});pending=work.catch(()=>{});return work}
+ function updateRecognition(fn){const work=pending.then(async()=>{const d=fn(structuredClone(recognition));const view=recognitionFor(d);if(privateState)await privateState.replace({version:1,social:history,collaboration:collaboration.checkpoint(),receipts,recognition:d});recognition=d;awards=view});pending=work.catch(()=>{});return work}
+ function recordInstalled({actor,releaseId,packageDigest}){const r=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,actor);if(!state.identity.has(actor)||!r||r.actor===actor||r.id!==releaseId||detail?.evidence?.manifestDigest!==packageDigest)return Promise.resolve();return updateRecognition(d=>recognize(d,evidence('first-install',r.actor,actor,hash({releaseId,actor,packageDigest}))))}
+ function setRecognitionDisplay(actor,enabled){if(!state.identity.has(actor)||typeof enabled!=='boolean')throw Error('active local identity required');return updateRecognition(d=>{const a=recognitionFor(d).a;a.setDisplay(actor,enabled);d.display=d.display.filter(x=>x!==actor);if(enabled)d.display.push(actor);return d})}
+ function selectCosmetics(actor,choices){if(!state.identity.has(actor))throw Error('active local identity required');return updateRecognition(d=>{const c=recognitionFor(d).c;c.select(actor,choices);d.cosmetics=c.checkpoint();return d})}
  function publicDisclosure({owner,releaseId,postIds,approved}){
   if(approved!==true||!state.identity.has(owner)||!Array.isArray(postIds)||postIds.length>8||new Set(postIds).size!==postIds.length)throw Error('explicit bounded public disclosure required');
   const card=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,null);
@@ -79,13 +110,13 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null}={
   return structuredClone({card,composer:detail.evidence,bundle:detail.bundle,proof,posts});
  }
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
- return Object.freeze({submit,publicDisclosure,identity:id=>state.identity.view(id),
+ return Object.freeze({submit,refreshPrivate,publicDisclosure,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
   thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   repository:(id,v=null)=>state.publication.repository(id,viewer(v)),release:(id,v=null)=>state.publication.release(id,viewer(v)),
   preparePublish:(repo,draft,v)=>state.publication.preparePublish(repo,draft,viewer(v)),
   rooms:v=>collaboration.rooms(viewer(v)),room:(id,v)=>collaboration.room(id,viewer(v)),invitations:v=>collaboration.invitations(viewer(v)),
   availability:(id,v=null)=>collaboration.availability(id,viewer(v)),
-  flush:()=>pending,stats:()=>({accepted:seen.size,signedRecordBytes:bytes,localOnly:true,persistent:Boolean(journal)})
+  flush:()=>pending,stats:()=>({accepted:seen.size,signedRecordBytes:bytes,localOnly:true,persistent:Boolean(journal||privateState),privateLifecycle:Boolean(privateState)})
  });
 }
