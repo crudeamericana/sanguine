@@ -55,3 +55,27 @@ test('concurrent identity creation serialized; modified file poisons further wri
  const rows=await Promise.all([v.createIdentity('external-human'),v.createIdentity('external-agent')]);assert.deepEqual(v.list(),rows);assert.notEqual(rows[0].id,rows[1].id);
  await fs.writeFile(path.join(f.root,'vault.enc'),'changed');await assert.rejects(v.createIdentity('external-human'),/file changed/);assert.throws(()=>v.list(),/unavailable/);await v.close();assert.equal(await fs.readFile(path.join(f.root,'vault.enc'),'utf8'),'changed');
 });
+
+test('vault signs only exact reviewed local literal root artifacts without exporting private keys',async t=>{
+ const f=await fixture(t),v=await openVault({...f,create:true});
+ const author=await v.createIdentity('external-human');
+ const {makePackage,inspectPackage}=await import('../app-framework/protocol.mjs');
+ const {inspectPublication}=await import('../community-index/publication.mjs');
+ const model={id:'fixture-widget',version:'1.0.0',title:'Fixture',license:'MIT',blocks:[{type:'text',text:'synthetic'}]};
+ const bytes=makePackage(model),approval={digest:inspectPackage(bytes).digest,resources:[]};
+ const options={licenseText:'Synthetic fixture license only',attribution:'Fixture author',approval,licenseReviewed:true};
+ const envelope=v.signArtifact(author.id,bytes,options);
+ const p=inspectPublication(envelope);assert.equal(p.body.author,author.publicKey);assert.equal(p.body.parent,null);assert.equal(p.package.digest,approval.digest);
+ assert.deepEqual(Object.keys(envelope).sort(),['body','licenseText','package','signature']);
+ assert.ok(!JSON.stringify(envelope).includes('privateKey'));assert.ok(!JSON.stringify(envelope).includes(v.stateKey().toString('hex')));
+ const changed=makePackage({...model,blocks:[{type:'text',text:'changed'}]});
+ assert.throws(()=>v.signArtifact(author.id,changed,options),/approval/);
+ assert.throws(()=>v.signArtifact(author.id,bytes,{...options,licenseReviewed:false}),/license review/);
+ assert.throws(()=>v.signArtifact(author.id,bytes,{...options,parent:p.publicationDigest}),/lineage/);
+ assert.throws(()=>v.signArtifact('0'.repeat(64),bytes,options),/unknown vault identity/);
+ for(const unsafe of [makePackage({...model,sourceKind:'blood',source:'synthetic invalid source'}),makePackage({...model,source:'arbitrary source masquerading as declaration'}),makePackage({...model,resources:['resource-test'],blocks:[{type:'value',label:'Resource',resource:'resource-test'}]})]){
+   const inspected=inspectPackage(unsafe);
+   assert.throws(()=>v.signArtifact(author.id,unsafe,{...options,approval:{digest:inspected.digest,resources:inspected.resources}}),/literal resource-free/);
+ }
+ await v.close();assert.throws(()=>v.signArtifact(author.id,bytes,options),/unavailable/);
+});
