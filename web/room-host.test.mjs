@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,writeFile,rm,realpath,chmod,symlink} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import net from "node:net";
+import {createRoomHost} from "./room-host.mjs";
+async function fixture(t){
+ const root=await realpath(await mkdtemp(join(tmpdir(),"paradise-room-host-")));await chmod(root,0o700);
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const reserve=net.createServer();await new Promise(r=>reserve.listen(0,"127.0.0.1",r));
+ const port=reserve.address().port;await new Promise(r=>reserve.close(r));
+ const executable=join(root,"fixture-board"),wasm=join(root,"fixture.wasm"),params=join(root,"params.json");
+ const roomId="01".repeat(32),moderator="02".repeat(32),p={room_id:Array(32).fill(1),moderator:Array(32).fill(2),writers:[Array(32).fill(2)],next_slots:{[moderator]:0}};
+ const record={approved:true,epoch:1,listed:true,moderator,name:"demo",retired:false,roomId,writeApproved:true,writers:[moderator]};
+ const config={executable,wasm,adapters:[{roomId,node:"127.0.0.1:7509",params}]};
+ await writeFile(executable,"#!"+process.execPath+"\nconst fs=require('node:fs');const v=JSON.parse(fs.readFileSync(process.argv[5],'utf8'));if(process.argv[2]==='params')console.log(JSON.stringify(v));else if(process.argv[2]==='read')console.log(JSON.stringify({posts:[{id:'fixture',author:'synthetic',text:'Reviewed room'}]}));else process.exit(91);",{mode:0o700});
+ await writeFile(wasm,"synthetic",{mode:0o600});
+ await writeFile(params,JSON.stringify(p),{mode:0o600});
+ const manifest=join(root,"manifest.json"),mapping=join(root,"adapters.json");
+ await writeFile(manifest,JSON.stringify({version:1,records:[record]}),{mode:0o600});
+ await writeFile(mapping,JSON.stringify(config),{mode:0o600});
+ const host=createRoomHost({root,executable,wasm,port});t.after(()=>host.close());
+ return {host,root,port,record,p,params,manifest,mapping,config,executable,wasm};
+}
+const approve=r=>({approved:true,digest:r.digest,nonce:r.nonce});
+test("reviewed native operator lifecycle: no ambient start, local directory, health, no writes, stop and fresh reopen",async t=>{
+ const {host,port}=await fixture(t),origin="http://127.0.0.1:"+port;
+ assert.equal(host.status().state,"stopped");assert.equal(host.status().url,null);
+ await assert.rejects(host.start({approved:true,digest:"x"}),/fresh exact/);
+ const review=await host.review();assert.equal(review.localOnly,true);assert.equal(review.readOnly,true);assert.equal(review.rooms[0].writeEnabled,false);
+ const active=await host.start(approve(review));assert.equal(active.state,"running");assert.equal(active.url,origin+"/sanguine");
+ assert.deepEqual(await (await fetch(origin+"/sanguine/api/rooms")).json(),{rooms:[{name:"demo",epoch:1,path:"/sanguine/rooms/demo/1/",writeEnabled:false}]});
+ const board=await fetch(origin+"/sanguine/rooms/demo/1/api/board");assert.equal((await board.json()).posts[0].text,"Reviewed room");
+ assert.deepEqual((await host.health()).rooms,[{name:"demo",epoch:1,connected:true}]);
+ assert.equal((await fetch(origin+"/sanguine/rooms/demo/1/api/posts",{method:"POST",headers:{origin,"content-type":"application/json"},body:"{}"})).status,503);
+ await host.stop();assert.equal(host.status().state,"stopped");await assert.rejects(fetch(origin+"/sanguine"));
+ await assert.rejects(host.start(approve(review)),/fresh exact/);
+ let again=await host.review();assert.equal(again.digest,review.digest);assert.notEqual(again.nonce,review.nonce);await assert.rejects(host.start(approve(review)),/fresh exact/);again=await host.review();await host.start(approve(again));assert.equal(host.status().state,"running");
+ await host.close();assert.equal(host.status().state,"closed");assert.throws(()=>host.review(),/closed/);
+});
+test("exact bytes, fixed executable, private files and verified roster are required",async t=>{
+ const {host,manifest,record,params,p,mapping,config,root}=await fixture(t);
+ const first=await host.review();await writeFile(manifest,JSON.stringify({version:1,records:[{...record,listed:false}]}));
+ await assert.rejects(host.start(approve(first)),/changed/);assert.equal(host.status().state,"stopped");
+ await assert.rejects(host.start(approve(first)),/fresh exact/);
+ const second=await host.review();
+ await writeFile(params,JSON.stringify({...p,room_id:Array(32).fill(9)}));
+ await assert.rejects(host.start(approve(second)),/changed/);
+ const incorrect=await host.review();await assert.rejects(host.start(approve(incorrect)),/binding mismatch/);
+ await writeFile(params,JSON.stringify(p));
+ await writeFile(mapping,JSON.stringify({...config,executable:"/bin/sh"}));
+ await assert.rejects(host.review(),/fixed reviewed runtime/);
+ await writeFile(mapping,JSON.stringify(config));
+ await chmod(params,0o644);await assert.rejects(host.review(),/bounded file/);await chmod(params,0o600);
+ const link=join(root,"params-link.json");await symlink(params,link);
+ await writeFile(mapping,JSON.stringify({...config,adapters:[{...config.adapters[0],params:link}]}));
+ await assert.rejects(host.review(),/canonical fixed/);
+ assert.equal(host.status().state,"stopped");
+});
+test("an occupied loopback port never reports a running gateway",async t=>{
+ const {host,port}=await fixture(t),blocker=net.createServer();
+ await new Promise(r=>blocker.listen(port,"127.0.0.1",r));t.after(()=>new Promise(r=>blocker.close(r)));
+ const r=await host.review();await assert.rejects(host.start(approve(r)),/EADDRINUSE/);
+ assert.equal(host.status().state,"stopped");await assert.rejects(host.start(approve(r)),/fresh exact/);
+});
