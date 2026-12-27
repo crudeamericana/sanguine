@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {startSocialPreview} from './preview.mjs';
+import {openJournal} from './journal.mjs';
+import {createFixtureAccounts} from './fixture.mjs';
+import {mkdtemp,chmod,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomBytes} from 'node:crypto';
 const require=createRequire(import.meta.url);
 const {chromium}=require('playwright');
-const preview=await startSocialPreview();
+const root=await mkdtemp(join(tmpdir(),'paradise-durable-browser-'));await chmod(root,0o700);const key=randomBytes(32),accounts=createFixtureAccounts();let journal=await openJournal({root,key});let preview=await startSocialPreview({journal,accounts});
 let browser;
 try{
  browser=await chromium.launch({executablePath:process.argv[2],headless:true,chromiumSandbox:true});
@@ -38,8 +44,34 @@ try{
  await page.getByText('1 fresh local retention(s). Not a peer availability guarantee.',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Stop retaining'}).click();
  await page.getByText('0 fresh local retention(s). Not a peer availability guarantee.',{exact:true}).waitFor();
+ await page.locator('#actor').selectOption({label:'Morgan'});
+ await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready');
+ await page.getByRole('button',{name:'Home',exact:true}).click();
+ await page.locator('#people-list').getByRole('button',{name:'Follow Alex',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready');
+ await page.locator('[data-feed-mode=following]').click();
+ await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'View repository',exact:true}).click();
+ await page.getByRole('button',{name:'Inspect application'}).click();
+ await page.getByRole('checkbox',{name:'I reviewed this exact artifact, license and permissions.'}).check();
+ await page.getByRole('button',{name:'Approve and install'}).click();
+ await page.getByText('Exact declaration installed; no code executed.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Inspect application'}).click();
+ await page.getByRole('checkbox',{name:'I reviewed this exact artifact, license and permissions.'}).check();
+ await page.getByRole('textbox',{name:'Fork title'}).fill('Browser fork draft');
+ await page.getByRole('textbox',{name:'Fork description'}).fill('A private adapted creation');
+ await page.getByRole('button',{name:'Prepare fork draft'}).click();
+ await page.getByRole('checkbox',{name:'I reviewed the child and inherited license.'}).check();
+ await page.getByRole('button',{name:'Approve and create fork draft'}).click();
+ await page.locator('#repo-detail').getByText('Browser fork draft',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Home',exact:true}).click();
+ assert.equal(await page.locator('#timeline').getByText('Browser fork draft',{exact:true}).count(),0);
  await page.reload();
  await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
  assert.ok(await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).isVisible());
- console.log('PASS: actual isolated synthetic browser draft → independent review → Publish card, explicit retain/stop, reload.');
-}finally{await browser?.close();await preview.close()}
+ await preview.close();await journal.close();journal=await openJournal({root,key});preview=await startSocialPreview({journal,accounts});
+ await page.goto(preview.origin);
+ await page.locator('#timeline').getByText('Browser proof widget',{exact:true}).waitFor();
+ assert.ok(await page.locator('#timeline').getByText('Browser proof: hello',{exact:true}).isVisible());
+ console.log('PASS: actual isolated durable synthetic browser draft → independent review → Publish card, following, inspect/install, reviewed fork draft, explicit retain/stop, reload and journal/preview reopen.');
+}finally{await browser?.close();await preview.close();await journal.close();key.fill(0);await rm(root,{recursive:true,force:true})}
