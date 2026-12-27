@@ -53,3 +53,14 @@ test('expired retained bytes are removed from authenticated snapshot on refresh 
  await s.close();s=await openPrivateState({root,key});const again=createSocialGraph({privateState:s,now:()=>future});await again.refreshPrivate();assert.equal(again.availability(release,b).localRetentions,0);
  }finally{await s?.close();key.fill(0);await rm(root,{recursive:true,force:true})}
 });
+
+test('opt-in recap records only subsequent trusted contributions, persists and dismisses exact shown result',async()=>{
+ let saved=null;const privateState={read:()=>saved,replace:async x=>{saved=structuredClone(x)}},accounts=createFixtureAccounts(),f=await createSocialFixture({privateState,accounts}),a=f.first,b=f.second;
+ await f.action(a,{kind:'recap',preference:{kind:'prefs',prefs:{enabled:true,paused:false,calendar:true}}});
+ await f.action(a,{kind:'recap',preference:{kind:'challenge',challenge:'publish'}});
+ await f.action(a,{kind:'prepare',title:'Recap evidence',text:'A reviewed real local synthetic release',share:true});const id=f.view(a).repos[0].repo,review=f.repository(b,id).composer;
+ await f.action(b,{kind:'review',repo:id,approved:true,approvalDigest:review.approvalDigest});await f.action(a,{kind:'publish',repo:id,approved:true,approvalDigest:review.approvalDigest});
+ const rec=f.view(a).recognition.recap;assert.equal(rec.items[0].kind,'publish');assert.equal(rec.challenge.status,'completed');assert.equal(rec.calendar.length,1);
+ const again=await createSocialFixture({privateState,accounts});const replay=again.view(a).recognition.recap;assert.deepEqual(replay,rec);
+ await again.action(a,{kind:'recap',preference:{kind:'dismiss',cursor:replay.cursor}});assert.equal(again.view(a).recognition.recap.items.length,0);assert.equal(again.view(b).recognition.recap.items.length,0);
+});
