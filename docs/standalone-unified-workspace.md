@@ -12,3 +12,8 @@ Baseline: social-independent-review / d35a5905efa713e584694093d0ed995a42a0bdb6. 
 
 ## Out of scope for Step 1
 Real world human enrollment, public federation or deployment, peer beta, model downloads, actual provider enrollment, release/DMG handoff. Existing local proof ≠ installed final native product. Native visual design polish and optional BloodHeroUI adoption after this integration; package acceptance requires supported Mac.
+
+## Verification (2026-12-27)
+- Integrated source: 6511d1eff3b390550487a63b38c29cd0c19ba36b, seven changed paths exact repository readback. Specialist source commits 7e6531d6bf923418664c3690be68c26fdd911302 and 6e36dd518711f74ee74679b96df90037e4a87b3f.
+- Actual Node v24.24.0 disposable Linux: 137/137 tests passed (social-network, app-framework, community-index, phase3-host). New actual shared widget creation → approved tools projection → exact persisted canvas text → reopen; alternate root denied and legacy store exact bytes preserved. Independent two-vault Publish regression passed. Package allowlist test passed.
+- Native AppKit source and smoke assertions staged; Linux lacks Swift/AppKit; no Mac run or release. Native route/layout/accessibility and real installed UI remain open. Existing isolated feature processes remain separate windows, not an embedded single-window compositor. Next product step: native experience and onboarding polish on this candidate; full Mac acceptance before beta. No existing peers needed.
