@@ -69,8 +69,17 @@ export function createSocialGraph({verifyPersonhood,now=Date.now,journal=null}={
   const work=pending.then(async()=>{const p=prepare(input,options);if(p.duplicate)return p.result;if(p.persistable)await journal.append(p.e);return p.commit()});
   pending=work.catch(()=>{});return work;
  }
+ function publicDisclosure({owner,releaseId,postIds,approved}){
+  if(approved!==true||!state.identity.has(owner)||!Array.isArray(postIds)||postIds.length>8||new Set(postIds).size!==postIds.length)throw Error('explicit bounded public disclosure required');
+  const card=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,null);
+  if(!card||!detail||card.actor!==owner||card.share!==true||card.visibility!=='public')throw Error('public shared own release required');
+  const proof=history.find(e=>e.kind==='publish.release'&&e.actor===owner&&recordId(e)===releaseId);
+  if(!proof||proof.payload.visibility!=='public'||proof.payload.share!==true)throw Error('signed public release proof unavailable');
+  const posts=postIds.map(id=>{const e=history.find(e=>e.kind==='feed.post'&&e.actor===owner&&recordId(e)===id),visible=state.feed.post(id,null);if(!e||!visible||visible.author!==owner||visible.type!=='text')throw Error('selected own public post unavailable');return e});
+  return structuredClone({card,composer:detail.evidence,bundle:detail.bundle,proof,posts});
+ }
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
- return Object.freeze({submit,identity:id=>state.identity.view(id),
+ return Object.freeze({submit,publicDisclosure,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
   thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   repository:(id,v=null)=>state.publication.repository(id,viewer(v)),release:(id,v=null)=>state.publication.release(id,viewer(v)),
