@@ -5,7 +5,8 @@ import {randomBytes} from 'node:crypto';
 import {canonical,hash,verifyEnvelope,actorId} from './core.mjs';
 import {createSocialGraph} from './graph.mjs';
 import {createArtifactWorkflow} from './artifact-workflow.mjs';
-import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
+import {makePackage,inspectPackage,canonical as widgetCanonical} from '../app-framework/protocol.mjs';
+import {prepareReviewRequest,inspectReviewRequest,approveReviewRequest,verifyReviewResponse} from './review-exchange.mjs';
 import {inspectBundle} from '../community-index/controls.mjs';
 
 const H=/^[a-f0-9]{64}$/, TOKEN=/^[a-f0-9]{32}$/, TTL=120000, MAX_PENDING_INPUT=64*1024;
@@ -31,13 +32,64 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
  function stat(){return {localOnly:true,persistent:true,selected,identities:vault.list().map(x=>({id:x.id,publicKey:x.publicKey,type:x.type,registered:Boolean(graph.identity(x.id)),active:graph.identity(x.id)?.active===true})),publishRequiresIndependentReview:true}}
  function independent(other){id(other);check(!owned(other)&&graph.identity(other)?.active===true,'independent external graph identity required')}
  function inspectRelease(releaseId,a){check(artifact,'local artifact store not configured');const r=artifact.inspect({releaseId:id(releaseId),viewer:a});const {ticket,expiresAt,...safe}=r;artifact.cancel();return safe}
+ function reviewedWidget(x){const bytes=makePackage({id:x.id,version:x.version,title:x.title,license:x.license,blocks:[{type:'text',text:x.text}],resources:[]});return {bytes,review:inspectPackage(bytes)}}
  function localWidget(x){const bytes=makePackage({id:x.id,version:x.version,title:x.title,license:'UNLICENSED',blocks:[{type:'text',text:x.text}],resources:[]});return {bytes,review:inspectPackage(bytes)}}
+ function contactEvidence(registration,expectedActor){
+  const e=verifyEnvelope(registration);check(e.kind==='identity.register'&&e.actor===id(expectedActor)&&!owned(e.actor),'signed pinned nonlocal registration required');
+  exact(e.payload,['type']);check(['paradise-human','external-human'].includes(e.payload.type),'pseudonymous human key registration only');
+  return e;
+ }
+ function reviewRequestFor(a,request){
+  const p=inspectReviewRequest(request,{reviewer:a,now:time()});
+  independent(p.owner);check(p.reviewer===a,'request reviewer mismatch');
+  const envelope=verifyEnvelope(request);check(canonical(graph.registrationEvidence(p.owner))===canonical(envelope.payload.ownerRegistration)&&canonical(graph.registrationEvidence(a))===canonical(envelope.payload.reviewerRegistration),'request registration differs from pinned contacts');
+  return p;
+ }
+ function responseFor(a,request,response){
+  const p=verifyReviewResponse(request,response,{owner:a,now:time()});
+  independent(p.reviewer);check(p.owner===a&&p.review.actor===p.reviewer&&p.review.kind==='repo.review','signed independent review required');
+  const registration=contactEvidence(p.reviewerRegistration,p.reviewer);
+  check(canonical(graph.registrationEvidence(p.reviewer))===canonical(registration),'reviewer contact pin differs');
+  const {repo,draft,approvalDigest}=p.review.payload,r=graph.repository(repo,a),composer=graph.preparePublish(repo,draft,a);
+  check(r?.owner===a&&composer?.eligible&&!composer.reviewed&&composer.reviewer===p.reviewer&&composer.approvalDigest===approvalDigest,'current exact owner draft required');
+  return {p,composer};
+ }
  function preview(a,action){
   const c=action.command;
   if(c==='register'){exact(action,['command','type']);check(['paradise-human','external-human'].includes(action.type),'local pseudonymous identity type required');return {type:action.type,assurance:'key-only',noPersonhoodClaim:true}}
   if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
   check(a!==null,'active local identity required');
   switch(c){
+   case 'registration-export':exact(action,['command']);return {actor:a,registration:graph.registrationEvidence(a),assurance:'key-only'};
+   case 'registration-import':{
+    exact(action,['command','registration','expectedActor']);const e=contactEvidence(action.registration,action.expectedActor);
+    const existing=graph.identity(e.actor);if(existing)check(existing.active&&canonical(graph.registrationEvidence(e.actor))===canonical(e),'contact registration differs');
+    return {actor:e.actor,publicKey:e.publicKey,type:e.payload.type,assurance:'key-only',notPersonhoodProof:true};
+   }
+   case 'repo-draft-local':{
+    exact(action,['command','repo','reviewer','id','version','title','text','description','license','licenseText','attribution','visibility','share','licenseReviewed']);
+    id(action.repo);independent(action.reviewer);check(graph.repository(action.repo,a)?.owner===a,'local repo owner required');
+    literal(action.title,128);literal(action.text,1024);literal(action.description,2048);literal(action.license,128);literal(action.licenseText,8192);literal(action.attribution,512);
+    check(action.licenseReviewed===true&&['public','private'].includes(action.visibility)&&typeof action.share==='boolean'&&(!action.share||action.visibility==='public'),'explicit rights and visibility required');
+    check(typeof vault.signArtifact==='function','local artifact signing unavailable');
+    const {review}=reviewedWidget(action);return {repo:action.repo,reviewer:action.reviewer,description:action.description,manifest:review.manifest,digest:review.digest,resources:[],preview:review.widget.blocks,licenseText:action.licenseText,attribution:action.attribution,visibility:action.visibility,share:action.share,published:false};
+   }
+   case 'review-request-export':{
+    exact(action,['command','repo','draft','reviewer','expiresAt']);id(action.repo);id(action.draft);independent(action.reviewer);
+    check(Number.isSafeInteger(action.expiresAt)&&action.expiresAt>time()&&action.expiresAt<=time()+24*3600*1000,'invalid review expiry');
+    const e=graph.reviewEvidence({repo:action.repo,draft:action.draft,owner:a,reviewer:action.reviewer}),p=graph.preparePublish(action.repo,action.draft,a);
+    check(e&&p&&p.approvalDigest===e.approvalDigest,'current review evidence unavailable');
+    return {repo:action.repo,draft:action.draft,reviewer:action.reviewer,expiresAt:action.expiresAt,review:withoutBundle(p),manualHandoff:true};
+   }
+   case 'review-request-approve':{
+    exact(action,['command','request','approvedDigest']);id(action.approvedDigest);const p=reviewRequestFor(a,action.request);
+    check(p.composer.approvalDigest===action.approvedDigest||p.approvalDigest===action.approvedDigest,'exact reviewer approval required');
+    return {requestId:p.requestId,owner:p.owner,reviewer:p.reviewer,expiresAt:p.expiresAt,composer:withoutBundle(p.composer),approvalDigest:action.approvedDigest};
+   }
+   case 'review-response-import':{
+    exact(action,['command','request','response']);const {p,composer}=responseFor(a,action.request,action.response);
+    return {requestId:p.requestId,reviewer:p.reviewer,reviewId:hash(p.review),composer:withoutBundle(composer),approvalDigest:composer.approvalDigest};
+   }
    case 'profile':exact(action,['command','name','bio']);literal(action.name,80);check(typeof action.bio==='string'&&Buffer.byteLength(action.bio)<=256,'invalid bio');break;
    case 'post':exact(action,['command','text']);literal(action.text,512);break;
    case 'reply':exact(action,['command','target','text']);id(action.target);literal(action.text,512);check(graph.post(action.target,a),'post unavailable');break;
@@ -96,6 +148,20 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   check(actor()===a,'local actor changed');
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
+   case 'registration-export':return {registration:graph.registrationEvidence(a),actor:a};
+   case 'registration-import':return graph.submit(contactEvidence(x.registration,x.expectedActor));
+   case 'repo-draft-local':{
+    const {bytes,review}=reviewedWidget(x),env=await vault.signArtifact(a,bytes,{licenseText:x.licenseText,attribution:x.attribution,approval:{digest:review.digest,resources:[]},licenseReviewed:true});
+    const bundle=widgetCanonical({format:'paradise.community.bundle.v1',chain:[env]})+'\n';
+    return signed('repo.draft',{repo:x.repo,bundle,description:x.description,reviewer:x.reviewer,visibility:x.visibility,share:x.share});
+   }
+   case 'review-request-export':{
+    const e=graph.reviewEvidence({repo:x.repo,draft:x.draft,owner:a,reviewer:x.reviewer});
+    const request=prepareReviewRequest({ownerVault:vault,owner:a,reviewerRegistration:e.reviewerRegistration,ownerRegistration:e.ownerRegistration,repoCreate:e.repoCreate,draft:e.draft,approved:true,expiresAt:x.expiresAt,now:time()});
+    return {request,manualHandoff:true};
+   }
+   case 'review-request-approve':return {response:approveReviewRequest({request:x.request,reviewerVault:vault,reviewer:a,approvedDigest:x.approvedDigest,approved:true,now:time()}),manualHandoff:true};
+   case 'review-response-import':{const {p}=responseFor(a,x.request,x.response);return graph.submit(p.review)}
    case 'profile':return signed('feed.profile',{name:x.name,bio:x.bio});
    case 'post':return signed('feed.post',{text:x.text});
    case 'reply':return signed('feed.reply',{target:x.target,text:x.text});
@@ -137,6 +203,7 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   if(x.command==='status'){exact(x,['command']);return stat()}
   const a=actor();
   switch(x.command){
+   case 'review-request-inspect':{exact(x,['command','request']);const p=reviewRequestFor(a,x.request);return {...p,composer:withoutBundle(p.composer)}}
    case 'feed':exact(x,['command'],['mode','query','limit','cursor']);return graph.feed(a,opts(x,['mode','query','limit','cursor']));
    case 'post-detail':exact(x,['command','post']);return graph.post(id(x.post),a);
    case 'thread':exact(x,['command','post'],['limit','cursor']);return graph.thread(id(x.post),a,opts(x,['limit','cursor']));
