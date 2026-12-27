@@ -34,7 +34,7 @@ cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
 cp "$ROOT/packages/social-network/"{core,identity,feed,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,native-local-bridge}.mjs "$RES/packages/social-network/"
-if find "$RES/packages/social-network" -type f \\( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \\) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
+if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "*-proof.mjs" \) -delete
 # Base distribution contains no model weights, Ollama, or packaged browser binary.
