@@ -1,0 +1,83 @@
+name: Paradise Phase 3 design and local workspace gate
+on:
+  push:
+    branches: [phase3-design-integration]
+permissions:
+  contents: read
+jobs:
+  integrated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '24'}
+      - name: Official disposable fixture tools
+        run: |
+          sudo apt-get update -qq
+          version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+          test -n "$version" && test "$version" != '(none)'
+          sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          ffmpeg -version | head -1
+          command -v google-chrome
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/preview" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+      - name: Entire integrated local protocol regression and actual Chromium preview
+        run: |
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            export NODE_PATH="$1/node_modules"
+            "$2" --test packages/agent-host/*.test.mjs packages/browser-host/*.test.mjs web/*.test.mjs packages/media-local/*.test.mjs packages/community-index/*.test.mjs packages/phase3-host/*.test.mjs packages/app-framework/*.test.mjs
+            "$2" packages/phase3-host/browser-proof.mjs "$3"
+          ' bash "$RUNNER_TEMP/preview" "$(command -v node)" "$(command -v google-chrome)"
+
+  native-macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Provision reviewed local video fixture encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+          command -v ffmpeg
+          ffmpeg -version | head -1
+          brew list --versions ffmpeg
+      - name: Verify Apple Silicon runner and official Blood compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/blood-mac"
+          cd "$RUNNER_TEMP/blood-mac"
+          curl -fLsS --max-time 240 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o blood.tar.gz
+          echo 'f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  blood.tar.gz' | shasum -a 256 -c -
+          python3 -c 'import tarfile; t=tarfile.open("blood.tar.gz"); t.extractall(".",filter="data"); t.close()'
+          ./blood --version
+      - name: Actual native canvas with approved Blood widget and persisted layout
+        shell: bash
+        run: BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-native.sh
+      - name: Verify pinned Freenet package runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/freenet-mac"
+          cd "$RUNNER_TEMP/freenet-mac"
+          curl -fLsS --max-time 180 https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-aarch64-apple-darwin.tar.gz -o freenet.tar.gz
+          echo '251c7a0a3161fea86a7aca5aaf5de3fcd2b43e11ea7c91399889ac36894b6179  freenet.tar.gz' | shasum -a 256 -c -
+          tar -xzf freenet.tar.gz freenet
+          chmod +x freenet
+          ./freenet --version
+      - name: Integrated internal Apple Silicon beta package
+        shell: bash
+        run: PHASE3_TOOLS_SMOKE=1 PHASE3_FFMPEG="$(command -v ffmpeg)" BLOOD_BIN="$RUNNER_TEMP/blood-mac/blood" FREENET_BINARY="$RUNNER_TEMP/freenet-mac/freenet" SANGUINE_NATIVE_OUTPUT="$RUNNER_TEMP/sanguine-native" bash native/macos/prove-beta.sh

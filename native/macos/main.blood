@@ -1,11 +1,13 @@
 namespace sanguine_desktop
 
 @derive(Copy, Eq) pub enum Msg { Reorder, Resize, Reset, Quit }
+@derive(Copy, Eq) pub enum Appearance { Dark, Light }
 @derive(Copy, Eq) pub struct Layout { pub swapped: bool = false, pub expanded: bool = false }
 
 pub struct Workspace {
     pub layout: Layout = Layout {},
     pub widget_text: str = "No approved widget installed",
+    pub appearance: Appearance = .Dark,
 }
 
 pub fn encode_layout(layout: Layout) -> str {
@@ -39,6 +41,21 @@ pub fn save_layout(layout: Layout) needs { std.sys.Fs } fails { std.sys.IoError 
     std.sys.write_text("layout.txt", encode_layout(layout))?
 }
 
+pub fn decode_appearance(s: str) -> Option<Appearance> {
+    if s == "sanguine-theme-v1:dark\n" { return .Some(.Dark) }
+    if s == "sanguine-theme-v1:light\n" { return .Some(.Light) }
+    .None
+}
+
+pub fn load_appearance() -> Appearance needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("selected-theme.txt")? { return .Dark }
+    let st = std.sys.Fs.stat("selected-theme.txt")?
+    if !(st.kind is .File) || st.len > 32 { return .Dark }
+    let a = decode_appearance(std.sys.Fs.read_text("selected-theme.txt")?)
+    let .Some(value) = a else { return .Dark }
+    value
+}
+
 pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if std.sys.Fs.exists("selected-widget.txt")? {
         let selected = std.sys.Fs.stat("selected-widget.txt")?
@@ -60,20 +77,27 @@ pub fn apply(mut state: Layout, msg: Msg) {
     }
 }
 
-fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32) {
-    let surface = v.style(ui.Style { bg: .Some(ui.Color.srgb(52u8, 15u8, 24u8, 1.0)), border: .Some(ui.Color.srgb(140u8, 29u8, 44u8, 1.0)), border_w: 1.0, radius: 16.0 })
-    let head = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32, appearance: Appearance) {
+    let light = appearance is .Light
+    let fill = if light { ui.Color.srgb(255u8,255u8,255u8,1.0) } else { ui.Color.srgb(33u8,28u8,33u8,1.0) }
+    let ink = if light { ui.Color.srgb(33u8,22u8,26u8,1.0) } else { ui.Color.srgb(250u8,246u8,247u8,1.0) }
+    let surface = v.style(ui.Style { bg: .Some(fill), border: .Some(ui.Color.srgb(140u8, 29u8, 44u8, 1.0)), border_w: 1.0, radius: 12.0 })
+    let head = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+    let body = v.style(ui.Style { color: .Some(ink) })
     v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(210.0), gap: 14.0, style: surface, pad: ui.Insets.all(18.0) }) { mut v =>
         v.text("title", title, head)
-        v.text("value", value, ui.StyleId.none())
+        v.text("value", value, body)
     }
 }
 
 pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let base = v.style(ui.Style { bg: .Some(ui.Color.srgb(28u8, 8u8, 14u8, 1.0)), pad: ui.Insets.all(24.0) })
-    let heading = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(242u8, 139u8, 157u8, 1.0)) })
-    let secondary = v.style(ui.Style { color: .Some(t.muted) })
+    let light = s.appearance is .Light
+    let background = if light { ui.Color.srgb(255u8,248u8,248u8,1.0) } else { ui.Color.srgb(21u8,18u8,21u8,1.0) }
+    let title = if light { ui.Color.srgb(140u8,29u8,44u8,1.0) } else { ui.Color.srgb(240u8,166u8,179u8,1.0) }
+    let muted = if light { ui.Color.srgb(111u8,92u8,98u8,1.0) } else { ui.Color.srgb(191u8,180u8,189u8,1.0) }
+    let base = v.style(ui.Style { bg: .Some(background), pad: ui.Insets.all(24.0) })
+    let heading = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_SEMIBOLD), color: .Some(title) })
+    let secondary = v.style(ui.Style { color: .Some(muted) })
     let width: f32 = if s.layout.expanded { 360.0 } else { 240.0 }
     v.col("root", ui.Box { h: .Fill, gap: 18.0, style: base }) { mut v =>
         v.text("heading", "PARADISE", heading)
@@ -86,11 +110,11 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
         }
         v.row("canvas", ui.Box { gap: 16.0 }) { mut v =>
             if s.layout.swapped {
-                panel(mut v, "status", "Workspace", "Offline ready", 220.0)
-                panel(mut v, "widget", "Approved widget", s.widget_text, width)
+                panel(mut v, "status", "Workspace", "Offline ready", 220.0, s.appearance)
+                panel(mut v, "widget", "Approved widget", s.widget_text, width, s.appearance)
             } else {
-                panel(mut v, "widget", "Approved widget", s.widget_text, width)
-                panel(mut v, "status", "Workspace", "Offline ready", 220.0)
+                panel(mut v, "widget", "Approved widget", s.widget_text, width, s.appearance)
+                panel(mut v, "status", "Workspace", "Offline ready", 220.0, s.appearance)
             }
         }
         v.text("note", "Reorder and resize with the buttons. Layout is saved when you close.", secondary)
@@ -108,7 +132,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let layout = load_layout()?
         let .Some(layout) = layout else { return 3u8 }
         let widget = load_widget()?
-        let state = Workspace { layout: layout, widget_text: move widget }
+        let appearance = load_appearance()?
+        let state = Workspace { layout: layout, widget_text: move widget, appearance: appearance }
         let sh = ui.Window.open(720.0, 450.0, "Paradise", .Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2u8 }
         defer sh.close()

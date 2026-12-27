@@ -11,3 +11,9 @@ test "layout transitions and exact serialization" {
     sanguine_desktop.apply(mut s, .Reset)
     assert !s.swapped && !s.expanded
 }
+
+test "appearance exact serialization" {
+    assert sanguine_desktop.decode_appearance("sanguine-theme-v1:dark\n") == .Some(.Dark)
+    assert sanguine_desktop.decode_appearance("sanguine-theme-v1:light\n") == .Some(.Light)
+    assert sanguine_desktop.decode_appearance("bad") is .None
+}

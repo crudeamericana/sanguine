@@ -1,0 +1,42 @@
+// Isolated candidate only: source-level UI proof, no project files or network.
+namespace paradise_hero_preview
+
+@derive(Copy)
+priv enum Msg { Complete, ToggleAppearance }
+
+priv struct Model {
+    theme: hero.theme.Theme
+    complete: bool = false
+}
+
+priv fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.page(mut v, "paradise", t) { mut v =>
+        v.col("workspace", ui.Box { gap: 16.0 }) { mut v =>
+            hero.heading(mut v, "title", "Daily planner", t, .H2)
+            hero.description(mut v, "intro", "A small reusable workspace.", t)
+            hero.card(mut v, "task", t, hero.Card { width: .Fixed(320.0), padding: 16.0, gap: 12.0 }) { mut v =>
+                hero.heading(mut v, "task-name", "Next action", t, .H2)
+                hero.description(mut v, "task-content", "Review the synthetic daily plan.", t)
+                hero.button(mut v, "complete", if s.complete { "Undo completion" } else { "Mark complete" }, t, hero.Button {}, Msg.Complete)
+            }
+            hero.button(mut v, "appearance", if t.is_dark() { "Switch to light" } else { "Switch to dark" }, t, hero.Button { variant: .Outline }, Msg.ToggleAppearance)
+        }
+    }
+}
+
+priv fn on(mut s: Model, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Complete => s.complete = !s.complete
+        .ToggleAppearance => {
+            s.theme = hero.theme.Theme.skin(if s.theme.is_dark() { .Light } else { .Dark }, .BloodRed)
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let model = Model { theme: hero.theme.Theme.skin(.Dark, .BloodRed) }
+        ui.app.run("Paradise · candidate preview", 520.0, 440.0, move model, draw, on)
+    }
+}

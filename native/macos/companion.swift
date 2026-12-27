@@ -408,6 +408,7 @@ let args=Array(CommandLine.arguments.dropFirst())
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let demoNormal = args.count == 3 && args[0] == "--local-demo"
 let agentNormal = args.count == 3 && args[0] == "--local-agent"
+let agentSmoke = args.count == 4 && args[0] == "--agent-smoke"
 let recallMode = args.count == 4 && args[0] == "--recall-smoke"
 let recallNormal = args.count == 4 && args[0] == "--private-recall"
 let codingMode = args.count == 6 && args[0] == "--coding-smoke"
@@ -427,14 +428,31 @@ actions.addItem(withTitle: "Quit", action: #selector(Companion.quit), keyEquival
 root.submenu = actions
 menu.addItem(root)
 app.mainMenu = menu
-if !recallNormal && !codingNormal && !cleanupNormal && !agentNormal { companion.showCompanion() }
+if !recallNormal && !codingNormal && !cleanupNormal && !agentNormal && !agentSmoke { companion.showCompanion() }
 app.activate(ignoringOtherApps: true)
 final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
 }
 let panelDelegate=PanelApplicationDelegate()
 if recallNormal || codingNormal || cleanupNormal || agentNormal { app.delegate=panelDelegate }
-if agentNormal {
+if agentSmoke {
+    let b:DemoBridge
+    guard let port=Int(args[3]),(1024...65535).contains(port) else{exit(50)}
+    do{b=try DemoBridge(executable:args[1],script:args[2])}catch{exit(51)}
+    let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
+    func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
+    guard !p.send.isEnabled,!p.cloudKey.isEnabled else{exit(52)}
+    p.request(["kind":"compatible","port":port,"model":"fixture","serviceControlled":true,"approved":true]){r in p.connected=r.ok}
+    guard wait({!p.busy}),p.connected,p.send.isEnabled else{exit(53)}
+    p.prompt.stringValue="synthetic native agent";p.send.performClick(nil)
+    guard wait({!p.busy}),p.last?.text=="native loopback fixture" else{exit(54)}
+    p.cloudMode=true;p.connected=false
+    p.request(["kind":"cloud","model":"fixture","approved":true]){r in p.connected=r.ok}
+    guard wait({!p.busy}),p.connected,p.cloudKey.isEnabled,!p.grant.isEnabled else{exit(55)}
+    p.cloudKey.stringValue="";p.send.performClick(nil);guard !p.busy else{exit(56)}
+    p.disconnect();guard p.closed,!p.send.isEnabled else{exit(57)}
+    print("PASS: actual native user-owned local service connection, typed prompt through owned bridge, optional BYOK no key/no call, stop.")
+} else if agentNormal {
     let b:DemoBridge
     do{b=try DemoBridge(executable:args[1],script:args[2])}catch{exit(2)}
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()

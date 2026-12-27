@@ -4,10 +4,13 @@ import {constants} from "node:fs";
 import {join,resolve} from "node:path";
 import {createHash,generateKeyPairSync,sign,randomBytes} from "node:crypto";
 import {createMediaStore,signedBytes} from "../media-local/store.mjs";
+import {createLocalOfferController} from "../media-local/offer-file.mjs";
+import {createRoomHost} from "../../web/room-host.mjs";
 import {importCatalog,searchCatalog} from "../community-index/catalog.mjs";
 import {inspectPublication} from "../community-index/publication.mjs";
 import {createCommunityControls} from "../community-index/controls.mjs";
-import {canonical} from "../app-framework/protocol.mjs";
+import {canonical,inspectPackage} from "../app-framework/protocol.mjs";
+import {resolveTheme,listTemplates,createTemplatePackage} from "../app-framework/design.mjs";
 import {AppStore} from "../app-framework/store.mjs";
 import {createBrowserWorkspace} from "../browser-host/workspace.mjs";
 const digest=b=>createHash("sha256").update(b).digest("hex");
@@ -17,7 +20,7 @@ async function readSelected(p,max){
  const h=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW);
  try{const s=await h.stat();if(!s.isFile()||s.size<1||s.size>max)throw Error("selected file exceeds bound");const b=Buffer.alloc(s.size);let n=0;while(n<b.length){let v=await h.read(b,n,b.length-n,n);if(!v.bytesRead)throw Error("file changed");n+=v.bytesRead}const after=await h.stat();if(after.size!==s.size||after.mtimeMs!==s.mtimeMs)throw Error("file changed");return b}finally{await h.close()}
 }
-export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot=null,workspaceRoot=null}={}){
+export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot=null,workspaceRoot=null,roomRuntime=null}={}){
  root=resolve(root);await privateDir(root);
  const lock=join(root,"host.lock");await mkdir(lock,{mode:0o700});let closed=false;
  try {
@@ -27,10 +30,16 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  const store=new AppStore(appStoreRoot??join(root,"app-store"));
  const workspace=workspaceRoot?resolve(workspaceRoot):null;if(workspace)await privateDir(workspace);
  const projection=workspace?join(workspace,"selected-widget.txt"):null;
+ const themeFile=workspace?join(workspace,"selected-theme.txt"):null;
+ async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
+ async function applyTheme(appearance){await themeAppearance();const t=resolveTheme({appearance,accent:"#8C1D2C"});const temp=join(workspace,".theme-"+randomBytes(12).toString("hex"));try{await writeFile(temp,"sanguine-theme-v1:"+t.appearance+"\n",{flag:"wx",mode:0o600});await rename(temp,themeFile)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}return t}
  async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
- const community=createCommunityControls(store),browser=createBrowserWorkspace({runtime:browserRuntime});
- let catalog,pending,current,previewPath,busy=false;
- const mediaRecord=join(root,"media-current.json");
+ const community=createCommunityControls(store),browser=createBrowserWorkspace({runtime:browserRuntime}),room=roomRuntime?createRoomHost(roomRuntime):null;
+ let catalog,pending,templatePending,remixPending,current,previewPath,busy=false;
+ const mediaRecord=join(root,"media-current.json"),receivedRecord=join(root,"media-received.json");
+ let receiver,offerController,received,activeOfferId;
+ try{received=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readSelected(receivedRecord,4096)))}catch(e){if(e.code!=="ENOENT")throw e}
+ async function offers(){if(!offerController){receiver=await createMediaStore(join(root,"received-media-cache"));offerController=await createLocalOfferController({source:media,destination:receiver,root:join(root,"local-offers")})}return offerController}
  try{current=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readSelected(mediaRecord,4096)))}catch(e){if(e.code!=="ENOENT")throw e}
  const result=(text,count=0)=>({ok:true,text,count});
  async function clearPreview(){if(previewPath){await unlink(previewPath).catch(e=>{if(e.code!=="ENOENT")throw e});previewPath=undefined}}
@@ -41,6 +50,27 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
   try{
    switch(m.kind){
+    case "theme-status":{const theme=resolveTheme({appearance:await themeAppearance(),accent:"#8C1D2C"});return {...result("Current appearance: "+theme.appearance+" · Sanguine "+theme.colors.accent),appearance:theme.appearance}}
+    case "theme-apply":{
+     if(!["dark","light"].includes(m.appearance))throw Error("unsupported native canvas appearance");
+     const theme=await applyTheme(m.appearance);return {...result("Saved "+theme.appearance+" Sanguine theme. Reopen workspace to apply appearance; permissions unchanged."),appearance:theme.appearance}
+    }
+    case "template-list":return {...result("Choose a local starter template. No code runs."),templates:listTemplates().map(x=>({id:x.id,title:x.title,description:x.description}))}
+    case "template-draft":{
+     templatePending=undefined;
+     const bytes=createTemplatePackage(m.templateId,{id:m.id,version:"1.0.0",license:m.license,...(m.title===undefined?{}:{title:m.title}),...(m.values===undefined?{}:{values:m.values})}),p=inspectPackage(bytes);
+     if(p.resources.length)throw Error("template must not request resources");
+     const ticket=randomBytes(16).toString("hex");
+     templatePending={bytes,p,ticket,expires:Date.now()+120000};
+     return {...result("Local starter draft: "+p.manifest.title+"\nLicense: "+p.manifest.license+"\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
+    }
+    case "template-install":{
+     const t=templatePending;templatePending=undefined;
+     if(!t||Date.now()>t.expires||m.reviewTicket!==t.ticket||m.reviewDigest!==t.p.digest||m.licenseReviewed!==true)throw Error("fresh exact template review required");
+     store.install(t.bytes,{digest:t.p.digest,resources:[]});
+     const view=store.render(t.p.manifest.id,new Map());
+     return {...result("Installed local approved template\n"+view.title+"\n"+view.blocks.map(x=>x.text).join("\n")),installedId:t.p.manifest.id};
+    }
     case "catalog-import":{
      catalog=importCatalog(await readSelected(m.path,4*1024*1024));return result("Blood Watch: "+catalog.rows.length+" discovery-only repositories\nCaptured "+catalog.capturedAt+"\nSHA256 "+catalog.sha256,catalog.rows.length)
     }
@@ -49,7 +79,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      const rows=searchCatalog(catalog,m.query,{limit:12});return result(rows.map(r=>r.name+" · "+r.disposition+"\n"+r.description+"\n"+r.source).join("\n\n")||"No matches",rows.length)
     }
     case "publication-inspect":{
-     pending=undefined;community.cancel();
+     pending=undefined;remixPending=undefined;community.cancel();
      let raw=new TextDecoder("utf-8",{fatal:true}).decode(await readSelected(m.path,2*1024*1024));
      const value=JSON.parse(raw);
      if(value.format!=="paradise.community.bundle.v1"){
@@ -57,19 +87,29 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
       raw=canonical({format:"paradise.community.bundle.v1",chain:[value]})+"\n";
      }
      const review=community.inspect(raw);
+     const leaf=inspectPublication(JSON.parse(raw).chain.at(-1));
+     const blocks=leaf.package.widget.blocks.map((x,i)=>i+": "+(x.type==="text"?x.text:"[resource]")).join("\n");
      const lineage=review.lineage.map(x=>x.id+" "+x.version+" · author "+x.author+" · receipt "+x.publication).join("\n");
-     const view="Signed local declaration: "+review.manifest.title+"\nLicense: "+review.manifest.license+"\nAttribution: "+review.attribution+"\nBundle: "+review.digest+"\nResources: "+(review.resources.join(", ")||"none")+"\nLineage:\n"+lineage+"\nComplete license notice:\n"+review.licenseText;
+     const view="Signed local declaration: "+review.manifest.title+"\nLicense: "+review.manifest.license+"\nAttribution: "+review.attribution+"\nBundle: "+review.digest+"\nResources: "+(review.resources.join(", ")||"none")+"\nLineage:\n"+lineage+"\nLiteral block indices:\n"+blocks+"\nComplete license notice:\n"+review.licenseText;
      if(Buffer.byteLength(review.licenseText)>4000||Buffer.byteLength(view)>10000){community.cancel();throw Error("license notice too long for complete native review; import held")}
      pending=review;
      return {...result(view),reviewTicket:review.ticket,reviewDigest:review.digest,resources:review.resources};
     }
     case "publication-install":
     case "publication-rollback":
-    case "publication-fork":{
+    case "publication-fork":
+    case "publication-remix-draft":{
      const review=pending;pending=undefined;
      if(!review||m.licenseReviewed!==true||m.reviewTicket!==review.ticket||m.reviewDigest!==review.digest){community.cancel();throw Error("inspect then explicitly review exact license and capabilities")}
      if(review.resources.length){community.cancel();throw Error("resource-bearing publication requires separate grant UI")}
      const approval={approved:true,licenseReviewed:true,ticket:m.reviewTicket,digest:m.reviewDigest,resources:[]};
+     if(m.kind==="publication-remix-draft"){
+      const changed=community.remix({...approval,id:m.id,version:"1.0.0",title:m.title,edits:m.edits});
+      const v=changed.review,text="Unsigned local remix: "+v.manifest.title+"\nExact child: "+v.digest+"\nInherited attribution: "+v.attribution+"\n"+v.blocks.map((b,i)=>i+": "+b.text).join("\n")+"\nComplete license notice:\n"+v.licenseText;
+      if(Buffer.byteLength(text)>10000)throw Error("remix too large for complete native review");
+      remixPending={draft:changed.draft,parentBundle:changed.parentBundle,ticket:v.ticket,digest:v.digest,expires:Date.now()+120000};
+      return {...result(text),reviewTicket:v.ticket,reviewDigest:v.digest};
+     }
      if(m.kind==="publication-fork"){
       const f=community.fork({...approval,id:m.id,version:"1.0.0",title:m.title});
       const path=join(root,"fork-"+randomBytes(12).toString("hex")+".json");
@@ -77,6 +117,12 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      }
      if(m.kind==="publication-rollback")community.rollback(approval);else community.install(approval);
      const view=store.render(review.manifest.id,new Map());return {...result((m.kind==="publication-rollback"?"Restored":"Installed")+" local declaration\n"+view.title+"\n"+view.blocks.map(b=>b.text).join("\n")),installedId:review.manifest.id}
+    }
+    case "publication-remix-save":{
+     const v=remixPending;remixPending=undefined;
+     if(!v||Date.now()>v.expires||m.reviewTicket!==v.ticket||m.reviewDigest!==v.digest||m.licenseReviewed!==true)throw Error("fresh exact remix review required");
+     const path=join(root,"remix-"+randomBytes(12).toString("hex")+".json");
+     await writeFile(path,JSON.stringify({draft:v.draft,parentBundle:v.parentBundle}),{flag:"wx",mode:0o600});return result("Reviewed unsigned remix draft saved (not installed or published): "+path);
     }
     case "publication-list":{const items=store.list().filter(x=>x.enabled).map(x=>({id:x.id,version:x.version}));return {...result(items.length?"Installed local declarations":"No installed declaration",items.length),items}}
     case "publication-project":{
@@ -92,6 +138,48 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
     case "publication-clear-projection":{
      if(await existingProjection())await unlink(projection);
      return result("Selected widget cleared. Reopen workspace to restore original sample.")
+    }
+    case "room-status":{
+     if(!room)return result("Optional reviewed local room runtime is not installed. No network started.",0);
+     const v=room.status();return {...result("Local read-only gateway: "+v.state,v.state==="running"?1:0),roomURL:v.url}
+    }
+    case "room-review":{
+     if(!room)throw Error("Optional reviewed local room runtime is not installed");
+     const v=await room.review();
+     const names=v.rooms.map(r=>r.name+" epoch "+r.epoch+(r.listed?" (listed)":" (unlisted)")).join("\n");
+     return {...result("Reviewed read-only local room configuration\n"+names+"\nExact review: "+v.digest,v.rooms.length),reviewTicket:v.nonce,reviewDigest:v.digest}
+    }
+    case "room-start":{
+     if(!room)throw Error("Optional reviewed local room runtime is not installed");
+     const v=await room.start({approved:true,digest:m.reviewDigest,nonce:m.reviewTicket});return {...result("Local read-only gateway running. No public listener.",1),roomURL:v.url}
+    }
+    case "room-health":{
+     if(!room)throw Error("Optional reviewed local room runtime is not installed");
+     const v=await room.health();return result(v.rooms.map(r=>r.name+": "+(r.connected?"connected":"unavailable")).join("\n")||"No active rooms")
+    }
+    case "room-stop":{
+     if(!room)throw Error("Optional reviewed local room runtime is not installed");await room.stop();return result("Local gateway stopped.")
+    }
+    case "media-copy-status":return result(received?"A separate local received copy is retained":"No received local copy",received?1:0)
+    case "media-copy-start":{
+     if(!current||received||m.rightsConfirmed!==true)throw Error("authorized video and empty local receiver required");
+     const ctl=await offers();const o=await ctl.start({descriptor:current,approvedSignature:current.signature,rightsConfirmed:true});activeOfferId=o.id;
+     return {...result("Local copy offer expires in 9 seconds. SHA256 "+o.descriptor.sha256+" · "+o.descriptor.bytes+" bytes. No public sharing."),reviewTicket:o.id,reviewDigest:o.descriptor.signature}
+    }
+    case "media-copy-accept":{
+     if(received||m.rightsConfirmed!==true)throw Error("explicit local recipient approval required");
+     const ctl=await offers(),o=await ctl.inspect(m.reviewTicket);
+     if(m.reviewDigest!==o.descriptor.signature)throw Error("exact local recipient review required");
+     const saved=await ctl.accept({id:o.id,approvedSignature:m.reviewDigest,rightsConfirmed:true});
+     try{await writeFile(receivedRecord,JSON.stringify(o.descriptor),{flag:"wx",mode:0o600});received=o.descriptor}catch(e){if(saved.stored)await receiver.remove(o.descriptor.sha256,{approved:true});throw e}
+     await ctl.stop(o.id).catch(()=>{});activeOfferId=undefined;
+     return result("Independent local cache received exact signed bytes. Original unchanged.",1)
+    }
+    case "media-copy-stop":{
+     if(!offerController)throw Error("no current offer");await offerController.stop(m.reviewTicket);activeOfferId=undefined;return result("Local offer stopped.")
+    }
+    case "media-copy-remove":{
+     if(!received)throw Error("no local received copy");await offers();await receiver.remove(received.sha256,{approved:true});await unlink(receivedRecord);received=undefined;return result("Received cache removed. Source and original unchanged.")
     }
     case "media-status":return result(current?"Retained local video available":"No retained local video",current?1:0)
     case "media-open":return openMedia()
@@ -109,7 +197,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      return openMedia()
     }
     case "media-remove":{
-     if(!current)throw Error("no selected local media");await clearPreview();await media.remove(current.sha256,{approved:true});await unlink(mediaRecord);current=undefined;return result("Local cached video removed; source untouched.")
+     if(!current)throw Error("no selected local media");if(activeOfferId){await offerController?.stop(activeOfferId).catch(()=>{});activeOfferId=undefined}await clearPreview();await media.remove(current.sha256,{approved:true});await unlink(mediaRecord);current=undefined;return result("Local cached video removed; source untouched.")
     }
     case "browser-status":{
      const status=browser.status();return {...result(status.reason,status.available?1:0),runtimeId:status.review?.id,reviewDigest:status.review?.reviewDigest,approvalNonce:status.approvalNonce}
@@ -122,6 +210,6 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
    }
   }finally{busy=false}
  }
- return Object.freeze({perform,async close(){if(closed)return;closed=true;try{await browser.close();await clearPreview()}finally{await rmdir(lock)}}})
+ return Object.freeze({perform,async close(){if(closed)return;closed=true;try{await room?.close();await offerController?.close();await browser.close();await clearPreview()}finally{await rmdir(lock)}}})
  }catch(e){await rmdir(lock);throw e}
 }

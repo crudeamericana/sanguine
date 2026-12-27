@@ -11,7 +11,7 @@ trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
-swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
+swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,first-widget} "$RES/bin/"
@@ -25,8 +25,10 @@ cp -R "$BLOOD_HOME/std-store" "$BLOOD_HOME/share" "$RES/bin/"
 mkdir "$RES/blood-notices"
 cp "$BLOOD_HOME/"{LICENSE,README.md,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$RES/blood-notices/"
 cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
-for d in vendor packages scripts examples tools native; do mkdir -p "$RES/$d"; done
+for d in vendor packages scripts examples tools native web; do mkdir -p "$RES/$d"; done
 cp -R "$ROOT/vendor/blood" "$RES/vendor/"
+# Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
+cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
 cp -R "$ROOT/packages/"{app-framework,agent-host,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "*-proof.mjs" \) -delete
@@ -35,7 +37,7 @@ if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "olla
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
 cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
 mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
-cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md} "$RES/docs/"
+cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md} "$RES/docs/"
 cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
 cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
 cp "$ROOT/AGENTS.md" "$RES/"
@@ -86,7 +88,10 @@ ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
 hdiutil detach "$MOUNT" -quiet
 INST="$TMP/install/Paradise.app";R="$INST/Contents/Resources"
 codesign --verify --deep --strict "$INST"
-if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-tools.sh"; fi
+if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then
+  PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-tools.sh"
+  PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-agent.sh"
+fi
 STATE="$TMP/user-state";mkdir -m 700 "$STATE";STATE="$(cd "$STATE" && pwd -P)"
 OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
 "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"

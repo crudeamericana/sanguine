@@ -34,3 +34,20 @@ export function forkDeclaration(env,{id,version,title,approved=false}={}){
  const bytes=makePackage({id,version,title,license:p.body.license,blocks:p.package.widget.blocks,resources:p.package.resources});
  return {bytes,parent:p.publicationDigest,licenseText:env.licenseText,attribution:p.body.attribution};
 }
+
+/** Replace existing literal text only. No resource, source-code, license or attribution edits. */
+export function remixDeclaration(env,options={}){
+ const keys=['approved','edits','id','title','version'];
+ if(!options||typeof options!=="object"||Array.isArray(options)||Object.keys(options).sort().join(",")!==keys.join(",")||options.approved!==true)throw Error("explicit exact remix approval required");
+ const {id,version,title,edits}=options,p=inspectPublication(env);
+ if(id===p.package.manifest.id||p.package.manifest.source.kind!=="declarative")throw Error("only separate declarative remix supported");
+ if(!Array.isArray(edits)||edits.length<1||edits.length>32)throw Error("literal remix edits required");
+ const blocks=p.package.widget.blocks.map(b=>({...b})),seen=new Set();
+ for(const e of edits){
+  if(!e||typeof e!=="object"||Array.isArray(e)||Object.keys(e).sort().join(",")!=="index,text"||!Number.isInteger(e.index)||e.index<0||e.index>=blocks.length||seen.has(e.index)||blocks[e.index].type!=="text"||typeof e.text!=="string"||!e.text.trim()||Buffer.byteLength(e.text)>1024||e.text===blocks[e.index].text)throw Error("invalid or unchanged literal remix edit");
+  seen.add(e.index);blocks[e.index]={type:"text",text:e.text};
+ }
+ // makePackage enforces canonical bytes, bounded literal text and exact inherited resources.
+ const bytes=makePackage({id,version,title,license:p.body.license,blocks,resources:p.package.resources});
+ return {bytes,parent:p.publicationDigest,licenseText:env.licenseText,attribution:p.body.attribution};
+}
