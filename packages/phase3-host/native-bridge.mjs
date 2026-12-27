@@ -3,7 +3,8 @@ import readline from "node:readline";
 import {createWorkspaceHost} from "./host.mjs";
 const root=process.argv[2];if(!root||!root.startsWith("/"))throw Error("trusted local state path required");
 const appStoreRoot=process.argv[3];if(!appStoreRoot||!appStoreRoot.startsWith("/"))throw Error("trusted application store path required");
-const host=await createWorkspaceHost(root,{appStoreRoot});
+const workspaceRoot=process.argv[4];if(!workspaceRoot||!workspaceRoot.startsWith("/"))throw Error("trusted workspace path required");
+const host=await createWorkspaceHost(root,{appStoreRoot,workspaceRoot});
 try{
  for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
   if(Buffer.byteLength(line)>12000)break;

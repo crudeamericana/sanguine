@@ -80,7 +80,7 @@ final class Launcher:NSObject,NSWindowDelegate {
     @objc func openLocalAgent(){child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs")],cwd:root)}
     @objc func openPhase3(){
         let d=root.appendingPathComponent("phase3-tools")
-        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path],cwd:root)}
+        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path],cwd:root)}
         catch{status.stringValue="Workspace tools unavailable"}
     }
     @objc func openRecall(){

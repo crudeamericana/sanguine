@@ -1,5 +1,5 @@
 // Trusted native workspace control plane. Only explicit local file choices; no provider credentials or remote targets.
-import {lstat,mkdir,open,writeFile,unlink,realpath,readdir,rmdir} from "node:fs/promises";
+import {lstat,mkdir,open,writeFile,unlink,realpath,readdir,rmdir,rename} from "node:fs/promises";
 import {constants} from "node:fs";
 import {join,resolve} from "node:path";
 import {createHash,generateKeyPairSync,sign,randomBytes} from "node:crypto";
@@ -17,7 +17,7 @@ async function readSelected(p,max){
  const h=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW);
  try{const s=await h.stat();if(!s.isFile()||s.size<1||s.size>max)throw Error("selected file exceeds bound");const b=Buffer.alloc(s.size);let n=0;while(n<b.length){let v=await h.read(b,n,b.length-n,n);if(!v.bytesRead)throw Error("file changed");n+=v.bytesRead}const after=await h.stat();if(after.size!==s.size||after.mtimeMs!==s.mtimeMs)throw Error("file changed");return b}finally{await h.close()}
 }
-export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot=null}={}){
+export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot=null,workspaceRoot=null}={}){
  root=resolve(root);await privateDir(root);
  const lock=join(root,"host.lock");await mkdir(lock,{mode:0o700});let closed=false;
  try {
@@ -25,6 +25,9 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  // Only remove the app-owned ephemeral media copies from an interrupted session.
  for(const n of await readdir(preview)){if(!/^[a-f0-9]{24}\.(?:mp4|webm)$/.test(n))throw Error("unexpected preview file");const p=join(preview,n),s=await lstat(p);if(!s.isFile()||s.isSymbolicLink())throw Error("unexpected preview item");await unlink(p)}
  const store=new AppStore(appStoreRoot??join(root,"app-store"));
+ const workspace=workspaceRoot?resolve(workspaceRoot):null;if(workspace)await privateDir(workspace);
+ const projection=workspace?join(workspace,"selected-widget.txt"):null;
+ async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
  const community=createCommunityControls(store),browser=createBrowserWorkspace({runtime:browserRuntime});
  let catalog,pending,current,previewPath,busy=false;
  const mediaRecord=join(root,"media-current.json");
@@ -73,7 +76,22 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
       await writeFile(path,JSON.stringify(f),{flag:"wx",mode:0o600});return result("Unsigned local fork draft saved (not installed or published): "+path)
      }
      if(m.kind==="publication-rollback")community.rollback(approval);else community.install(approval);
-     const view=store.render(review.manifest.id,new Map());return result((m.kind==="publication-rollback"?"Restored":"Installed")+" local declaration\n"+view.title+"\n"+view.blocks.map(b=>b.text).join("\n"))
+     const view=store.render(review.manifest.id,new Map());return {...result((m.kind==="publication-rollback"?"Restored":"Installed")+" local declaration\n"+view.title+"\n"+view.blocks.map(b=>b.text).join("\n")),installedId:review.manifest.id}
+    }
+    case "publication-list":{const items=store.list().filter(x=>x.enabled).map(x=>({id:x.id,version:x.version}));return {...result(items.length?"Installed local declarations":"No installed declaration",items.length),items}}
+    case "publication-project":{
+     if(!projection||typeof m.id!=="string"||!store.list().some(x=>x.id===m.id&&x.enabled))throw Error("approved installed declaration required");
+     const view=store.render(m.id,new Map());
+     if(view.blocks.some(b=>b.type!=="text"))throw Error("only literal approved widget projection supported");
+     const text=view.title+"\n"+view.blocks.map(b=>b.text).join("\n");
+     if(!text.trim()||Buffer.byteLength(text)>1024)throw Error("selected projection exceeds canvas bound");
+     await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
+     try{await writeFile(temp,text,{flag:"wx",mode:0o600});await rename(temp,projection)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+     return result("Selected approved widget for canvas. Reopen workspace to view it.")
+    }
+    case "publication-clear-projection":{
+     if(await existingProjection())await unlink(projection);
+     return result("Selected widget cleared. Reopen workspace to restore original sample.")
     }
     case "media-status":return result(current?"Retained local video available":"No retained local video",current?1:0)
     case "media-open":return openMedia()

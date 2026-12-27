@@ -40,6 +40,11 @@ pub fn save_layout(layout: Layout) needs { std.sys.Fs } fails { std.sys.IoError 
 }
 
 pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists("selected-widget.txt")? {
+        let selected = std.sys.Fs.stat("selected-widget.txt")?
+        if !(selected.kind is .File) || selected.len > 1024 { return "Selected projection unavailable" }
+        return std.sys.Fs.read_text("selected-widget.txt")?
+    }
     if !std.sys.Fs.exists("approved-widget.txt")? { return "No approved widget installed" }
     let st = std.sys.Fs.stat("approved-widget.txt")?
     if !(st.kind is .File) || st.len > 1024 { return "Approved projection unavailable" }
