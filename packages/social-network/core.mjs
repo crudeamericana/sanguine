@@ -22,7 +22,7 @@ export function canonical(value){
 }
 export const hash=value=>createHash('sha256').update(canonical(value)).digest('hex');
 export function actorId(publicKey){if(typeof publicKey!=='string'||!HEX64.test(publicKey))throw Error('key');return createHash('sha256').update(Buffer.from(publicKey,'hex')).digest('hex')}
-function exact(o,keys){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).sort().join(',')!==[...keys].sort().join(','))throw Error('unexpected fields')}
+function exact(o,keys){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).length!==keys.length||!keys.every(k=>Object.hasOwn(o,k)))throw Error('unexpected fields')}
 function body(e){return {version:e.version,actor:e.actor,publicKey:e.publicKey,kind:e.kind,payload:e.payload,nonce:e.nonce}}
 function check(e){exact(e,['version','actor','publicKey','kind','payload','nonce','signature']);if(e.version!==1||typeof e.kind!=='string'||!KIND.test(e.kind)||typeof e.nonce!=='string'||!HEX32.test(e.nonce)||e.actor!==actorId(e.publicKey)||typeof e.signature!=='string'||!HEX128.test(e.signature))throw Error('invalid envelope');if(!e.payload||typeof e.payload!=='object'||Array.isArray(e.payload))throw Error('payload object required')}
 function deepFreeze(v){if(v&&typeof v==='object'){Object.freeze(v);for(const x of Object.values(v))deepFreeze(x)}return v}
