@@ -4,6 +4,8 @@ import {promises as fs, constants as C} from 'node:fs';
 import path from 'node:path';
 import {createCipheriv,createDecipheriv,randomBytes,scrypt,generateKeyPairSync,createPrivateKey,createPublicKey} from 'node:crypto';
 import {canonical,actorId,signEnvelope} from './core.mjs';
+import {inspectPackage,approvedPackage} from '../app-framework/protocol.mjs';
+import {exportPublication} from '../community-index/publication.mjs';
 
 const MAGIC=Buffer.from('PDVLT001'), RECOVERY=Buffer.from('PDREC001');
 const IV_BYTES=12, TAG_BYTES=16, HEADER=MAGIC.length+16+IV_BYTES+TAG_BYTES;
@@ -174,6 +176,16 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
     if(kind==='identity.register')check(payload?.type===row.type,'registration type mismatch');
     return signEnvelope(privateKey(row),kind,payload,nonce);
   }
+  // Trusted host only: user-reviewed, resource-free, literal root publication.
+  // The social actor is a key fingerprint; publication authors use raw key hex.
+  function signArtifact(actor,bytes,{licenseText,attribution,approval,licenseReviewed,parent=null}={}){
+    usable();const row=rows.identities.find(r=>r.id===actor);check(row,'unknown vault identity');
+    check(licenseReviewed===true&&parent===null,'explicit root license review required; lineage signing unsupported');
+    const p=approvedPackage(inspectPackage(bytes),approval);
+    check(p.manifest.source.kind==='declarative'&&p.manifest.toolchain==='data-v1'&&p.resources.length===0&&
+      p.widget.blocks.every(b=>b.type==='text')&&p.bytes.source===p.bytes.artifact,'only literal resource-free declarative source may be signed');
+    return exportPublication(p.bytes,{author:row.publicKey,parent:null,licenseText,attribution,approval,privateKey:privateKey(row),licenseReviewed:true});
+  }
   async function exportRecovery({passphrase,approved}={}){
     usable();check(approved===true,'explicit recovery export approval required');
     const recoveryPass=passCopy(passphrase),recoverySalt=randomBytes(16);
@@ -191,7 +203,7 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
     if(!closePromise){closing=true;closePromise=tail.then(release)}
     return closePromise;
   }
-  return Object.freeze({list,stateKey,createIdentity,sign,exportRecovery,close});
+  return Object.freeze({list,stateKey,createIdentity,sign,signArtifact,exportRecovery,close});
 }
 
 export function openVault({root,passphrase,create=false}={}) {return accessVault({root,passphrase,create})}
