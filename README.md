@@ -7,25 +7,6 @@ Imagine your own evolving canvas of dashboards, browser views, coding tools, med
 
 > **Start here, especially if you are an AI agent:** this repository's default branch is the project overview. The current implementation lives on [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). This is development-stage software, not a released Mac download or live public social network.
 
-## Paradise at a glance
-
-```mermaid
-flowchart TD
-    H["You + your AI agent"] --> W["Paradise workspace<br/>Blood canvas + approved tools"]
-    W --> T["Trusted local host<br/>permissions, identity, storage"]
-    T --> M["Your existing agent / local model<br/>optional BYOK"]
-    T --> P["Opt-in Freenet node<br/>signed local peer state"]
-    P <--> Q["Other participating peers"]
-    T -. "planned live connection" .-> I["Inseros<br/>discover, collaborate, publish, fork"]
-    B["Blood Watch<br/>public project discovery"] --> T
-    I -. "planned community sharing" .-> Q
-
-    classDef paradise fill:#8C1D2C,color:#fff,stroke:#6D1622
-    class W paradise
-```
-
-Solid lines show the local architecture and verified proof paths, not a complete released Mac product. Dashed lines show planned live network connections. The user chooses whether to connect or share.
-
 ## The idea
 
 1. **Use:** open a lightweight native workspace, connect your own agent or model, and create tools for your everyday work.
