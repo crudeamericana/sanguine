@@ -48,7 +48,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     private var vaultButtons:[NSButton]=[],lockedButtons:[NSButton]=[]
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let bridge:LocalSocialBridge
-    let status=NSTextField(wrappingLabelWithString:"Locked. Create or unlock your own local workspace.")
+    let status=NSTextField(wrappingLabelWithString:"Locked. Your workspace is private.")
+    let accountTitle=NSTextField(labelWithString:"Unlock your workspace")
+    let accountGuide=NSTextField(wrappingLabelWithString:"Create a vault on your first visit, or unlock your existing vault.")
+    let profileName=NSTextField(),profileBio=NSTextField()
+    let profileTitle=NSTextField(labelWithString:"Local profile")
+    let profileGuide=NSTextField(wrappingLabelWithString:"Select an identity to set its display name and short bio.")
     let output=NSTextView()
     let pass=NSSecureTextField()
     let actor=NSComboBox()
@@ -66,9 +71,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     init(bridge:LocalSocialBridge,route:String="feed"){
         self.bridge=bridge;self.desiredRoute=route;super.init()
         window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
-        let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1)
-        let notice=NSTextField(wrappingLabelWithString:"Your local workspace. Posts, private rooms and creations stay on this device unless you explicitly exchange approved files. A local key is not proof of personhood.")
-        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");message.placeholderString="Write a local post"
+        let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor = .labelColor
+        let notice=NSTextField(wrappingLabelWithString:"Your workspace stays on this device unless you explicitly exchange approved files. A local key is not proof of personhood.");notice.textColor = .secondaryLabelColor
+        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");pass.setAccessibilityLabel("Vault passphrase");profileName.placeholderString="Display name (80 UTF-8 bytes maximum)";profileBio.placeholderString="Short bio (256 UTF-8 bytes maximum)";message.placeholderString="Write a local post"
         reviewerKey.placeholderString="Independently verified reviewer key fingerprint";reviewLicense.placeholderString="License identifier";reviewNotice.placeholderString="Exact license notice";reviewAttribution.placeholderString="Author attribution";reviewDigest.placeholderString="Exact reviewed composer digest";repository.placeholderString="Repository name";descriptionField.placeholderString="Description";repositoryID.placeholderString="Repository ID";draftID.placeholderString="Reviewed draft ID";reviewID.placeholderString="Independent review ID";approvalDigest.placeholderString="Exact review digest"
         roomName.placeholderString="Room name";roomID.placeholderString="Room ID";roomText.placeholderString="Private room message";releaseID.placeholderString="Exact release ID";widgetID.placeholderString="Local tool ID (lowercase)";widgetTitle.placeholderString="Tool title";widgetText.placeholderString="Literal text for your tool"
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.completes=false}
@@ -84,27 +89,46 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
         let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
         lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
-        let account=stack([label("First, create or unlock your encrypted vault. Then create or select your local identity. No online account required."),pass,rowButtons([create,open,close]),button("Refresh identities",#selector(accountStatus),false),createIdentity,actor,rowButtons([select,registerKey]),recoverKey,restore])
+        accountTitle.font = .systemFont(ofSize:20,weight:.semibold)
+        profileTitle.font = .systemFont(ofSize:16,weight:.semibold)
+        accountGuide.textColor = .secondaryLabelColor;profileGuide.textColor = .secondaryLabelColor
+        let account=stack([accountTitle,accountGuide,label("Vault passphrase"),pass,rowButtons([create,open,close]),section("Identity"),button("Refresh identities",#selector(accountStatus),false),createIdentity,label("Choose an active local key"),actor,rowButtons([select,registerKey]),profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile)),section("Recovery"),label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
         for (route,name,content) in [("account","Account",account),("feed","Feed",home),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
         tabs.delegate=self
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true
-        output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:13);output.textColor = .textColor;output.backgroundColor = .textBackgroundColor;output.textContainerInset=NSSize(width:12,height:10);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:13,weight:.medium);status.textColor = .labelColor
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
         let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=10;all.edgeInsets=NSEdgeInsets(top:16,left:18,bottom:18,right:18);all.translatesAutoresizingMaskIntoConstraints=false
-        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36)]);window.contentView=container;window.center();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
+        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
     }
-    func label(_ s:String)->NSTextField{NSTextField(wrappingLabelWithString:s)}
-    func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);if protected{mutators.append(b)};return b}
-    func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=8;return s}
+    func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.textColor = .labelColor;return field}
+    func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:16,weight:.semibold);f.textColor = .labelColor;return f}
+    func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);b.setAccessibilityLabel(title);if protected{mutators.append(b)};return b}
+    func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=10;control.setAccessibilityLabel(title);return s}
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
-    func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=8;s.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-24).isActive=true};for view in views where view is NSTextField && (view as! NSTextField).isBordered{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-24).isActive=true};return sc}
+    func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=10;s.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-28).isActive=true};for view in views{if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true;if let name=field.placeholderString, !name.isEmpty{field.setAccessibilityLabel(name)}}};return sc}
     func refreshButtons(){
         for b in mutators{b.isEnabled=unlocked && selectedActor != nil && !busy}
         for b in vaultButtons{b.isEnabled=unlocked && !busy}
         for b in lockedButtons{b.isEnabled = !unlocked && !busy}
         pass.isEnabled = !unlocked && !busy
         actor.isEnabled=unlocked && !busy
+        let active=unlocked && selectedActor != nil
+        profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
+        if !unlocked{
+            accountTitle.stringValue="Unlock your workspace"
+            accountGuide.stringValue="First visit? Create an encrypted local vault. Returning? Unlock with your existing passphrase. No online account required."
+            profileGuide.stringValue="Unlock and select a local identity first."
+        }else if !active{
+            accountTitle.stringValue="Choose your local identity"
+            accountGuide.stringValue="Your vault is unlocked. Create an identity or select an existing active key. No online account is needed."
+            profileGuide.stringValue="Select an active identity to edit its local display name."
+        }else{
+            accountTitle.stringValue="Your workspace is ready"
+            accountGuide.stringValue="Your local identity is active. Use the other tabs to start working, or lock your vault here."
+            profileGuide.stringValue="Enter new profile details to save a deliberate signed local update. This is not verified personhood."
+        }
     }
     private func routeName()->String{(tabs.selectedTabViewItem?.identifier as? String) ?? "account"}
     func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{
@@ -144,7 +168,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     }
     private func clearPrivateViews(){
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
-        let privateFields:[NSTextField]=[message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
+        let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
         outgoingReviewDigest=nil;encryptedReviewDigest=nil;identityRoutePending=true
@@ -207,12 +231,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                     self.roomName.stringValue="";self.roomsRead()
                 case "room-message":self.roomText.stringValue="";self.roomView()
                 case "cosmetics-select":self.recognition()
+                case "profile":self.profileName.stringValue="";self.profileBio.stringValue="";self.status.stringValue="Local profile saved."
                 default:break
                 }
             }
         }
     }
-    func login(_ create:Bool){let secret=pass.stringValue;pass.stringValue="";guard confirm(create ? "Create encrypted local vault?":"Unlock local vault?","This creates or unlocks only your local keys. A key is not verified personhood.") else{return};call(["command":"unlock","passphrase":secret,"create":create,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
+    func login(_ create:Bool){let secret=pass.stringValue;pass.stringValue="";guard (16...1024).contains(secret.utf8.count) else{status.stringValue="Use a passphrase of 16 to 1024 UTF-8 bytes.";return};if create{guard let repeated=secretPrompt("Confirm new vault passphrase"),repeated==secret else{status.stringValue="Passphrase confirmation did not match; no vault created.";return}};guard confirm(create ? "Create encrypted local vault?":"Unlock local vault?","This creates or unlocks only your local keys. A key is not verified personhood.") else{return};call(["command":"unlock","passphrase":secret,"create":create,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
+    @objc func saveProfile(){let name=profileName.stringValue,bio=profileBio.stringValue;guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,name.utf8.count<=80,bio.utf8.count<=256 else{status.stringValue="Enter a display name (up to 80 UTF-8 bytes) and bio (up to 256).";return};mutate(["command":"profile","name":name,"bio":bio])}
     @objc func createVault(){login(true)}
     @objc func unlock(){login(false)}
     @objc func lock(){call(["command":"lock"])}
