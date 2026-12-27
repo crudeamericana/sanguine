@@ -51,6 +51,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 
 - **Latest native-intended local candidate:** [social-native-local](https://github.com/crudeamericana/sanguine/tree/social-native-local). Real local user-owned encrypted vault and signing key, explicit registration, own posts/repository shells/private literal tool installation and restart through trusted native stdio host, no fixture accounts. **101/101 local tests passed**; Apple Silicon AppKit source/package wiring staged, not compiled or run. Same-vault independent reviews denied, public federation and real human proof held. [Evidence](https://github.com/crudeamericana/sanguine/blob/social-native-local/docs/native-local-workspace.md)
 
+- **Latest independent review candidate:** [social-independent-review](https://github.com/crudeamericana/sanguine/tree/social-independent-review). Two separately initialized local vault processes exchanged only encrypted selected review files, independently approved an exact literal artifact, and owner deliberately Published a durable release. **111/111 actual local tests passed**, package closure verified; native Review controls staged but not Mac-verified. Separate key custody is not verified unique human identity or live federation. [Evidence](https://github.com/crudeamericana/sanguine/blob/social-independent-review/docs/independent-review-spec.md)
+
 ## Start here — humans and agents
 
 **Implementation baseline:** [`phase3-completion`](https://github.com/crudeamericana/sanguine/tree/phase3-completion). **Latest staged native/design candidate:** [`phase3-design-integration`](https://github.com/crudeamericana/sanguine/tree/phase3-design-integration). **Latest durable social candidate:** [`social-durable-local`](https://github.com/crudeamericana/sanguine/tree/social-durable-local), not merged or released. Prior [`social-unified-local`](https://github.com/crudeamericana/sanguine/tree/social-unified-local) is the verified ephemeral checkpoint. Intermediate branches are retained evidence snapshots, not alternate products.
@@ -64,6 +66,8 @@ The base app should stay lean. Large media is separate from signed metadata. Use
 | [docs](https://github.com/crudeamericana/sanguine/tree/phase3-completion/docs) | Specs, evidence and remaining work |
 
 ### Reproduce local checks
+
+For the independent local encrypted review proof, clone `social-independent-review` and run `node --test packages/social-network/*.test.mjs`. The local tests do not establish native Apple Silicon package acceptance or actual public deployment.
 
 Latest production-intended portable host proof: clone `social-native-local`, run `node --test packages/social-network/*.test.mjs`. The native local panel is staged for Apple Silicon; no current macOS package or actual native acceptance. No synthetic social preview or test identity bundled by the explicit module allowlist.
 
