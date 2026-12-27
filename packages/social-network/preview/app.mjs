@@ -135,9 +135,9 @@ function renderEvidence(evidence,reviewDigest){
 }
 async function artifactCall(input){return (await api('/api/artifact',{actor:state.actor,input})).data}
 function approvalCheck(label){const row=el('label',null,{class:'check'}),box=el('input',null,{type:'checkbox'});row.append(box,document.createTextNode(' '+label));return {row,box}}
-function artifactReview(area,release,review){
+function artifactReview(area,release,review,installed=[]){
   area.replaceChildren(sectionTitle('Inspect exact artifact'),factList([['Package digest',review.packageDigest??review.digest],['Bundle digest',review.bundleDigest],['Attribution',review.attribution],['Permissions',review.resources?.length?review.resources:'None']]));
-  area.append(el('p',review.licenseText??'License unavailable'));
+  area.append(el('p',review.licenseText??'License unavailable'));if(installed.some(x=>x.id===review.manifest.id&&x.enabled))area.append(el('p','Already installed locally.'));
   const preview=el('div',null,{class:'release-card'});for(const b of review.preview??[])preview.append(el('p',b?.type==='text'?b.text:'Unsupported preview — never executed'));area.append(preview);
   const consent=approvalCheck('I reviewed this exact artifact, license and permissions.');area.append(consent.row);
   const approve=(kind,extra={})=>({kind,releaseId:release,ticket:review.ticket,digest:review.digest,approved:true,licenseReviewed:true,...extra});
@@ -168,7 +168,7 @@ async function detail(id){
     if(!review.children.length)a.append(el('p',s.review?'Approved by the independent reviewer.':'Awaiting the designated independent reviewer.'));
     a.append(review);
   }
-  if(s.release){const area=el('div');a.append(sectionTitle('Tools'),button('Inspect application',async()=>{const x=await artifactCall({kind:'inspect',releaseId:s.release});artifactReview(area,s.release,x.review)}),area)}
+  if(s.release){const area=el('div');a.append(sectionTitle('Tools'),button('Inspect application',async()=>{const x=await artifactCall({kind:'inspect',releaseId:s.release});artifactReview(area,s.release,x.review,x.installed)}),area)}
   if(r.availability){a.append(sectionTitle('Availability'),el('p',r.availability.localRetentions+' fresh local retention(s). Not a peer availability guarantee.'));a.append(button(r.availability.retainedByViewer?'Stop retaining':'Retain this exact synthetic release for 60 seconds',()=>action({kind:r.availability.retainedByViewer?'unseed':'seed',release:s.release,approved:true})))}
   a.append(button('Close',async()=>{a.hidden=true;state.repo=null}));
 }
