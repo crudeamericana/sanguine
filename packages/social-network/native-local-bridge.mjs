@@ -10,9 +10,31 @@ import {createProtocolEndpoint} from './protocol-endpoint.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {lstat,realpath,mkdir} from 'node:fs/promises';
 import {join,isAbsolute,dirname} from 'node:path';
-import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 const LIMIT=512*1024;
+// Byte-bounded framing before UTF-8 decode. EOF without LF and oversized
+// unterminated frames are rejected, rather than accumulated by readline.
+export async function* boundedLocalLines(input,limit=LIMIT){
+ if(!Number.isSafeInteger(limit)||limit<1||limit>LIMIT)throw Error('Invalid local frame limit');
+ let scratch,length=0;const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+ for await(const chunk of input){
+  if(!Buffer.isBuffer(chunk))throw Error('Binary local input required');
+  let from=0;
+  while(from<chunk.length){
+   const newline=chunk.indexOf(10,from),end=newline===-1?chunk.length:newline;
+   const n=end-from;if(length+n>limit)throw Error('Local frame too large');
+   if(newline===-1||length){
+    scratch??=Buffer.alloc(limit);
+    chunk.copy(scratch,length,from,end);length+=n;
+    if(newline===-1)break;
+    const line=decoder.decode(scratch.subarray(0,length));scratch.fill(0,0,length);length=0;yield line;
+   }else yield decoder.decode(chunk.subarray(from,end));
+   from=end+1;
+  }
+ }
+ if(length)throw Error('Incomplete local frame');
+}
+
 const ok=(text,data={})=>({ok:true,text,...data});
 function exact(o,fields){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).length!==fields.length||!fields.every(k=>Object.hasOwn(o,k)))throw Error('Unexpected local request')}
 function secret(s){if(typeof s!=='string'||Buffer.byteLength(s)<16||Buffer.byteLength(s)>1024)throw Error('Use a passphrase of at least 16 UTF-8 bytes');return Buffer.from(s,'utf8')}
@@ -57,6 +79,6 @@ export async function createNativeLocalService(root,sharedRoot=null){
  return Object.freeze({perform,close:async()=>{await queue;await lock()}});
 }
 async function main(){const root=process.argv[2];if(![3,4].includes(process.argv.length))throw Error('Trusted local root required');const service=await createNativeLocalService(root,process.argv[3]??null);try{
- for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){if(Buffer.byteLength(line)>LIMIT)break;let reply;try{const input=JSON.parse(line);if((input?.kind==='protocol-hello'||input?.format==='paradise.local.v1')&&canonical(input)!==line)throw Error('Noncanonical protocol frame');reply=await service.perform(input);let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
+ for await(const line of boundedLocalLines(process.stdin)){let reply;try{const input=JSON.parse(line);if((input?.kind==='protocol-hello'||input?.format==='paradise.local.v1')&&canonical(input)!==line)throw Error('Noncanonical protocol frame');reply=await service.perform(input);let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
  }finally{await service.close()}}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{process.exitCode=1});

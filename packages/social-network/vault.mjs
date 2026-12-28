@@ -1,6 +1,6 @@
 // Trusted host-only local signing vault. Never expose this handle or state key to widgets.
 // Encrypted portable recovery preserves keys, not graph data. No automatic stale-lock recovery.
-import {promises as fs, constants as C} from 'node:fs';
+import {promises as fs, constants as C, lstatSync, realpathSync, fstatSync} from 'node:fs';
 import path from 'node:path';
 import {createCipheriv,createDecipheriv,randomBytes,scrypt,generateKeyPairSync,createPrivateKey,createPublicKey} from 'node:crypto';
 import {canonical,actorId,signEnvelope} from './core.mjs';
@@ -56,8 +56,17 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
   const uid=BigInt(process.getuid()), pass=passCopy(passphrase);let secret,salt;
   const files=Object.fromEntries(Object.entries(NAMES).map(([k,v])=>[k,path.join(root,v)]));
   let rootHandle,rootStat,lockHandle,lockStat,fileStat=null;
-  let rows=null,poisoned=false,closing=false,closed=false,tail=Promise.resolve();
+  let rows=null,poisoned=false,closing=false,closed=false,writing=false,tail=Promise.resolve();
   function usable(){check(!closed&&!closing&&!poisoned,'vault unavailable')}
+  function verifyRead(){
+    usable();check(!writing,'vault mutation active');
+    try{
+      const rootNow=lstatSync(root,{bigint:true});check(rootNow.isDirectory()&&rootNow.uid===uid&&mode(rootNow,0o700)&&match(rootNow,rootStat)&&realpathSync(root)===root&&match(fstatSync(rootHandle.fd,{bigint:true}),rootNow),'private vault root changed');
+      const lockNow=lstatSync(files.lock,{bigint:true});check(safeFile(lockNow,uid)&&unchanged(lockNow,lockStat),'vault lock changed');
+      const fileNow=lstatSync(files.journal,{bigint:true});check(safeFile(fileNow,uid)&&unchanged(fileNow,fileStat),'vault file changed');
+      try{lstatSync(files.temp);throw Error('unresolved vault temp')}catch(e){if(e.code!=='ENOENT')throw e}
+    }catch(e){poisoned=true;throw e}
+  }
   async function verifyRoot(){
     const s=await fs.lstat(root,{bigint:true});
     check(s.isDirectory()&&s.uid===uid&&mode(s,0o700)&&match(s,rootStat)&&await fs.realpath(root)===root,'private vault root changed');
@@ -79,7 +88,7 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
   }
   async function readFile(s){
     check(safeFile(s,uid)&&s.size>=BigInt(HEADER)&&s.size<=BigInt(PRIVATE_STATE_MAX_BYTES+HEADER),'unsafe vault file');
-    const f=await fs.open(files.journal,C.O_RDONLY|C.O_NOFOLLOW);
+    const f=await fs.open(files.journal,C.O_RDONLY|C.O_NOFOLLOW|C.O_NONBLOCK);
     let data;
     try {
       const current=await f.stat({bigint:true});check(safeFile(current,uid)&&unchanged(current,s),'vault file changed');
@@ -92,7 +101,7 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
   async function commitState(next){
     // Data validation and bounds before creating a temporary file.
     const encrypted=encrypt(next,secret,salt);
-    let tempHandle,tempStat,renamed=false;
+    let tempHandle,tempStat,renamed=false;writing=true;
     try{
       await verifyLock();await verifyFile();
       check(await statMaybe(files.temp)===null,'unresolved vault temp');
@@ -118,7 +127,7 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
         try{await verifyLock();if(await unlinkOwned(files.temp,tempStat))await rootHandle.sync()}catch{}
       }
       throw e;
-    }finally{encrypted.fill(0)}
+    }finally{encrypted.fill(0);writing=false}
   }
   async function release(){
     let error;
@@ -160,8 +169,8 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
     await release().catch(()=>{});
     throw e;
   }
-  const list=()=>{usable();return rows.identities.map(({id,publicKey,type})=>({id,publicKey,type}))};
-  const stateKey=()=>{usable();return Buffer.from(rows.stateKey,'hex')};
+  const list=()=>{verifyRead();return rows.identities.map(({id,publicKey,type})=>({id,publicKey,type}))};
+  const stateKey=()=>{verifyRead();return Buffer.from(rows.stateKey,'hex')};
   async function createIdentity(type){
     usable();check(TYPES.has(type),'unsupported identity type');
     const run=tail.then(async()=>{
@@ -172,14 +181,14 @@ async function accessVault({root,passphrase,create=false,restored=null,recoveryO
     });tail=run.catch(()=>{});return run;
   }
   function sign(actor,kind,payload,nonce){
-    usable();const row=rows.identities.find(r=>r.id===actor);check(row,'unknown vault identity');
+    verifyRead();const row=rows.identities.find(r=>r.id===actor);check(row,'unknown vault identity');
     if(kind==='identity.register')check(payload?.type===row.type,'registration type mismatch');
     return signEnvelope(privateKey(row),kind,payload,nonce);
   }
   // Trusted host only: user-reviewed, resource-free, literal root publication.
   // The social actor is a key fingerprint; publication authors use raw key hex.
   function signArtifact(actor,bytes,{licenseText,attribution,approval,licenseReviewed,parent=null}={}){
-    usable();const row=rows.identities.find(r=>r.id===actor);check(row,'unknown vault identity');
+    verifyRead();const row=rows.identities.find(r=>r.id===actor);check(row,'unknown vault identity');
     check(licenseReviewed===true&&parent===null,'explicit root license review required; lineage signing unsupported');
     const p=approvedPackage(inspectPackage(bytes),approval);
     check(p.manifest.source.kind==='declarative'&&p.manifest.toolchain==='data-v1'&&p.resources.length===0&&

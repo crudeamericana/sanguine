@@ -1,6 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# Staging is separately executable on Linux for exact portable QA; the full
+# build below remains Apple Silicon only. The same function assembles both.
+stage_resources(){
+for d in vendor packages scripts examples tools native web; do mkdir -p "$RES/$d"; done
+cp -R "$ROOT/vendor/blood" "$RES/vendor/"
+# Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
+cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
+cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+mkdir -p "$RES/packages/paradise-cli"
+cp "$ROOT/packages/paradise-cli/"{cli,main}.mjs "$RES/packages/paradise-cli/"
+mkdir -p "$RES/packages/agent-host"
+cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,heartbeat,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
+# Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
+mkdir "$RES/packages/social-network"
+cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,artifact-descriptor,creation-artifact,protocol-endpoint,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
+if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
+# Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
+find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete
+# Base distribution contains no model weights, Ollama, or packaged browser binary.
+if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "ollama" -o -name "chrome" \) | grep -q .; then echo "Unexpected optional runtime/weights in base package" >&2; exit 1; fi
+cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
+cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
+mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
+cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md,standalone-terminal-cli.md} "$RES/docs/"
+cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
+cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
+cp "$ROOT/AGENTS.md" "$RES/"
+cat > "$RES/agent-manifest.json" <<'JSON'
+{"protocol":"sanguine-agent-onboarding-v1","instructions":"AGENTS.md","blood":{"version":"0.0.23","compiler":"bin/blood","manual":"vendor/blood/0.0.23","hashManifest":"vendor/blood/0.0.23/manifest.json"},"example":"examples/first-blood-widget","permissions":"No ambient filesystem, network, execution or secret authority. Explicit host approval required."}
+JSON
+node --experimental-vm-modules "$ROOT/native/macos/verify-package.mjs" "$(cd "$RES" && pwd -P)"
+}
+if [[ "${1:-}" == --stage-resources ]]; then
+  test "$#" = 2
+  RES="$2";test -d "$RES";test -z "$(ls -A "$RES")"
+  stage_resources
+  exit 0
+fi
+test "$#" = 0
 : "${BLOOD_BIN:?verified Blood 0.0.23 runtime}"
 : "${FREENET_BINARY:?verified Freenet v1.0.0 runtime}"
 : "${SANGUINE_NATIVE_OUTPUT:?verified native build output}"
@@ -32,33 +71,7 @@ cp -R "$BLOOD_HOME/std-store" "$BLOOD_HOME/share" "$RES/bin/"
 mkdir "$RES/blood-notices"
 cp "$BLOOD_HOME/"{LICENSE,README.md,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$RES/blood-notices/"
 cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
-for d in vendor packages scripts examples tools native web; do mkdir -p "$RES/$d"; done
-cp -R "$ROOT/vendor/blood" "$RES/vendor/"
-# Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
-cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
-cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
-mkdir -p "$RES/packages/paradise-cli"
-cp "$ROOT/packages/paradise-cli/"{cli,main}.mjs "$RES/packages/paradise-cli/"
-mkdir -p "$RES/packages/agent-host"
-cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,heartbeat,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
-# Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
-mkdir "$RES/packages/social-network"
-cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,artifact-descriptor,creation-artifact,protocol-endpoint,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
-if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
-# Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
-find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete
-# Base distribution contains no model weights, Ollama, or packaged browser binary.
-if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "ollama" -o -name "chrome" \) | grep -q .; then echo "Unexpected optional runtime/weights in base package" >&2; exit 1; fi
-cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
-cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
-mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
-cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md,standalone-terminal-cli.md} "$RES/docs/"
-cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
-cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
-cp "$ROOT/AGENTS.md" "$RES/"
-cat > "$RES/agent-manifest.json" <<'JSON'
-{"protocol":"sanguine-agent-onboarding-v1","instructions":"AGENTS.md","blood":{"version":"0.0.23","compiler":"bin/blood","manual":"vendor/blood/0.0.23","hashManifest":"vendor/blood/0.0.23/manifest.json"},"example":"examples/first-blood-widget","permissions":"No ambient filesystem, network, execution or secret authority. Explicit host approval required."}
-JSON
+stage_resources
 cd "$TMP/downloads"
 curl -fLsS --max-time 180 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz -o node.tar.gz
 echo 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14  node.tar.gz' | shasum -a 256 -c -
@@ -95,7 +108,8 @@ PLIST
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname Paradise -srcfolder "$TMP/build" "$TMP/Paradise.dmg"
-shasum -a 256 "$TMP/Paradise.dmg"
+DMG_SHA="$(shasum -a 256 "$TMP/Paradise.dmg" | awk '{print $1}')"
+printf '%s  Paradise.dmg\n' "$DMG_SHA"
 stat -f "Compressed DMG bytes: %z" "$TMP/Paradise.dmg"
 echo "Installed resource component sizes (KiB):"; du -sk "$RES"/* | sort -nr
 hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -mountpoint "$MOUNT" -quiet
@@ -109,6 +123,22 @@ if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then
 fi
 STATE="$TMP/user-state";mkdir -m 700 "$STATE";STATE="$(cd "$STATE" && pwd -P)"
 OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
+# First-run launcher must reject a symlink or non-private owner state before
+# creating any nested workspace or launching any child.
+L_BAD="$TMP/launcher-preflight";mkdir -m 700 "$L_BAD" "$L_BAD/target"
+ln -s "$L_BAD/target" "$L_BAD/alias"
+mkdir -m 755 "$L_BAD/public"
+for bad in "$L_BAD/alias" "$L_BAD/public"; do
+  if "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$bad"; then
+    echo "Launcher accepted unsafe root" >&2;exit 1
+  else test "$?" = 3;fi
+done
+test ! -e "$L_BAD/target/workspace"
+mkdir -m 700 "$L_BAD/owner"
+ln -s "$L_BAD/target" "$L_BAD/owner/workspace"
+if "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$L_BAD/owner"; then
+  echo "Launcher accepted symlink workspace" >&2;exit 1
+else test "$?" = 3;fi
 PROFILE_STATE="$TMP/profile-smoke";mkdir -m 700 "$PROFILE_STATE";PROFILE_STATE="$(cd "$PROFILE_STATE" && pwd -P)"
 "${OFFLINE[@]}" "$R/bin/social-local" --living-profile-smoke "$R/bin/node" "$R/packages/social-network/native-local-bridge.mjs" "$PROFILE_STATE"
 "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"
@@ -170,3 +200,9 @@ codesign --force --deep --sign - "$UP";codesign --verify --deep --strict "$UP"
 test "$(cat "$STATE/workspace/layout.txt")" = "sanguine-layout-v1:11"
 test "$(cat "$STATE/workspace/approved-widget.txt")" = "Sample checklist: 3/4 ready"
 echo "PASS: real mounted and relocated ad-hoc DMG, bundled runtimes/manual, installed native workspace, local node/companion/recall, same-schema reinstall retained exact workspace state; no publication."
+
+# Optional explicit owner-only local build handoff. CI leaves this unset; the
+# package is never sent to a public artifact store. Run only after every proof.
+if [[ -n "${SANGUINE_PRIVATE_PACKAGE_DIR:-}" ]]; then
+  "$R/bin/node" "$ROOT/native/macos/private-package.mjs" "$TMP/Paradise.dmg" "$SANGUINE_PRIVATE_PACKAGE_DIR" "$DMG_SHA"
+fi

@@ -79,3 +79,9 @@ test('vault signs only exact reviewed local literal root artifacts without expor
  }
  await v.close();assert.throws(()=>v.signArtifact(author.id,bytes,options),/unavailable/);
 });
+
+test('vault signs and reads only while its original live encrypted file and lock still match',async t=>{
+ const f=await fixture(t),v=await openVault({...f,create:true});const actor=await v.createIdentity('external-human');
+ const file=path.join(f.root,'vault.enc'),old=await fs.readFile(file);await fs.writeFile(file,Buffer.concat([old,Buffer.from('tampered')]));
+ assert.throws(()=>v.sign(actor.id,'feed.post',{text:'never signed'}),/vault file changed/);assert.throws(()=>v.stateKey(),/unavailable/);assert.throws(()=>v.list(),/unavailable/);await v.close()
+});

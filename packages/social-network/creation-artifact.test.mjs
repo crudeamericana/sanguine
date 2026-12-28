@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import fs from 'node:fs';import {deflateSync} from 'node:zlib';import os from 'node:os';import path from 'node:path';
+import fs from 'node:fs';import {deflateSync} from 'node:zlib';import os from 'node:os';import path from 'node:path';import {execFileSync,spawnSync} from 'node:child_process';
 import {createPortableLayout} from '../app-framework/portable-layout.mjs';
 import {inspectCreation,validateCreationDescriptor,createCreationStore,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
 const opts={kind:'file',filename:'sample.txt',title:'Sample',description:'An original fixture',license:'CC0-1.0',rightsConfirmed:true};
@@ -75,3 +75,5 @@ test('only canonical owner-approved PCM WAV silence; no metadata, unsafe rates, 
  const bad=Buffer.from(bytes);bad.writeUInt16LE(24,34);assert.throws(()=>inspectCreation({...opts2,bytes:bad}));
  assert.throws(()=>inspectCreation({...opts2,bytes,rightsConfirmed:false}));
 });
+
+test('a substituted FIFO in private creation store is refused without blocking',t=>{const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'paradise-fifo-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const descriptor=inspectCreation({...opts,bytes:'original'});execFileSync('mkfifo',[path.join(root,descriptor.digest)]);const child=spawnSync(process.execPath,['--input-type=module','-e',`import {createCreationStore} from ${JSON.stringify(new URL('./creation-artifact.mjs',import.meta.url).href)};try{createCreationStore(${JSON.stringify(root)}).read({descriptor:${JSON.stringify(descriptor)}});process.exitCode=2}catch{}`],{timeout:3000});assert.equal(child.error,undefined);assert.equal(child.status,0)});

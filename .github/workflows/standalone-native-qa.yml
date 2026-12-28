@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.24.0'
+      - name: Actual private Unix ACP fixture on standard native runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$(mktemp -d /private/tmp/paradise-acp.XXXXXX)"
+          trap 'rm -rf -- "$D"' EXIT
+          TMPDIR="$D" node --test --test-name-pattern='actual private Unix ACP transport connects and disconnects user-owned fixture' packages/agent-host/connections.test.mjs
       - name: Provision reviewed local video fixture encoder
         shell: bash
         run: |

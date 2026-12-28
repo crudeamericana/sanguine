@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -88,4 +89,17 @@ test('exact-byte cache accelerates unchanged reads without surviving external up
  fs.writeFileSync(file,bad);fs.utimesSync(file,stat.atime,stat.mtime);
  assert.throws(()=>store.list());assert.throws(()=>store.projection('demo-app'));
  fs.writeFileSync(file,before);assert.equal(store.projection('demo-app').text,'Demo\nfirst');
+}));
+
+test('store rejects hardlinks, noncanonical records and root replacement without mutating files',()=>withStore((store,dir)=>{
+ const pkg=fixture();store.install(pkg,approve(pkg));const file=path.join(dir,'state.json'),copy=path.join(dir,'alias');const original=fs.readFileSync(file);
+ fs.linkSync(file,copy);assert.throws(()=>store.list(),/invalid local store file/);fs.unlinkSync(copy);assert.equal(store.list().length,1);
+ const state=JSON.parse(original);state.extra='unknown';fs.writeFileSync(file,canonical(state)+'\n');assert.throws(()=>store.list(),/invalid store/);
+ fs.writeFileSync(file,JSON.stringify(JSON.parse(original)));assert.throws(()=>store.list(),/noncanonical/);
+ fs.writeFileSync(file,original);const old=dir+'-original';fs.renameSync(dir,old);fs.mkdirSync(dir,{mode:0o700});
+ try{assert.throws(()=>store.list(),/root changed/);assert.throws(()=>store.install(pkg,approve(pkg)),/root changed/);assert.deepEqual(fs.readdirSync(dir),[])}finally{fs.rmdirSync(dir);fs.renameSync(old,dir)}
+}));
+test('store refuses a FIFO without blocking a trusted process',()=>withStore((store,dir)=>{
+ const file=path.join(dir,'state.json');const p=spawnSync('mkfifo',[file]);assert.equal(p.status,0);fs.chmodSync(file,0o600);
+ const child=spawnSync(process.execPath,['--input-type=module','-e','import {AppStore} from '+JSON.stringify(new URL('./store.mjs',import.meta.url).href)+';try{new AppStore(process.argv[1]).list();process.exit(2)}catch{process.exit(0)}',dir],{timeout:3000});assert.equal(child.status,0,child.error?.message);
 }));

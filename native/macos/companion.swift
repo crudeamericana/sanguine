@@ -6,6 +6,8 @@ struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int; le
 final class DemoBridge {
     let child = Process(), input = Pipe(), output = Pipe()
     let queue = DispatchQueue(label:"sanguine.local-demo")
+    private var pending=Data()
+    private var failed=false
     init(executable: String, script: String, extra: [String] = []) throws {
         child.executableURL = URL(fileURLWithPath: executable)
         child.arguments = [script] + extra
@@ -15,18 +17,30 @@ final class DemoBridge {
     }
     func call(_ request: [String:Any], done: @escaping (DemoReply?) -> Void) {
         queue.async {
-            let response: DemoReply? = try? {
-                let data = try JSONSerialization.data(withJSONObject: request)
-                guard data.count <= 12000, self.child.isRunning else { throw NSError(domain:"Sanguine",code:1) }
-                try self.input.fileHandleForWriting.write(contentsOf: data + Data([10]))
-                var bytes = Data()
-                while bytes.count < 20000 {
-                    guard let byte = try self.output.fileHandleForReading.read(upToCount:1), !byte.isEmpty else { throw NSError(domain:"Sanguine",code:2) }
-                    if byte.first == 10 { return try JSONDecoder().decode(DemoReply.self, from: bytes) }
-                    bytes.append(byte)
+            let response:DemoReply?
+            do{
+                let data=try JSONSerialization.data(withJSONObject:request)
+                guard !self.failed,data.count<=12000,self.child.isRunning else{throw NSError(domain:"Sanguine",code:1)}
+                try self.input.fileHandleForWriting.write(contentsOf:data+Data([10]))
+                // Chunked reads eliminate a FileHandle call for every byte.
+                // Bound each frame independently and retain only an unread suffix.
+                while !self.pending.contains(10){
+                    guard let chunk=try self.output.fileHandleForReading.read(upToCount:4096),!chunk.isEmpty,
+                        self.pending.count+chunk.count<=24096 else{throw NSError(domain:"Sanguine",code:2)}
+                    self.pending.append(chunk)
                 }
-                throw NSError(domain:"Sanguine",code:3)
-            }()
+                guard let end=self.pending.firstIndex(of:10),end-self.pending.startIndex<20000 else{throw NSError(domain:"Sanguine",code:3)}
+                let frame=Data(self.pending[..<end]);self.pending.removeSubrange(...end)
+                // One request yields exactly one response; reject unsolicited
+                // data rather than risk desynchronizing future user commands.
+                guard self.pending.isEmpty else{throw NSError(domain:"Sanguine",code:4)}
+                response=try JSONDecoder().decode(DemoReply.self,from:frame)
+            }catch{
+                self.failed=true;self.pending.removeAll()
+                try? self.input.fileHandleForWriting.close()
+                if self.child.isRunning{self.child.terminate()}
+                response=nil
+            }
             DispatchQueue.main.async { done(response) }
         }
     }

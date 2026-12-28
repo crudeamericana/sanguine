@@ -4,15 +4,26 @@ import {randomBytes,scryptSync,createCipheriv,createDecipheriv,createHash} from 
 const LIMIT=800000, AAD=Buffer.from("sanguine-selected-recall-v1");
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function validText(s,max){if(typeof s!=="string"||!s.trim()||Buffer.byteLength(s)>max)throw new Error("invalid reference");return s}
+const same=(a,b)=>Boolean(a&&b&&a.dev===b.dev&&a.ino===b.ino);
+const unchanged=(a,b)=>same(a,b)&&a.size===b.size&&a.mode===b.mode&&a.uid===b.uid&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
 function privateDirectory(d){
  if(!path.isAbsolute(d)||fs.realpathSync(d)!==d)throw new Error("private canonical directory required");
- const st=fs.lstatSync(d);
- if(!st.isDirectory()||(st.mode&0o077)!==0||st.uid!==process.getuid())throw new Error("owner-only directory required");
+ const st=fs.lstatSync(d,{bigint:true});
+ if(!st.isDirectory()||(st.mode&0o7777n)!==0o700n||st.uid!==BigInt(process.getuid()))throw new Error("owner-only directory required");
+ return st;
 }
+function maybeStat(p){try{return fs.lstatSync(p,{bigint:true})}catch(e){if(e.code==='ENOENT')return null;throw e}}
+function safeFile(st){return st&&st.isFile()&&st.uid===BigInt(process.getuid())&&(st.mode&0o7777n)===0o600n&&st.nlink===1n}
 function readFile(p){
- if(!fs.existsSync(p))return null;
- const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)!==0||st.size>LIMIT)throw new Error("invalid vault file");return fs.readFileSync(fd)}finally{fs.closeSync(fd)}
+ const before=maybeStat(p);if(!before)return null;
+ if(!safeFile(before)||before.size>BigInt(LIMIT))throw new Error("invalid vault file");
+ const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ try{
+  const st=fs.fstatSync(fd,{bigint:true});if(!safeFile(st)||!unchanged(st,before))throw new Error("vault changed; reopen before editing");
+  const out=Buffer.alloc(Number(st.size));let offset=0;
+  while(offset<out.length){const n=fs.readSync(fd,out,offset,out.length-offset,offset);if(n===0)throw new Error("vault changed; reopen before editing");offset+=n}
+  if(!unchanged(st,fs.fstatSync(fd,{bigint:true}))||!unchanged(st,maybeStat(p)))throw new Error("vault changed; reopen before editing");return out;
+ }finally{fs.closeSync(fd)}
 }
 function derive(pass,salt){
  if(typeof pass!=="string"||pass.length<12||Buffer.byteLength(pass)>1024)throw new Error("passphrase length");
@@ -53,30 +64,37 @@ function decrypt(bytes,pass){
  }catch{throw new Error("vault locked or damaged")}
 }
 export class RecallVault{
- #state;#key;#salt;#path;#digest;#closed=false;
+ #state;#key;#salt;#path;#root;#rootStat;#digest;#closed=false;
  constructor(directory,pass){
-  privateDirectory(directory);this.#path=path.join(directory,"recall.v1.enc");
+  this.#root=directory;this.#rootStat=privateDirectory(directory);this.#path=path.join(directory,"recall.v1.enc");
   const bytes=readFile(this.#path);
   if(bytes){const d=decrypt(bytes,pass);this.#state=d.state;this.#key=d.key;this.#salt=d.salt;this.#digest=sha(bytes)}
   else{this.#state={paused:true,entries:[]};this.#salt=randomBytes(16);this.#key=derive(pass,this.#salt);this.#digest=null}
  }
- #open(){if(this.#closed)throw new Error("vault closed")}
+ #verifyRoot(){if(!same(privateDirectory(this.#root),this.#rootStat))throw new Error("vault directory changed; reopen before editing")}
+ #open(){if(this.#closed)throw new Error("vault closed");this.#verifyRoot();const bytes=readFile(this.#path);if((bytes?sha(bytes):null)!==this.#digest)throw new Error("vault changed; reopen before editing");this.#verifyRoot()}
  #save(next){
   this.#open();stateOK(next);
   const lockPath=this.#path+".lock",temp=this.#path+"."+randomBytes(8).toString("hex");
-  let lock=null,fd=null;
+  let lock=null,fd=null,lockStat=null,tempStat=null;
   try{
    lock=fs.openSync(lockPath,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
-   const old=readFile(this.#path);
+   lockStat=fs.fstatSync(lock,{bigint:true});if(!safeFile(lockStat))throw new Error("unsafe vault lock");
+   this.#verifyRoot();const old=readFile(this.#path);
    if((old?sha(old):null)!==this.#digest)throw new Error("vault changed; reopen before editing");
    const bytes=encrypt(next,this.#key,this.#salt);if(bytes.length>LIMIT)throw new Error("vault size limit");
    fd=fs.openSync(temp,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
-   fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=null;
-   fs.renameSync(temp,this.#path);this.#state=next;this.#digest=sha(bytes);
+   tempStat=fs.fstatSync(fd,{bigint:true});if(!safeFile(tempStat))throw new Error("unsafe vault temporary file");
+   fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);tempStat=fs.fstatSync(fd,{bigint:true});fs.closeSync(fd);fd=null;
+   this.#verifyRoot();const checkOld=readFile(this.#path);if((checkOld?sha(checkOld):null)!==this.#digest||!unchanged(lockStat,maybeStat(lockPath))||!unchanged(tempStat,maybeStat(temp)))throw new Error("vault changed; reopen before editing");
+   fs.renameSync(temp,this.#path);this.#verifyRoot();const installed=maybeStat(this.#path);if(!same(installed,tempStat)||!safeFile(installed)||installed.size!==tempStat.size)throw new Error("vault replacement failed");
+   const rootFd=fs.openSync(this.#root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);try{if(!same(this.#rootStat,fs.fstatSync(rootFd,{bigint:true})))throw new Error("vault directory changed");fs.fsyncSync(rootFd)}finally{fs.closeSync(rootFd)}
+   this.#state=next;this.#digest=sha(bytes);
   }finally{
    if(fd!==null)fs.closeSync(fd);
-   if(fs.existsSync(temp))fs.unlinkSync(temp);
-   if(lock!==null){fs.closeSync(lock);fs.unlinkSync(lockPath)}
+   if(lock!==null)fs.closeSync(lock);
+   // Never remove a path replacement or file from a different directory.
+   try{this.#verifyRoot();if(same(tempStat,maybeStat(temp))&&safeFile(maybeStat(temp)))fs.unlinkSync(temp);if(same(lockStat,maybeStat(lockPath))&&safeFile(maybeStat(lockPath)))fs.unlinkSync(lockPath)}catch{}
   }
  }
  get paused(){this.#open();return this.#state.paused}

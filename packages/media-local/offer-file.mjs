@@ -33,7 +33,7 @@ export async function createLocalOfferController({source,destination,root}={}){
   await stableRoot();
   let h;
   try{
-   h=await open(pathFor(id),constants.O_RDONLY|constants.O_NOFOLLOW);
+   h=await open(pathFor(id),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
    const s=await h.stat();
    if(!s.isFile()||!privateOwner(s)||s.nlink!==1||s.size<1||s.size>MAX_RECORD)throw fail();
    const b=Buffer.alloc(s.size);

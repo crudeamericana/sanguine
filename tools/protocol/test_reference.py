@@ -30,7 +30,8 @@ class ReferenceTests(unittest.TestCase):
             with self.subTest(row["name"]):
                 self.assertEqual(ref.canonical(row["value"]), row["canonical"].encode("utf-8"))
                 self.assertEqual(ref.digest(row["value"]), row["sha256"])
-        for invalid in [1.2, 9007199254740992, {"__proto__":1}, "\ud800"]:
+        self.assertEqual(len(ref.canonical(["x"*32768,"x"*32761])),65536)
+        for invalid in [1.2, 9007199254740992, {"__proto__":1}, "\ud800", ["x"*32768]*2048, ["😀"*16384]]:
             with self.assertRaises(ref.ProtocolError):
                 ref.canonical(invalid)
 

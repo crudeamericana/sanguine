@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,writeFile,readFile,symlink,rm} from "node:fs/promises";
+import {mkdtemp,writeFile,readFile,symlink,rm,rename,mkdir,realpath} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createHash,generateKeyPairSync,sign} from "node:crypto";
@@ -61,4 +61,13 @@ test("a second store instance cannot overlap the same private store mutation",as
  const args={source,descriptor:d,approved:true,rightsConfirmed:true},results=await Promise.allSettled([a.importOwned(args),b.importOwned(args)]);
  assert.equal(results.filter(r=>r.status==="fulfilled").length,1);assert.equal(results.filter(r=>r.status==="rejected").length,1);
  assert.deepEqual(await b.readPreview(d,{approved:true}),bytes);
+});
+
+test("imports pin the verified descriptor and reject externally swapped private cache roots",async t=>{
+ const root=await realpath(await mkdtemp(join(tmpdir(),"paradise-media-boundary-")));t.after(()=>rm(root,{recursive:true,force:true}));
+ const source=join(root,"fixture"),bytes=Buffer.alloc(1024);bytes.write("ftyp",4);await writeFile(source,bytes);const d=descriptor(bytes),target=join(root,"private"),cache=await createMediaStore(target);
+ const pinned={...d},attempt=cache.importOwned({source,descriptor:pinned,approved:true,rightsConfirmed:true});pinned.sha256="b".repeat(64);assert.equal((await attempt).sha256,d.sha256);
+ const view={...d},preview=cache.readPreview(view,{approved:true});view.sha256="b".repeat(64);assert.deepEqual(await preview,bytes);
+ await rename(target,join(root,"original-private"));await mkdir(target,{mode:0o700});await writeFile(join(target,d.sha256),bytes,{mode:0o600});
+ await assert.rejects(cache.readPreview(d,{approved:true}),/root changed/);await assert.rejects(cache.remove(d.sha256,{approved:true}),/root changed/);assert.deepEqual(await readFile(join(target,d.sha256)),bytes);
 });

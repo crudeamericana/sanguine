@@ -15,9 +15,9 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 **Agent Companion v1:** [truthful heartbeat and optional cosmetic recognition](docs/agent-companion.md) uses trusted lifecycle events, actual consent, minimal native animation and verified local achievement evidence. 127/127 portable checks and [corrected Apple Silicon acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52254897576) passed, including actual agent dispatch/completion, renderer and installed profile appearance/reopen. Latest measured DMG 235.52 MB; no retained installer.
 
-**Intelligent Canvas v1 candidate:** [staged recipes, exact promotion/rollback and portable selected layouts](docs/intelligent-canvas.md) are now implemented; 52/52 portable regression/package checks and final 13/13 focused passed. Step3 native run canceled before execution; combined Step4 native acceptance pending. No public installer.
+**Intelligent Canvas v1 candidate:** [staged recipes, exact promotion/rollback and portable selected layouts](docs/intelligent-canvas.md) are now implemented; 52/52 portable regression/package checks and final 13/13 focused passed. Step3 native run canceled before execution; combined Step4 native job [52279813596](https://github.com/crudeamericana/sanguine/actions/runs/52279813596) also canceled before execution. No public installer.
 
-**Unified Community v1 candidate:** [one mixed feed, creator portfolios, typed Publish and optional local downloads/seeds](docs/unified-community-v1.md), portable layout and safe local profile media, independent [read-only v1 protocol](docs/open-paradise-protocol.md). 143/143 social tests and 5/5 independent Python tests passed; native acceptance pending; larger executable/3D runtime and live federation remain held.
+**Unified Community v1 candidate:** [one mixed feed, creator portfolios, typed Publish and optional local downloads/seeds](docs/unified-community-v1.md), portable layout and safe local profile media, independent [read-only v1 protocol](docs/open-paradise-protocol.md). 189/189 combined portable tests and 5/5 independent Python tests passed; native Step3/4 acceptance remains unexecuted; larger executable/3D runtime and live federation remain held.
 
 ## What you can build
 

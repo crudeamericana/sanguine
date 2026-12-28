@@ -40,31 +40,42 @@ def _quote(s, allow_surrogate_keys=False):
 def canonical(value):
     """Canonical social record bytes (not arbitrary JSON transport bytes)."""
     nodes = 0
+    size = 0
+    parts = []
+    def emit(piece):
+        nonlocal size
+        data = piece.encode("utf-8")
+        size += len(data)
+        require(size <= MAX_RECORD, "record byte limit")
+        parts.append(data)
     def enc(v, depth):
         nonlocal nodes
         nodes += 1
         require(nodes <= 8192 and depth <= 24, "record bounds")
-        if v is None: return "null"
-        if type(v) is bool: return "true" if v else "false"
+        if v is None: emit("null"); return
+        if type(v) is bool: emit("true" if v else "false"); return
         if type(v) is int:
             require(abs(v) <= MAX_INTEGER, "integer bounds")
-            return str(v)
+            emit(str(v)); return
         if type(v) is str:
             require(len(_utf16(v)) // 2 <= 32768, "string bounds")
-            return _quote(v)
+            emit(_quote(v)); return
         if type(v) is list:
             require(len(v) <= 2048, "array bounds")
-            return "[" + ",".join(enc(x, depth + 1) for x in v) + "]"
+            emit("[")
+            for i, item in enumerate(v):
+                if i: emit(",")
+                enc(item, depth + 1)
+            emit("]"); return
         require(type(v) is dict and len(v) <= 256 and all(type(k) is str for k in v), "object bounds")
-        keys = sorted(v, key=_utf16)
-        parts = []
-        for key in keys:
+        emit("{")
+        for i, key in enumerate(sorted(v, key=_utf16)):
             require(len(_utf16(key)) // 2 <= 128 and key not in ("__proto__", "constructor", "prototype"), "unsafe key")
-            parts.append(_quote(key, True) + ":" + enc(v[key], depth + 1))
-        return "{" + ",".join(parts) + "}"
-    data = enc(value, 0).encode("utf-8")
-    require(len(data) <= MAX_RECORD, "record byte limit")
-    return data
+            if i: emit(",")
+            emit(_quote(key, True)); emit(":"); enc(v[key], depth + 1)
+        emit("}")
+    enc(value, 0)
+    return b"".join(parts)
 
 def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()

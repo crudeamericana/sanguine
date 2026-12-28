@@ -12,13 +12,37 @@ final class LocalSocialBridge {
     private let worker=DispatchQueue(label:"paradise.local.social.pipe")
     private var buffer=Data()
     private var closed=false
-    init(node:String,script:String,root:String,appStoreRoot:String?=nil)throws{
+    private static let frameLimit=512*1024
+    private let timeoutSeconds:UInt64
+    init(node:String,script:String,root:String,appStoreRoot:String?=nil,timeoutSeconds:UInt64=45)throws{
+        self.timeoutSeconds=max(1,min(120,timeoutSeconds))
         self.rootPath=root
         process.executableURL=URL(fileURLWithPath:node)
         process.arguments=[script,root]+(appStoreRoot.map{[$0]} ?? []);process.currentDirectoryURL=URL(fileURLWithPath:root)
         process.environment=["PATH":"/usr/bin:/bin","HOME":root,"BLOOD_OFFLINE":"1","BLOOD_TOOLCHAIN_AUTO":"0"]
         process.standardInput=input;process.standardOutput=output;process.standardError=FileHandle.nullDevice
         try process.run()
+        let writeFD=input.fileHandleForWriting.fileDescriptor,readFD=output.fileHandleForReading.fileDescriptor
+        guard fcntl(writeFD,F_SETFL,O_NONBLOCK) != -1,fcntl(readFD,F_SETFL,O_NONBLOCK) != -1,
+            fcntl(writeFD,F_SETNOSIGPIPE,1) != -1 else{if process.isRunning{process.terminate()};throw NSError(domain:"Paradise",code:6)}
+    }
+    private func ready(_ fd:Int32,_ events:Int16,deadline:UInt64)throws{
+        while true{
+            let now=DispatchTime.now().uptimeNanoseconds
+            guard now<deadline else{throw NSError(domain:"Paradise",code:7)}
+            let millis=Int32(min(1000,(deadline-now+999_999)/1_000_000))
+            var p=pollfd(fd:fd,events:events,revents:0)
+            let n=Darwin.poll(&p,1,millis)
+            if n == 0 || (n<0 && errno==EINTR){continue}
+            guard n>0,(p.revents & events) != 0 else{throw NSError(domain:"Paradise",code:8)}
+            return
+        }
+    }
+    private func failClosed(){
+        guard !closed else{return}
+        closed=true;buffer.removeAll();try? input.fileHandleForWriting.close()
+        try? output.fileHandleForReading.close()
+        if process.isRunning{process.terminate()}
     }
     func send(_ request:[String:Any],completion:@escaping ([String:Any])->Void){
         worker.async{
@@ -26,22 +50,51 @@ final class LocalSocialBridge {
             do{
                 guard !self.closed,self.process.isRunning else{throw NSError(domain:"Paradise",code:1)}
                 var bytes=try JSONSerialization.data(withJSONObject:request)
-                guard bytes.count<=512*1024 else{throw NSError(domain:"Paradise",code:2)}
-                bytes.append(10);try self.input.fileHandleForWriting.write(contentsOf:bytes);bytes.resetBytes(in:0..<bytes.count)
-                while !self.buffer.contains(10){
-                    let chunk=self.output.fileHandleForReading.availableData
-                    guard !chunk.isEmpty,self.buffer.count+chunk.count<=512*1024 else{throw NSError(domain:"Paradise",code:3)}
-                    self.buffer.append(chunk)
+                defer{bytes.resetBytes(in:0..<bytes.count)}
+                guard bytes.count<=Self.frameLimit else{throw NSError(domain:"Paradise",code:2)}
+                let deadline=DispatchTime.now().uptimeNanoseconds+self.timeoutSeconds*1_000_000_000
+                let writeFD=self.input.fileHandleForWriting.fileDescriptor,readFD=self.output.fileHandleForReading.fileDescriptor
+                bytes.append(10)
+                var offset=0
+                while offset<bytes.count{
+                    try self.ready(writeFD,Int16(POLLOUT),deadline:deadline)
+                    let n=bytes.withUnsafeBytes{raw in Darwin.write(writeFD,raw.baseAddress!.advanced(by:offset),raw.count-offset)}
+                    if n<0 && (errno==EINTR || errno==EAGAIN){continue}
+                    guard n>0 else{throw NSError(domain:"Paradise",code:3)}
+                    offset+=n
                 }
-                guard let i=self.buffer.firstIndex(of:10) else{throw NSError(domain:"Paradise",code:4)}
+                while !self.buffer.contains(10){
+                    try self.ready(readFD,Int16(POLLIN),deadline:deadline)
+                    var chunk=[UInt8](repeating:0,count:16384)
+                    let n=chunk.withUnsafeMutableBytes{raw in Darwin.read(readFD,raw.baseAddress!,raw.count)}
+                    if n<0 && (errno==EINTR || errno==EAGAIN){continue}
+                    guard n>0,self.buffer.count+n<=Self.frameLimit+1 else{throw NSError(domain:"Paradise",code:3)}
+                    self.buffer.append(contentsOf:chunk.prefix(n))
+                }
+                guard let i=self.buffer.firstIndex(of:10),i-self.buffer.startIndex<=Self.frameLimit else{throw NSError(domain:"Paradise",code:4)}
                 let line=Data(self.buffer[..<i]);self.buffer.removeSubrange(...i)
+                guard self.buffer.isEmpty else{throw NSError(domain:"Paradise",code:9)}
                 guard let obj=try JSONSerialization.jsonObject(with:line) as? [String:Any] else{throw NSError(domain:"Paradise",code:5)}
                 reply=obj
-            }catch{self.closed=true;try? self.input.fileHandleForWriting.close();if self.process.isRunning{self.process.terminate()}}
+            }catch{self.failClosed()}
             DispatchQueue.main.async{completion(reply)}
         }
     }
-    func close(){worker.async{if !self.closed{self.closed=true;try? self.input.fileHandleForWriting.close()}}}
+    func close(){worker.async{self.failClosed()}}
+}
+// Selected input can be a FIFO, link or special file. Open nonblocking,
+// require a regular file and read only the exact bounded size.
+private func readSelectedRegular(_ path:String,limit:Int)->Data?{
+    guard limit>0 else{return nil}
+    let fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+    guard fd>=0 else{return nil}
+    let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true);defer{try? handle.close()}
+    var before=stat(),after=stat()
+    guard fstat(fd,&before)==0,(before.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG),
+        before.st_size>0,before.st_size<=Int64(limit),
+        let data=try? handle.read(upToCount:Int(before.st_size)+1),data.count==Int(before.st_size),
+        fstat(fd,&after)==0,after.st_size==before.st_size else{return nil}
+    return data
 }
 // Bounded trusted-host raster only. Never use NSImage(data:) or a PNG decoder.
 private func communityRaster(_ value:[String:Any])->NSImage?{
@@ -153,7 +206,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var appearanceSave:NSButton?,achievementSave:NSButton?
     let palette=NSPopUpButton(),banner=NSPopUpButton(),badge=NSPopUpButton(),pet=NSPopUpButton(),accessory=NSPopUpButton(),animation=NSPopUpButton()
     let reduced=NSButton(checkboxWithTitle:"Reduced motion",target:nil,action:nil),hide=NSButton(checkboxWithTitle:"Hide companion",target:nil,action:nil),hideCosmetics=NSButton(checkboxWithTitle:"Hide cosmetics",target:nil,action:nil),publicProfile=NSButton(checkboxWithTitle:"Show cosmetic profile locally",target:nil,action:nil)
-    private var busy=false,unlocked=false
+    private var busy=false,unlocked=false,closing=false
     private var mutators:[NSButton]=[]
     init(bridge:LocalSocialBridge,route:String="feed"){
         self.bridge=bridge;self.desiredRoute=route;super.init()
@@ -386,7 +439,21 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         enterDesiredRoute()
         return true
     }
-    func confirm(_ title:String,_ body:String)->Bool{let a=NSAlert();a.messageText=title;a.informativeText=String(body.prefix(12000));a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel");return a.runModal() == .alertFirstButtonReturn}
+    func confirm(_ title:String,_ body:String)->Bool{
+        guard !closing,body.utf8.count<=32768 else{status.stringValue="Exact review too large or unavailable. Nothing approved.";return false}
+        let a=NSAlert();a.messageText=title
+        if body.utf8.count<=512{a.informativeText=body}
+        else{
+            a.informativeText="Review the complete local action below."
+            let pane=NSScrollView(frame:NSRect(x:0,y:0,width:480,height:240))
+            let details=NSTextView(frame:pane.bounds);details.isEditable=false;details.isSelectable=true
+            details.isVerticallyResizable=true;details.autoresizingMask=[.width];details.textContainer?.widthTracksTextView=true
+            details.font = .monospacedSystemFont(ofSize:11,weight:.regular);details.string=body
+            pane.hasVerticalScroller=true;pane.documentView=details;a.accessoryView=pane
+        }
+        a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
     func show(_ r:[String:Any]){
         status.stringValue=(r["text"] as? String) ?? "Local response"
         if let u=r["unlocked"] as? Bool{unlocked=u;if !u{clearPrivateViews();output.string="Workspace locked. Private views cleared.";refreshButtons();return}}
@@ -416,17 +483,26 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         refreshButtons()
     }
     func call(_ q:[String:Any],then:(([String:Any])->Void)?=nil){
-        guard !busy else{return};busy=true;refreshButtons();status.stringValue="Working locally…"
-        bridge.send(q){r in self.busy=false;if let then=then{then(r)}else{self.show(r)};self.refreshButtons()}
+        guard !closing,!busy else{return};busy=true;refreshButtons();status.stringValue="Working locally…"
+        bridge.send(q){r in
+            guard !self.closing else{return}
+            self.busy=false
+            // A dead or locked transport invalidates all visible private data,
+            // regardless of whether this request has a custom completion.
+            if r["unlocked"] as? Bool==false{self.show(r);return}
+            if let then=then{then(r)}else{self.show(r)};self.refreshButtons()
+        }
     }
     func mutate(_ action:[String:Any]){
         let command=action["command"] as? String ?? ""
         if ["creation-download","creation-use","creation-remix"].contains(command){communityExportPath=nil}
         call(["command":"prepare","action":action]){r in
-            guard r["ok"] as? Bool != false,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
-            let preview:String
-            if let data=r["data"],JSONSerialization.isValidJSONObject(data),let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),let exact=String(data:bytes,encoding:.utf8){preview=exact}else{preview=r["preview"] as? String ?? "Review exact local action"}
-            guard preview.utf8.count<=12000 else{self.status.stringValue="Exact review too large for this panel; action held.";self.call(["command":"cancel"]);return}
+            guard r["ok"] as? Bool == true,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
+            guard let data=r["data"],JSONSerialization.isValidJSONObject(data),
+                let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),
+                bytes.count<=12000,let preview=String(data:bytes,encoding:.utf8) else{
+                self.call(["command":"cancel"]){_ in self.status.stringValue="Exact review unavailable or too large. Nothing approved."};return
+            }
             guard self.confirm("Review local action",preview+"\nExact review digest: "+digest) else{self.call(["command":"cancel"]);return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
                 self.show(result)
@@ -562,8 +638,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         window.makeKeyAndOrderFront(nil)
         _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.05))
         let rendered=window.isVisible && routeName()=="feed" && communityRows.arrangedSubviews.count==items.count*2
-        window.orderOut(nil);clearPrivateViews();unlocked=false
-        return rendered
+        let cards=communityRows.arrangedSubviews.compactMap{$0 as? NSStackView}
+        guard rendered,cards.count==items.count else{return false}
+        for (index,card) in cards.enumerated(){
+            guard let button=card.arrangedSubviews.last as? NSButton,button.isEnabled else{return false}
+            button.performClick(nil)
+            guard let expected=items[index]["id"] as? String,postID.stringValue==expected,
+                communitySelected?["id"] as? String==expected else{return false}
+        }
+        window.orderOut(nil);clearPrivateViews();unlocked=false;refreshButtons()
+        return communityRows.arrangedSubviews.isEmpty && communitySelected==nil &&
+            communityCreation==nil && postID.stringValue.isEmpty && profileAudioPlayer==nil &&
+            routeName()=="account" && !communityNext.isEnabled
     }
     @objc func selectCommunityCard(_ sender:NSButton){
         guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
@@ -817,7 +903,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private func readProfilePCM(path:String,digest:String,size:Int)->Data?{
         guard size>44,size<=4*1024*1024,URL(fileURLWithPath:path).pathExtension.lowercased()=="wav",
             allowedCommunityExport(path),digest.count==64,digest==digest.lowercased() else{return nil}
-        let fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC)
+        let fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
         guard fd>=0 else{return nil}
         let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true);defer{try? handle.close()}
         var info=stat()
@@ -1260,9 +1346,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func readPublicJSON(_ title:String)->[String:Any]?{
         let p=NSOpenPanel();p.title=title;p.canChooseDirectories=false;p.allowsMultipleSelection=false
-        guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return nil}
-        defer{try? file.close()}
-        guard let bytes=try? file.read(upToCount:64*1024+1),bytes.count<=64*1024,let value=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else{status.stringValue="Invalid selected public contact/session file.";return nil}
+        guard p.runModal() == .OK,let url=p.url else{return nil}
+        guard let bytes=readSelectedRegular(url.path,limit:64*1024),let value=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else{status.stringValue="Invalid selected regular public contact/session file.";return nil}
         return value
     }
     func savePublicJSON(_ value:Any,_ name:String){
@@ -1297,8 +1382,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             let p=NSSavePanel();p.nameFieldStringValue="Paradise-recovery.enc";if p.runModal() == .OK,let url=p.url{do{try data.write(to:url,options:.withoutOverwriting);self.status.stringValue="Encrypted recovery saved."}catch{self.status.stringValue="Unable to save without overwriting."}}
         }
     }
-    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return};defer{try? file.close()};guard let bytes=try? file.read(upToCount:256*1024+1),bytes.count<=256*1024,let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
-    func windowWillClose(_ notification:Notification){stopProfileAudio();NotificationCenter.default.removeObserver(self);bridge.close();NSApp.terminate(nil)}
+    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url else{return};guard let bytes=readSelectedRegular(url.path,limit:192*1024),let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
+    func windowWillClose(_ notification:Notification){closing=true;stopProfileAudio();clearPrivateViews();NotificationCenter.default.removeObserver(self);bridge.close();NSApp.terminate(nil)}
 }
 private func nativeLivingSmoke(_ args:[String])->Bool{
     // Only called by package QA with a new synthetic owner-only root.
@@ -1344,6 +1429,27 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     guard !FileManager.default.fileExists(atPath:fixture.path),
         FileManager.default.createFile(atPath:fixture.path,contents:fixtureBytes,attributes:[.posixPermissions:0o600]) else{return false}
     defer{try? FileManager.default.removeItem(at:fixture)}
+    let link=URL(fileURLWithPath:args[2]).appendingPathComponent("community-smoke-link")
+    let fifo=URL(fileURLWithPath:args[2]).appendingPathComponent("community-smoke-fifo")
+    guard !FileManager.default.fileExists(atPath:link.path),!FileManager.default.fileExists(atPath:fifo.path),
+        (try? FileManager.default.createSymbolicLink(at:link,withDestinationURL:fixture)) != nil,
+        mkfifo(fifo.path,0o600)==0 else{return false}
+    defer{try? FileManager.default.removeItem(at:link);try? FileManager.default.removeItem(at:fifo)}
+    guard readSelectedRegular(fixture.path,limit:fixtureBytes.count)==fixtureBytes,
+        readSelectedRegular(fixture.path,limit:fixtureBytes.count-1)==nil,
+        readSelectedRegular(link.path,limit:64)==nil,readSelectedRegular(fifo.path,limit:64)==nil else{return false}
+    print("PASS: selected-file regular, exact size, symlink and FIFO refusal.")
+    let stalledScript=URL(fileURLWithPath:args[2]).appendingPathComponent("community-smoke-stall.mjs")
+    guard !FileManager.default.fileExists(atPath:stalledScript.path),
+        FileManager.default.createFile(atPath:stalledScript.path,contents:Data("setInterval(()=>{},1000);".utf8),attributes:[.posixPermissions:0o600]),
+        let stalled=try? LocalSocialBridge(node:args[0],script:stalledScript.path,root:args[2],timeoutSeconds:1) else{return false}
+    defer{stalled.close();try? FileManager.default.removeItem(at:stalledScript)}
+    let timeoutStart=DispatchTime.now().uptimeNanoseconds
+    guard let timeoutResult=ask(stalled,["command":"status"]),timeoutResult["ok"] as? Bool==false,
+        timeoutResult["unlocked"] as? Bool==false,
+        DispatchTime.now().uptimeNanoseconds-timeoutStart<5_000_000_000,
+        ask(stalled,["command":"status"])?["ok"] as? Bool==false else{return false}
+    print("PASS: stalled private social transport fails closed within deadline; no further requests accepted.")
     let publish:[String:Any]=["command":"creation-publish","path":fixture.path,"title":"Synthetic creation","description":"Local QA only.",
         "filename":"community-smoke.txt","version":"1.0.0","kind":"file","postType":"publish","previous":NSNull(),"license":"CC0-1.0","rightsConfirmed":true]
     guard apply(first,publish)?["ok"] as? Bool==true,
