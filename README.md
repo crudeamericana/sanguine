@@ -17,7 +17,7 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 **Intelligent Canvas and Unified Community v1:** private staging, exact approval/promotion/rollback, portable layouts, one mixed feed, creator portfolios, Publish/photo/video metadata, exact downloads, optional local seed, safe PNG/profile audio path and scoped language-neutral read protocol. [Implementation and verification](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/unified-community-v1.md): **189/189 combined portable tests + 5/5 independent Python client tests passed**. [Combined Apple Silicon gate](https://github.com/crudeamericana/sanguine/actions/runs/52279813596) canceled before execution; new native rendering/installer remains unverified. Complex game/3D runtimes and live federation remain held.
 
-**Stage 5 final hardening:** [adversarial QA and optimized local boundaries](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/stage5-final-qa.md), exact 305/306 portable checks (sole Unix ACP fixture denied before setup by environment), Python 5/5 and pinned manual verification. New final native [gate](https://github.com/crudeamericana/sanguine/actions/runs/52293299667) queued. No new dependencies or bundled models. Private installer retention only after actual native acceptance and authorized owner-only handoff.
+**Stage 5 final hardening:** [adversarial QA and optimized local boundaries](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/stage5-final-qa.md), exact 305/306 portable checks (sole Unix ACP fixture denied before setup by environment), Python 5/5 and pinned manual verification. New final native [gate](https://github.com/crudeamericana/sanguine/actions/runs/52293299667) canceled before any runner steps; native acceptance remains held. No new dependencies or bundled models. Private installer retention only after actual native acceptance and authorized owner-only handoff.
 
 ## What you can build
 
@@ -45,7 +45,7 @@ Portable checks previously passed: [unified workspace (137/137)](https://github.
 
 Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md), [Apple Silicon internal package](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md) and [independent encrypted review](https://github.com/crudeamericana/sanguine/blob/social-independent-review/docs/independent-review-spec.md).
 
-**Latest actual Mac installer QA passed through Step 2 (235.52 MB temporary DMG); Step 3/4 native gate canceled before execution.** No retained installer or public release. Next: final exact-source QA, supported Apple Silicon acceptance and private installer handoff; only then owner beta and later peer testing. Real provider login, human proof, larger runtime support and public federation remain separately gated.
+**Latest actual Mac installer QA passed through Step 2 (235.52 MB temporary DMG); Step 3/4/5 native gates canceled before execution.** No retained installer or public release. Next: final exact-source QA, supported Apple Silicon acceptance and private installer handoff; only then owner beta and later peer testing. Real provider login, human proof, larger runtime support and public federation remain separately gated.
 
 ## Start here
 
