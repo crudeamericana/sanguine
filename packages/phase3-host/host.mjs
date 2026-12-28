@@ -13,6 +13,7 @@ import {canonical,inspectPackage} from "../app-framework/protocol.mjs";
 import {resolveTheme,listTemplates,createTemplatePackage} from "../app-framework/design.mjs";
 import {AppStore} from "../app-framework/store.mjs";
 import {createBrowserWorkspace} from "../browser-host/workspace.mjs";
+import {createCanvasEditor} from "./canvas-editor.mjs";
 const digest=b=>createHash("sha256").update(b).digest("hex");
 async function privateDir(p){try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=="EEXIST")throw e}const s=await lstat(p);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077)!==0||await realpath(p)!==p||(typeof process.getuid==="function"&&s.uid!==process.getuid()))throw Error("private directory required")}
 async function readSelected(p,max){
@@ -31,6 +32,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  const workspace=workspaceRoot?resolve(workspaceRoot):null;if(workspace)await privateDir(workspace);
  const projection=workspace?join(workspace,"selected-widget.txt"):null;
  const themeFile=workspace?join(workspace,"selected-theme.txt"):null;
+ const canvas=createCanvasEditor({root,workspace,store,readSelected});
  async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
  async function applyTheme(appearance){await themeAppearance();const t=resolveTheme({appearance,accent:"#8C1D2C"});const temp=join(workspace,".theme-"+randomBytes(12).toString("hex"));try{await writeFile(temp,"sanguine-theme-v1:"+t.appearance+"\n",{flag:"wx",mode:0o600});await rename(temp,themeFile)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}return t}
  async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
@@ -58,6 +60,8 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
   if(!m||typeof m!=="object"||Array.isArray(m)||m.approved!==true)throw Error("explicit trusted control required");
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
   try{
+   if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
+   canvas.cancel();
    switch(m.kind){
     case "theme-status":{const theme=resolveTheme({appearance:await themeAppearance(),accent:"#8C1D2C"});return {...result("Current appearance: "+theme.appearance+" · Sanguine "+theme.colors.accent),appearance:theme.appearance}}
     case "theme-apply":{
@@ -248,6 +252,6 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
    }
   }finally{busy=false}
  }
- return Object.freeze({perform,async close(){if(closed)return;closed=true;try{await room?.close();await offerController?.close();await browser.close();await clearPreview()}finally{await rmdir(lock)}}})
+ return Object.freeze({perform,async close(){if(closed)return;closed=true;canvas.cancel();try{await room?.close();await offerController?.close();await browser.close();await clearPreview()}finally{await rmdir(lock)}}})
  }catch(e){await rmdir(lock);throw e}
 }

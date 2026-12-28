@@ -1,6 +1,6 @@
 namespace sanguine_desktop
 
-@derive(Copy, Eq) pub enum Msg { Reorder, Resize, Reset, Refresh, ToggleLive, RefreshTick, Quit }
+@derive(Copy, Eq) pub enum Msg { Reorder, Resize, Reset, Refresh, ToggleLive, RefreshTick, ApplyShared, Quit }
 @derive(Copy, Eq) pub enum Appearance { Dark, Light }
 @derive(Copy, Eq) pub struct Layout { pub swapped: bool = false, pub expanded: bool = false }
 
@@ -60,15 +60,23 @@ pub fn load_appearance() -> Appearance needs { std.sys.Fs } fails { std.sys.IoEr
 }
 
 pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    if std.sys.Fs.exists("selected-widget.txt")? {
-        let selected = std.sys.Fs.stat("selected-widget.txt")?
-        if !(selected.kind is .File) || selected.len > 1024 { return "Selected projection unavailable" }
-        return std.sys.Fs.read_text("selected-widget.txt")?
+    let .Some(text) = refresh_widget()? else { return "Approved projection unavailable" }
+    move text
+}
+
+// Literal controls mirror the trusted host's bounded text contract, not an evaluator.
+pub fn projection_text_ok(text: str, limit: u64) -> bool {
+    if text.len() == 0 || text.len() > limit { return false }
+    projection_bytes_ok(text)
+}
+
+fn projection_bytes_ok(bytes: [u8]) -> bool {
+    let content = false
+    for b in bytes {
+        if b == 127u8 || (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) { return false }
+        if b > 32u8 { content = true }
     }
-    if !std.sys.Fs.exists("approved-widget.txt")? { return "Choose a starter template in Tools & catalog." }
-    let st = std.sys.Fs.stat("approved-widget.txt")?
-    if !(st.kind is .File) || st.len > 1024 { return "Approved projection unavailable" }
-    std.sys.Fs.read_text("approved-widget.txt")?
+    content
 }
 
 // The trusted host atomically publishes bounded literal files; never load code.
@@ -78,7 +86,7 @@ pub fn read_projection(path: str, limit: u64) -> Option<str> needs { std.sys.Fs 
     let st = std.sys.Fs.stat(path)?
     if !(st.kind is .File) || st.len > limit || st.len == 0 { return .None }
     let text = std.sys.Fs.read_text(path)?
-    if text.len() > limit || text.len() == 0 { return .None }
+    if !projection_text_ok(text, limit) { return .None }
     .Some(move text)
 }
 pub fn refresh_widget() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -95,10 +103,34 @@ pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
     let appearance: Option<Appearance> = try { refresh_appearance()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let has_widget = widget is .Some(_)
     let has_theme = appearance is .Some(_)
-    if move widget is .Some(text) { state.widget_text = move text }
-    if appearance is .Some(value) { state.appearance = value }
-    state.refresh_status = if has_widget && has_theme { "Latest approved widget and theme loaded." } else if has_widget || has_theme { "Available projection loaded; missing or invalid value kept unchanged." } else { "No valid new projection; keeping current view." }
+    if move widget is .Some(text) {
+        if text != state.widget_text { state.widget_text = move text }
+    }
+    if appearance is .Some(value) {
+        if value != state.appearance { state.appearance = value }
+    }
+    let status = if has_widget && has_theme { "Latest approved widget and theme loaded." } else if has_widget || has_theme { "Available projection loaded; missing or invalid value kept unchanged." } else { "No valid new projection; keeping current view." }
+    if status != state.refresh_status { state.refresh_status = move status }
 }
+// Shared arrangement comes from the trusted host's reviewed import. Only the
+// explicit action applies it; refresh never reads it and no layout write occurs here.
+pub fn apply_arrangement(mut layout: Layout, text: str) -> bool {
+    let .Some(next) = decode_layout(text) else { return false }
+    layout = next
+    true
+}
+
+pub fn apply_shared_arrangement(mut state: Workspace) needs { std.sys.Fs } {
+    let arrangement: Option<str> = try { read_projection("shared-arrangement.txt",64)? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    if move arrangement is .Some(text) {
+        if apply_arrangement(mut state.layout, text) {
+            state.refresh_status = "Shared arrangement applied. Save & close to keep your layout."
+            return
+        }
+    }
+    state.refresh_status = "No valid reviewed shared arrangement; layout unchanged."
+}
+
 pub fn apply(mut state: Layout, msg: Msg) {
     match msg {
         .Reorder => { state.swapped = !state.swapped }
@@ -107,6 +139,7 @@ pub fn apply(mut state: Layout, msg: Msg) {
         .Refresh => {}
         .ToggleLive => {}
         .RefreshTick => {}
+        .ApplyShared => {}
         .Quit => {}
     }
 }
@@ -149,6 +182,7 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
             v.button("reorder", "Reorder", .Reorder)
             v.button("resize", if s.layout.expanded { "Compact" } else { "Expand" }, .Resize)
             v.button("reset", "Reset", .Reset)
+            v.button("shared", "Apply shared arrangement", .ApplyShared)
             v.button("refresh", "Refresh", .Refresh)
             v.button("quit", "Save & close", .Quit)
         }
@@ -179,6 +213,7 @@ pub fn on(mut s: Workspace, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         if s.live { refresh_workspace(mut s) }
     }
     if msg is .Refresh { refresh_workspace(mut s) }
+    if msg is .ApplyShared { apply_shared_arrangement(mut s) }
     if msg is .RefreshTick {
         s.timer_pending = false
         if s.live { refresh_workspace(mut s) }

@@ -17,3 +17,21 @@ test "appearance exact serialization" {
     assert sanguine_desktop.decode_appearance("sanguine-theme-v1:light\n") == .Some(.Light)
     assert sanguine_desktop.decode_appearance("bad") is .None
 }
+
+test "shared arrangement only accepts the exact four layouts" {
+    let s = sanguine_desktop.Layout { swapped: true, expanded: true }
+    assert !sanguine_desktop.apply_arrangement(mut s, "bad")
+    assert s.swapped && s.expanded
+    assert !sanguine_desktop.apply_arrangement(mut s, "sanguine-layout-v1:10")
+    assert s.swapped && s.expanded
+    assert sanguine_desktop.apply_arrangement(mut s, "sanguine-layout-v1:10\n")
+    assert s.swapped && !s.expanded
+}
+
+test "bounded literal projection and empty text" {
+    assert sanguine_desktop.projection_text_ok("hello\nworld", 16)
+    assert sanguine_desktop.projection_text_ok("café", 16)
+    assert !sanguine_desktop.projection_text_ok("", 16)
+    assert !sanguine_desktop.projection_text_ok("  \n\t", 16)
+    assert !sanguine_desktop.projection_text_ok("too long", 3)
+}
