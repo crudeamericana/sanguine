@@ -17,4 +17,4 @@ The canonical staged candidate is `standalone-final-qa`. Earlier branches are hi
 
 Read `docs/unified-community-v1.md` and `docs/open-paradise-protocol.md` before modifying Community. One person-centric mixed feed, signed deliberate creation/release, direct local download distinct from seed, no automatic execution, bounded profile data and explicit visitor audio consent. Do not expose the native host or raw signing keys to arbitrary UI; v1 independent client is scoped read-only over private canonical JSON lines. Broader formats and public federation require separate proof.
 
-Stage5 exact integrated source 2ca7447, portable 305/306 (sole environment-held ACP fixture), Python 5/5; native run 52293299667 queued. Read docs/stage5-final-qa.md and docs/stage5-package-qa.md. No public artifact or runtime dependency expansion.
+Stage5 exact integrated source 2ca7447, portable 305/306 (sole environment-held ACP fixture), Python 5/5; native run 52293299667 cancelled before execution (no steps/logs); no blind retry. Read docs/stage5-final-qa.md and docs/stage5-package-qa.md. No public artifact or runtime dependency expansion.

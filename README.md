@@ -19,7 +19,7 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 **Unified Community v1 candidate:** [one mixed feed, creator portfolios, typed Publish and optional local downloads/seeds](docs/unified-community-v1.md), portable layout and safe local profile media, independent [read-only v1 protocol](docs/open-paradise-protocol.md). 189/189 combined portable tests and 5/5 independent Python tests passed; native Step3/4 acceptance remains unexecuted; larger executable/3D runtime and live federation remain held.
 
-**Stage 5 hardening:** [final QA](docs/stage5-final-qa.md), 305/306 exact portable checks passed (sole Unix ACP fixture denied by runner before execution), Python 5/5, verified protocol/authority/file boundaries and private packaging. Actual final Apple Silicon [gate](https://github.com/crudeamericana/sanguine/actions/runs/52293299667) queued; no retained installer yet.
+**Stage 5 hardening:** [final QA](docs/stage5-final-qa.md), 305/306 exact portable checks passed (sole Unix ACP fixture denied by runner before execution), Python 5/5, verified protocol/authority/file boundaries and private packaging. Final Apple Silicon [gate](https://github.com/crudeamericana/sanguine/actions/runs/52293299667) canceled before runner execution; native acceptance and private installer remain held pending confirmed supported Mac capacity.
 
 ## What you can build
 
