@@ -22,22 +22,30 @@ private func executable(_ url:URL)->Bool {
 }
 // Plain text presentation, not a VT emulator. Strip ANSI CSI/OSC and C0/C1
 // controls rather than interpreting OSC URLs, clipboard, device or window effects.
-private func displayText(_ bytes:Data)->String {
-    var clean=Data(),mode=0
-    for b in bytes {
-        switch mode {
-        case 1:
-            if b==91{mode=2}else if b==93 || b==80 || b==94 || b==95{mode=3}else{mode=0}
-        case 2:
-            if (64...126).contains(b){mode=0}
-        case 3:
-            if b==7{mode=0}else if b==27{mode=4}
-        case 4:
-            mode=b==92 ? 0:3
-        default:
-            if b==27{mode=1}else if b==10 || b==9 || b==13 || b>=32 && b != 127{clean.append(b)}
+private struct EscapeFilter {
+    private var mode=0
+    mutating func strip(_ bytes:Data)->Data {
+        var clean=Data()
+        for b in bytes {
+            switch mode {
+            case 1:
+                if b==91{mode=2}else if b==93 || b==80 || b==94 || b==95{mode=3}else if b != 27{mode=0}
+            case 2:
+                if b==27{mode=1}else if (64...126).contains(b){mode=0}
+            case 3:
+                if b==7{mode=0}else if b==27{mode=4}
+            case 4:
+                if b==92{mode=0}else if b != 27{mode=3}
+            default:
+                if b==27{mode=1}else if b==10 || b==9 || b==13 || b>=32 && b != 127{clean.append(b)}
+            }
         }
+        return clean
     }
+}
+private func displayText(_ bytes:Data)->String {
+    var filter=EscapeFilter()
+    let clean=filter.strip(bytes)
     var result=""
     for scalar in String(decoding:clean,as:UTF8.self).unicodeScalars where scalar.value==9 || scalar.value==10 || scalar.value==13 || (scalar.properties.generalCategory != .control && scalar.properties.generalCategory != .format){result.unicodeScalars.append(scalar)}
     return result.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
@@ -88,10 +96,11 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     let root:URL,cli:URL
     private var cwd:URL
     private var pid:pid_t=0,master:Int32 = -1
-    private var source:DispatchSourceRead?,timer:Timer?
+    private var timer:Timer?
+    private var outputFilter=EscapeFilter()
     private var terminationSignal:DispatchSourceSignal?
     private var terminateWhenStopped=false
-    private var stopAt:Date?,dirty=false
+    private var stopAt:Date?,drainUntil:Date?,dirty=false
     private var buffer=Data()
     private let output=NSTextView(),input=NSTextField()
     private let status=NSTextField(wrappingLabelWithString:"Stopped. Start only when you want a local shell.")
@@ -132,13 +141,13 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     }
     private func refreshControls(){
         let running=pid>0 && stopAt==nil && master>=0
-        startButton.isEnabled=pid==0 && !terminateWhenStopped;folderButton.isEnabled=pid==0 && !terminateWhenStopped
+        startButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped;folderButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped
         stopButton.isEnabled=pid>0 && stopAt==nil
         sendButton.isEnabled=running;input.isEnabled=running;interruptButton.isEnabled=running
         directory.stringValue="Working folder: "+cwd.path
     }
     @objc private func chooseFolder(){
-        guard pid==0 else{return}
+        guard pid==0,master<0 else{return}
         let p=NSOpenPanel();p.title="Choose working folder";p.canChooseFiles=false;p.canChooseDirectories=true;p.allowsMultipleSelection=false;p.directoryURL=cwd
         guard p.runModal() == .OK,let u=p.url else{return}
         let resolved=u.resolvingSymlinksInPath().standardizedFileURL.path
@@ -146,31 +155,33 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         cwd=dir;refreshControls()
     }
     @objc private func start(){
-        guard pid==0,!terminateWhenStopped else{return}
+        guard pid==0,master<0,!terminateWhenStopped else{return}
         let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Only your typed commands will run. The shell uses the selected working folder and your OS file permissions. Never run untrusted commands.";a.addButton(withTitle:"Start");a.addButton(withTitle:"Cancel")
         guard a.runModal() == .alertFirstButtonReturn,!terminateWhenStopped else{return}
         guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Unable to start the system PTY shell. No unrestricted fallback.";return}
-        pid=child;stopAt=nil;buffer.removeAll();dirty=true
-        let fd=master
-        let readSource=DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
-        readSource.setEventHandler{[weak self] in self?.readOutput(fd)}
-        readSource.setCancelHandler{_=Darwin.close(fd)}
-        source=readSource;readSource.resume()
+        pid=child;stopAt=nil;drainUntil=nil;buffer.removeAll();outputFilter=EscapeFilter();dirty=true
         status.stringValue="Running locally. Networking blocked; use typed commands only."
         refreshControls();window.makeFirstResponder(input)
     }
-    private func readOutput(_ fd:Int32){
-        guard master==fd else{return}
+    @discardableResult private func readOutput(_ fd:Int32)->Bool{
+        guard master==fd else{return false}
         var chunk=[UInt8](repeating:0,count:8192)
         let n=chunk.withUnsafeMutableBytes{Darwin.read(fd,$0.baseAddress!,8192)}
         if n>0{
-            buffer.append(contentsOf:chunk.prefix(n))
-            if buffer.count>outputLimit{buffer.removeFirst(buffer.count-outputLimit)}
-            dirty=true
+            let visible=outputFilter.strip(Data(chunk.prefix(n)))
+            if !visible.isEmpty{
+                buffer.append(visible)
+                if buffer.count>outputLimit{buffer.removeFirst(buffer.count-outputLimit)}
+                dirty=true
+            }
+            return true
         }else if n==0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR){closePTY()}
+        return false
     }
     private func closePTY(){
-        master = -1;source?.cancel();source=nil;refreshControls()
+        let fd=master;master = -1
+        if fd>=0{_=Darwin.close(fd)}
+        refreshControls()
     }
     private func writeBytes(_ data:Data){
         guard master>=0,pid>0,stopAt==nil else{return}
@@ -196,14 +207,21 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         status.stringValue="Stopping shell…";refreshControls()
     }
     private func tick(){
+        // At most 32 KiB per turn: let PTY backpressure throttle a noisy child
+        // instead of continuously dispatching read events on the UI thread.
+        for _ in 0..<4{if master<0 || !readOutput(master){break}}
         if dirty{dirty=false;output.string=displayText(buffer);output.scrollToEndOfDocument(nil)}
-        guard pid>0 else{return}
+        if pid==0{
+            if let until=drainUntil,master<0 || Date()>=until{drainUntil=nil;closePTY();status.stringValue="Shell stopped."}
+            return
+        }
         var state:Int32=0
         let result=waitpid(pid,&state,WNOHANG)
         if result==pid || result == -1 && errno==ECHILD{
-            if master>=0{readOutput(master)}
-            pid=0;stopAt=nil;closePTY();status.stringValue="Shell stopped.";refreshControls()
-            if terminateWhenStopped{finishTermination()}
+            pid=0;stopAt=nil
+            if terminateWhenStopped{finishTermination();return}
+            if master>=0{drainUntil=Date().addingTimeInterval(0.5);status.stringValue="Shell exited. Reading remaining output…"}else{status.stringValue="Shell stopped."}
+            refreshControls()
         }else if let began=stopAt{
             let age=Date().timeIntervalSince(began)
             if age>2{_=Darwin.kill(-pid,SIGKILL)}else if age>0.6{_=Darwin.kill(-pid,SIGTERM)}
@@ -231,12 +249,13 @@ private func ptySmoke(root:URL,cli:URL)->Bool {
     guard let child=spawnTerminal(cwd:root,root:root,cli:cli,master:&fd) else{return false}
     defer{Darwin.close(fd)}
     var bytes=Data(),sent=false,state:Int32=0
+    var filter=EscapeFilter()
     let deadline=Date().addingTimeInterval(8)
     let input=Data("printf 'PARADISE_PTY_SMOKE_%s\\n' OK; exit\n".utf8)
     func drain(){
         var chunk=[UInt8](repeating:0,count:4096)
         let count=chunk.withUnsafeMutableBytes{Darwin.read(fd,$0.baseAddress!,4096)}
-        if count>0{bytes.append(contentsOf:chunk.prefix(count));if bytes.count>outputLimit{bytes.removeFirst(bytes.count-outputLimit)}}
+        if count>0{bytes.append(filter.strip(Data(chunk.prefix(count))));if bytes.count>outputLimit{bytes.removeFirst(bytes.count-outputLimit)}}
     }
     while Date()<deadline{
         drain()
@@ -267,6 +286,10 @@ var args=Array(CommandLine.arguments.dropFirst())
 if args==["--self-test"]{
     let raw=Data("hello\u{1b}[31mworld\u{1b}[0m\u{1b}]52;c;secret\u{7}\r\nnext".utf8)
     guard displayText(raw)=="helloworld\nnext" else{exit(3)}
+    var stream=EscapeFilter()
+    let first=stream.strip(Data("before\u{1b}]52;c;se".utf8))
+    let second=stream.strip(Data("cret\u{1b}\\after".utf8))
+    guard displayText(first+second)=="beforeafter" else{exit(3)}
     print("PASS: terminal output strips control and clipboard escape sequences; no process started.")
     exit(0)
 }
