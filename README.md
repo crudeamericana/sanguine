@@ -5,7 +5,7 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-pre-mac-polish).
 
 ## Canvas · Community · Agent
 
@@ -20,6 +20,8 @@ The current cohesive design candidate gives these three areas a calm navigation 
 **Unified Community v1 candidate:** [one mixed feed, creator portfolios, typed Publish and optional local downloads/seeds](docs/unified-community-v1.md), portable layout and safe local profile media, independent [read-only v1 protocol](docs/open-paradise-protocol.md). 189/189 combined portable tests and 5/5 independent Python tests passed; native Step3/4 acceptance remains unexecuted; larger executable/3D runtime and live federation remain held.
 
 **Stage 5 hardening:** [final QA](docs/stage5-final-qa.md), 305/306 exact portable checks passed (sole Unix ACP fixture denied by runner before execution), Python 5/5, verified protocol/authority/file boundaries and private packaging. Final Apple Silicon [gate](https://github.com/crudeamericana/sanguine/actions/runs/52293299667) canceled before runner execution; native acceptance and private installer remain held pending confirmed supported Mac capacity.
+
+**Pre-Mac polish:** [actual experience and ecosystem review](docs/pre-mac-polish.md), chat-first Agent, contextual Community, human-readable Canvas/launcher, safe preference recovery and faster unchanged private reads. **309/309 selected portable tests + 5/5 Python passed**; one previously environment-denied Unix ACP fixture deliberately excluded and held for Mac. Current upstream Blood 0.0.25 researched; keep proven pin 0.0.23 until isolated migration proves compatible. No new dependencies or native claim.
 
 ## What you can build
 
@@ -41,7 +43,7 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 ## Verification status
 
-[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/cohesive-workspace.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the earlier integrated source, followed by focused cohesive and terminal checks. [Native acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52218033140) passed all ten steps on the exact corrected Apple Silicon candidate: seven Swift wrappers, native Blood canvas, mounted/relocated installer, actual PTY and reinstall persistence.
+[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-pre-mac-polish/docs/cohesive-workspace.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the earlier integrated source, followed by focused cohesive and terminal checks. [Native acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52218033140) passed all ten steps on the exact corrected Apple Silicon candidate: seven Swift wrappers, native Blood canvas, mounted/relocated installer, actual PTY and reinstall persistence.
 
 Portable checks previously passed: [unified workspace (137/137)](https://github.com/crudeamericana/sanguine/blob/standalone-unified-workspace/docs/standalone-unified-workspace.md), [design (10/10)](https://github.com/crudeamericana/sanguine/blob/standalone-polished-experience/docs/standalone-step2-polish.md), [AI connections (31/31)](https://github.com/crudeamericana/sanguine/blob/standalone-agent-connectivity/docs/standalone-step3-agents.md), eligible ChatGPT plan adapter (18/18; no real login exercised), [live widget refresh (16/16)](https://github.com/crudeamericana/sanguine/blob/standalone-live-widget-refresh/docs/standalone-live-widget-refresh.md), and [CLI (7/7)](https://github.com/crudeamericana/sanguine/blob/standalone-terminal-cli/docs/standalone-terminal-cli.md). These are separate historical suites, not a combined test total.
 
@@ -51,14 +53,14 @@ Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana
 
 ## Start here
 
-- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/AGENTS.md): development, permissions and agent onboarding.
-- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa/vendor/blood/0.0.23): official language guide and examples.
-- [Design system](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/design-system.md) · [Terminal and CLI](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/standalone-terminal-cli.md) · [Technical documentation](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa/docs).
+- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-pre-mac-polish/AGENTS.md): development, permissions and agent onboarding.
+- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-pre-mac-polish/vendor/blood/0.0.23): official language guide and examples.
+- [Design system](https://github.com/crudeamericana/sanguine/blob/standalone-pre-mac-polish/docs/design-system.md) · [Terminal and CLI](https://github.com/crudeamericana/sanguine/blob/standalone-pre-mac-polish/docs/standalone-terminal-cli.md) · [Technical documentation](https://github.com/crudeamericana/sanguine/tree/standalone-pre-mac-polish/docs).
 
 In an isolated development environment with Node 24:
 
 ```sh
-git clone --branch standalone-final-qa --single-branch https://github.com/crudeamericana/sanguine.git
+git clone --branch standalone-pre-mac-polish --single-branch https://github.com/crudeamericana/sanguine.git
 cd sanguine
 # Read AGENTS.md first.
 node tools/blood/verify-manual.mjs

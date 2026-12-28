@@ -18,3 +18,15 @@ Official [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 
 ## Acceptance
 Actual portable verification, separate exact native smoke staged for advanced controls, context selection, preference recovery and matching literal content. No native visual/compile claim until owner's supported Apple Silicon computer is connected. Run latest exact source, actual Mac native checks, all user entry points, actual native package size, owner-only atomic retention/digest before beta. No automatic setup, payment, release or peer onboarding.
+
+## Exact integrated result
+
+Product 9ce983893225d84d4ac01a5567156214c794923a, fresh checkout: 309/309 selected portable Node checks PASS. One previously environment-denied private Unix ACP fixture deliberately excluded with independently verified skip pattern; no new denied retry. Independent Python 5/5, Bash syntax, 23-file exact pinned Blood manual PASS. Source readback matches all specialist blobs (native cd0ba4c, launcher/Terminal 4f44e70, private collaboration optimization 40199b2) and the five Canvas/presentation source files. Native smoke additions staged; Blood compiler/Swift execution held until authorized Mac. No new dependency or package size claim.
+
+Measured private collaboration read optimization: persisted synthetic 64-room-message fixture, 100 unchanged refreshes, five trials; median 1,813.38 ms before → 0.135 ms after, exact displayed room JSON equality per trial. This only removes repeated authenticated history reconstruction and full snapshot clone for unchanged read views; live retention freshness/current authority are still checked, expiry/removal revalidates full replay and persists before commit, closed/poisoned store rejected. Not an overall app speed multiplier. Previous Stage5 60.46× signed replay and 15.8% AppStore workload proof remain exact separate benchmarks.
+
+## When the Mac is connected
+
+1. Confirm authorized Apple Silicon architecture, supported macOS, Xcode command-line tools, exact Node 24.24, free disk and reviewed FFmpeg; use isolated checkout of exact product source, no user data or provider login. Any necessary installs require appropriate authorization. Verify official pinned Blood .23 and Freenet hashes, matching offline manual.
+2. Execute actual private Unix ACP synthetic fixture on supported Mac, Swift wrapper typechecks, Blood check/lint/VM, native UI smoke, including Canvas damaged-layout fallback, normal shared layout selection and unchanged last-good content, Community contexts, explicit connection controls and timeout/cancellation. Repair only concrete diagnostics; no blind retries.
+3. Run installed package acceptance, relocation/reinstall and persistence; measure actual compressed and component size, verify private output closure and no bundled models. Use explicit canonical owner-only 0700 SANGUINE_PRIVATE_PACKAGE_DIR after all tests, retain exact mode0600 signed DMG and verify SHA256. No public artifacts or user-device install without consent. Deliver private tested installer, then owner beta, peers later.
