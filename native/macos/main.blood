@@ -111,7 +111,7 @@ pub fn apply(mut state: Layout, msg: Msg) {
     }
 }
 
-fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32, appearance: Appearance) {
+fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, detail: str, height: f32, appearance: Appearance) {
     let light = appearance is .Light
     let fill = if light { ui.Color.srgb(255u8,255u8,255u8,1.0) } else { ui.Color.srgb(33u8,28u8,33u8,1.0) }
     let ink = if light { ui.Color.srgb(33u8,22u8,26u8,1.0) } else { ui.Color.srgb(250u8,246u8,247u8,1.0) }
@@ -119,9 +119,11 @@ fn panel(mut v: ui.View<Msg>, key: str, title: str, value: str, width: f32, appe
     let surface = v.style(ui.Style { bg: .Some(fill), border: .Some(border), border_w: 1.0, radius: 12.0 })
     let head = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
     let body = v.style(ui.Style { color: .Some(ink) })
-    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(210.0), gap: 14.0, style: surface, pad: ui.Insets.all(18.0) }) { mut v =>
+    let soft = v.style(ui.Style { color: .Some(if light { ui.Color.srgb(111u8,92u8,98u8,1.0) } else { ui.Color.srgb(191u8,180u8,189u8,1.0) }) })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, min_h: height, gap: 8.0, style: surface, pad: ui.Insets.all(16.0) }) { mut v =>
         v.text("title", title, head)
         v.text("value", value, body)
+        if detail != "" { v.text("detail", detail, soft) }
     }
 }
 
@@ -130,32 +132,40 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
     let background = if light { ui.Color.srgb(255u8,248u8,248u8,1.0) } else { ui.Color.srgb(21u8,18u8,21u8,1.0) }
     let title = if light { ui.Color.srgb(140u8,29u8,44u8,1.0) } else { ui.Color.srgb(240u8,166u8,179u8,1.0) }
     let muted = if light { ui.Color.srgb(111u8,92u8,98u8,1.0) } else { ui.Color.srgb(191u8,180u8,189u8,1.0) }
-    let base = v.style(ui.Style { bg: .Some(background), pad: ui.Insets.all(24.0) })
-    let heading = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_SEMIBOLD), color: .Some(title) })
+    let base = v.style(ui.Style { bg: .Some(background), pad: ui.Insets.all(20.0) })
+    let heading = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD), color: .Some(title) })
     let secondary = v.style(ui.Style { color: .Some(muted) })
-    let width: f32 = if s.layout.expanded { 360.0 } else { 240.0 }
-    v.col("root", ui.Box { h: .Fill, gap: 18.0, style: base }) { mut v =>
-        v.text("heading", "PARADISE", heading)
-        v.text("subtitle", "written in blood.", secondary)
-        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("reorder", "Swap panels", .Reorder)
-            v.button("resize", if s.layout.expanded { "Compact widget" } else { "Expand widget" }, .Resize)
-            v.button("reset", "Reset layout", .Reset)
-            v.button("refresh", "Refresh now", .Refresh)
-            v.button("quit", "Save and close", .Quit)
+    let height: f32 = if s.layout.expanded { 208.0 } else { 136.0 }
+    let empty = s.widget_text == "Choose a starter template in Tools & catalog."
+    let widget_title = if empty { "Make this canvas yours" } else { "Your canvas" }
+    let widget_detail = if empty { "Open Tools for a starter template, or use AI chat to prepare a private draft." } else { "Approved local widget. Use Tools to select another reviewed creation." }
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: base }) { mut v =>
+        v.row("brand", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            v.text("heading", "PARADISE", heading)
+            v.text("subtitle", "written in blood.", secondary)
         }
-        v.row("canvas", ui.Box { gap: 16.0 }) { mut v =>
+        v.text("arrange-label", "Arrange your canvas", secondary)
+        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("reorder", "Reorder", .Reorder)
+            v.button("resize", if s.layout.expanded { "Compact" } else { "Expand" }, .Resize)
+            v.button("reset", "Reset", .Reset)
+            v.button("refresh", "Refresh", .Refresh)
+            v.button("quit", "Save & close", .Quit)
+        }
+        // Scrollable, width-filling workspace; expanding the widget grows its
+        // minimum height, rather than forcing content beyond the window width.
+        v.scroll("canvas", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
             if s.layout.swapped {
-                panel(mut v, "status", "Workspace", "Offline ready", 220.0, s.appearance)
-                panel(mut v, "widget", "Approved widget", s.widget_text, width, s.appearance)
+                panel(mut v, "status", "Local workspace", "Offline ready", "", 68.0, s.appearance)
+                panel(mut v, "widget", widget_title, s.widget_text, widget_detail, height, s.appearance)
             } else {
-                panel(mut v, "widget", "Approved widget", s.widget_text, width, s.appearance)
-                panel(mut v, "status", "Workspace", "Offline ready", 220.0, s.appearance)
+                panel(mut v, "widget", widget_title, s.widget_text, widget_detail, height, s.appearance)
+                panel(mut v, "status", "Local workspace", "Offline ready", "", 68.0, s.appearance)
             }
         }
-        v.row("live", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("live", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.button("listen", if s.live { "Pause live refresh" } else { "Enable live refresh" }, .ToggleLive)
-            v.text("live-state", if s.live { "Refresh interval: 1 second" } else { "Live refresh paused" }, secondary)
+            v.text("live-state", if s.live { "Updates every second" } else { "Manual refresh only" }, secondary)
         }
         v.text("note", s.refresh_status, secondary)
     }
