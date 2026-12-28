@@ -82,8 +82,8 @@ pub fn read_projection(path: str, limit: u64) -> Option<str> needs { std.sys.Fs 
     .Some(move text)
 }
 pub fn refresh_widget() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    if std.sys.Fs.exists("selected-widget.txt")? { return read_projection("selected-widget.txt",1024) }
-    if std.sys.Fs.exists("approved-widget.txt")? { return read_projection("approved-widget.txt",1024) }
+    if std.sys.Fs.exists("selected-widget.txt")? { return read_projection("selected-widget.txt",1024)? }
+    if std.sys.Fs.exists("approved-widget.txt")? { return read_projection("approved-widget.txt",1024)? }
     .Some("Choose a starter template in Tools & catalog.")
 }
 pub fn refresh_appearance() -> Option<Appearance> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -91,8 +91,8 @@ pub fn refresh_appearance() -> Option<Appearance> needs { std.sys.Fs } fails { s
     decode_appearance(text)
 }
 pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
-    let widget: Option<str> = try { refresh_widget()? } catch { _ => .None }
-    let appearance: Option<Appearance> = try { refresh_appearance()? } catch { _ => .None }
+    let widget: Option<str> = try { refresh_widget()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    let appearance: Option<Appearance> = try { refresh_appearance()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let has_widget = widget is .Some(_)
     let has_theme = appearance is .Some(_)
     if move widget is .Some(text) { state.widget_text = move text }

@@ -1,3 +1,3 @@
-# Native acceptance run
+# Native acceptance corrected source
 
-Exact product source: `15e1f6dc4b8f196650b9f985f999fb60f433434c` (standalone-integrated-qa). This branch selects one standard public ARM64 Mac native QA run on the reviewed candidate; only this evidence note differs. No artifact uploads, provider login, user data, or release. Stop if runner cancels before executing; no blind retry. Prior integrated portable run 52198471016 passed 232/232.
+Source exactly matches integrated corrected candidate `6e0364cc8b1aae000618928b0704ebe09207b3a8` except this evidence note. First native run 52202100778 failed Blood refresh check on missing propagation. Actual pinned Linux check, lint zero and 2/2 VM test passed after fix. One corrected standard free native job; no public artifacts or repeat of canceled runs.
