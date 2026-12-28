@@ -19,6 +19,8 @@ final class CompanionPetView:NSView {
             }
         }
     }
+    // One closed, renderer-neutral recipe for live and decorative presentation.
+    // The trusted Social host supplies effective earned assets; Agent exposes free presets only.
     private struct Appearance:Equatable {
         let fill:String,accessory:String,animation:String
         static let initial=Appearance(fill:"#8C1D2C",accessory:"none",animation:"still")
@@ -56,6 +58,14 @@ final class CompanionPetView:NSView {
             return Appearance(fill:fill,accessory:accessory,animation:animation)
         }
     }
+    static let freeColors=[("Sanguine","#8C1D2C"),("Rose","#C75B79"),("Ink","#365F86")]
+    static let freeAccessories=[("None","none"),("Bow","bow"),("Cap","cap")]
+    static let freeAnimations=[("Still","still"),("Blink","blink")]
+    static func freeRecipe(color:Int,accessory:Int,animation:Int)->[String:Any]{
+        func choice(_ list:[(String,String)],_ index:Int)->String{list.indices.contains(index) ? list[index].1 : list[0].1}
+        return ["petColor":["fill":choice(freeColors,color)],"accessory":["shape":choice(freeAccessories,accessory)],"animation":["kind":choice(freeAnimations,animation)]]
+    }
+    private var decorative=false
     private var state:State = .disconnected
     private var petAppearance=Appearance.initial
     private var reducedMotion=true
@@ -63,7 +73,7 @@ final class CompanionPetView:NSView {
     private var burstFrame=0
     private var observers:[NSObjectProtocol]=[]
     private var motionObserver:NSObjectProtocol?
-    private static let lastFrame=8 // one 400-ms burst at most; never continuous
+    private var lastFrame:Int{petAppearance.animation == "blink" ? 6 : 10} // one 180/300-ms burst, never continuous
     override var isFlipped:Bool{true}
     override var intrinsicContentSize:NSSize{NSSize(width:148,height:102)}
     override init(frame:NSRect){super.init(frame:frame);configure()}
@@ -79,37 +89,45 @@ final class CompanionPetView:NSView {
         if let token=motionObserver{NSWorkspace.shared.notificationCenter.removeObserver(token)}
     }
     @discardableResult func setState(_ state:String,cosmetics:[String:Any]=[:],reducedMotion:Bool=true)->Bool{
+        let wasDecorative=decorative;decorative=false;setAccessibilityLabel("Agent companion")
         guard let next=State(rawValue:state),let nextAppearance=Appearance.parse(cosmetics) else{
             stopBurst();self.state = .unknown;self.petAppearance = .initial;self.reducedMotion=true
             setAccessibilityValue(self.state.label);needsDisplay=true;return false
         }
-        let changed=self.state != next || petAppearance != nextAppearance || self.reducedMotion != reducedMotion
+        let changed=wasDecorative || self.state != next || petAppearance != nextAppearance || self.reducedMotion != reducedMotion
         guard changed else{return true} // repeated heartbeat cannot keep restarting motion
-        let transitioned=self.state != next
+        let transitioned = !wasDecorative && self.state != next
         stopBurst();self.state=next;petAppearance=nextAppearance;self.reducedMotion=reducedMotion
         setAccessibilityValue(next.label);needsDisplay=true
         // Only real working/done transitions may animate; idle, waits, hidden or static modes do not poll.
         if transitioned && (next == .working || next == .done) && canAnimate{beginBurst()}
         return true
     }
-    func clear(){stopBurst();state = .disconnected;petAppearance = .initial;reducedMotion=true;setAccessibilityValue(state.label);needsDisplay=true}
+    @discardableResult func setDecorativeAppearance(cosmetics:[String:Any])->Bool{
+        // Decorative profile previews are never an agent state source.
+        stopBurst();decorative=true;state = .idle;reducedMotion=true
+        setAccessibilityLabel("Companion appearance")
+        guard let appearance=Appearance.parse(cosmetics) else{petAppearance = .initial;setAccessibilityValue("Appearance unavailable");needsDisplay=true;return false}
+        petAppearance=appearance;setAccessibilityValue("Appearance preview, not live status");needsDisplay=true;return true
+    }
+    func clear(){stopBurst();decorative=false;state = .disconnected;petAppearance = .initial;reducedMotion=true;setAccessibilityLabel("Agent companion");setAccessibilityValue(state.label);needsDisplay=true}
     private var canAnimate:Bool{
-        guard !reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,!isHiddenOrHasHiddenAncestor,
+        guard !decorative,petAppearance.animation != "still",!reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,!isHiddenOrHasHiddenAncestor,
               let window=window,window.isVisible,!window.isMiniaturized,window.occlusionState.contains(.visible) else{return false}
-        return state == .working || (state == .done && petAppearance.animation != "still")
+        return state == .working || state == .done
     }
     private func stopBurst(){timer?.invalidate();timer=nil;burstFrame=0}
     private func stopIfUnavailable(){if !canAnimate{stopBurst();needsDisplay=true}}
     private func beginBurst(){
         guard canAnimate,timer==nil else{return}
-        let t=Timer(timeInterval:0.05,repeats:true){[weak self] _ in
+        let t=Timer(timeInterval:0.03,repeats:true){[weak self] _ in
             guard let self=self else{return}
             guard self.canAnimate else{self.stopBurst();self.needsDisplay=true;return}
             self.burstFrame += 1
-            if self.burstFrame>=Self.lastFrame{self.stopBurst()}
+            if self.burstFrame>=self.lastFrame{self.stopBurst()}
             self.needsDisplay=true
         }
-        t.tolerance=0.01;timer=t;RunLoop.main.add(t,forMode:.common)
+        t.tolerance=0.005;timer=t;RunLoop.main.add(t,forMode:.common)
     }
     override func viewDidMoveToWindow(){
         super.viewDidMoveToWindow()
@@ -140,7 +158,7 @@ final class CompanionPetView:NSView {
         let scale=min((bounds.width-8)/100,max(1,(bounds.height-labelHeight-4))/76)
         let w:CGFloat=100*scale,h:CGFloat=76*scale
         let origin=NSPoint(x:bounds.midX-w/2,y:bounds.minY+max(0,(bounds.height-labelHeight-h)/2))
-        let burst=timer==nil ? 0:sin(CGFloat(burstFrame)*CGFloat.pi/CGFloat(Self.lastFrame))*4
+        let burst=timer==nil ? 0:sin(CGFloat(burstFrame)*CGFloat.pi/CGFloat(lastFrame))*4
         let dy=petAppearance.animation=="bounce" ? -burst:0
         func p(_ x:CGFloat,_ y:CGFloat)->NSPoint{NSPoint(x:origin.x+x*scale,y:origin.y+(y+dy)*scale)}
         func rect(_ x:CGFloat,_ y:CGFloat,_ width:CGFloat,_ height:CGFloat)->NSRect{NSRect(origin:p(x,y),size:NSSize(width:width*scale,height:height*scale))}
@@ -161,7 +179,10 @@ final class CompanionPetView:NSView {
         body.curve(to:p(14,49),controlPoint1:p(30,73),controlPoint2:p(14,66))
         body.curve(to:p(50,6),controlPoint1:p(14,29),controlPoint2:p(41,20))
         body.close();fill.setFill();body.fill()
-        let blinking=petAppearance.animation=="blink" && timer != nil && (3...4).contains(burstFrame)
+        // Soft, clipped highlight drawn in the same vector space, no asset or shader.
+        NSGraphicsContext.saveGraphicsState();body.addClip()
+        oval(27,23,12,23,NSColor.white.withAlphaComponent(0.14));NSGraphicsContext.restoreGraphicsState()
+        let blinking=petAppearance.animation=="blink" && timer != nil && (2...3).contains(burstFrame)
         if blinking || state == .disconnected{
             line([p(31,43),p(39,43)],color:ink);line([p(61,43),p(69,43)],color:ink)
         }else{oval(32,39,6,9,ink);oval(62,39,6,9,ink)}
@@ -194,7 +215,7 @@ final class CompanionPetView:NSView {
         default:break
         }
         let style=NSMutableParagraphStyle();style.alignment = .center;style.lineBreakMode = .byTruncatingTail
-        (state.label as NSString).draw(in:NSRect(x:bounds.minX,y:bounds.maxY-labelHeight,width:bounds.width,height:labelHeight),withAttributes:[.font:NSFont.systemFont(ofSize:11,weight:.medium),.foregroundColor:NSColor.labelColor,.paragraphStyle:style])
+        ((decorative ? "Appearance preview" : state.label) as NSString).draw(in:NSRect(x:bounds.minX,y:bounds.maxY-labelHeight,width:bounds.width,height:labelHeight),withAttributes:[.font:NSFont.systemFont(ofSize:11,weight:.medium),.foregroundColor:NSColor.labelColor,.paragraphStyle:style])
     }
     // Native smoke helper staged for the actual AppKit build.
     static func selfTest()->Bool{
@@ -206,6 +227,11 @@ final class CompanionPetView:NSView {
         guard v.setState("working",cosmetics:good,reducedMotion:false),v.timer==nil,v.petAppearance.fill=="#C75B79" else{return false}
         guard !v.setState("working",cosmetics:["url":"file:///secret"]),v.state == .unknown,v.timer==nil else{return false}
         guard !v.setState("working",cosmetics:["animation":["kind":"bounce","durationMs":10000,"maxRepeats":1]]) else{return false}
-        v.clear();return v.state == .disconnected && v.petAppearance == .initial && v.timer==nil
+        guard v.setDecorativeAppearance(cosmetics:good),v.decorative,v.timer==nil,v.petAppearance.fill=="#C75B79",!v.canAnimate else{return false}
+        guard !v.setDecorativeAppearance(cosmetics:["status":"working"]),v.decorative,v.timer==nil else{return false}
+        let free=freeRecipe(color:Int.max,accessory:-1,animation:2)
+        guard Appearance.parse(free) == .initial else{return false}
+        guard v.setState("working",cosmetics:free,reducedMotion:false),!v.decorative,!v.canAnimate else{return false}
+        v.clear();return !v.decorative && v.state == .disconnected && v.petAppearance == .initial && v.timer==nil
     }
 }
