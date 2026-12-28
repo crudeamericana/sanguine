@@ -198,7 +198,25 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         status.stringValue=(r["text"] as? String) ?? "Local response"
         if let u=r["unlocked"] as? Bool{unlocked=u;if !u{clearPrivateViews();output.string="Workspace locked. Private views cleared.";refreshButtons();return}}
         if unlocked,let data=r["data"] as? [String:Any],applyIdentityStatus(data){return}
-        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{output.string=items.map{item in let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12));let release=item["release"] as? [String:Any];let kind=item["type"] as? String ?? "post";let likes=item["likes"] as? Int ?? 0;return author+" · "+kind+" · "+String(likes)+" likes"+"\n"+((item["text"] as? String) ?? (release?["title"] as? String) ?? "Shared reference")+"\n"+((item["id"] as? String) ?? "")}.joined(separator:"\n\n");if items.isEmpty{output.string="No posts yet. Write your first local post."};refreshButtons();return}
+        if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]] {
+            var rows: [String] = []
+            for item in items {
+                let profile = item["profile"] as? [String:Any]
+                let fallback = String((item["author"] as? String ?? "").prefix(12))
+                let author: String = profile?["name"] as? String ?? fallback
+                let release = item["release"] as? [String:Any]
+                let kind: String = item["type"] as? String ?? "post"
+                let likes: Int = item["likes"] as? Int ?? 0
+                let title: String = release?["title"] as? String ?? "Shared reference"
+                let body: String = item["text"] as? String ?? title
+                let id: String = item["id"] as? String ?? ""
+                let header = "\(author) · \(kind) · \(likes) likes"
+                rows.append([header,body,id].joined(separator:"\n"))
+            }
+            output.string = rows.isEmpty ? "No posts yet. Write your first local post." : rows.joined(separator:"\n\n")
+            refreshButtons()
+            return
+        }
         if let data=r["data"] as? [String:Any]{let cosmetics=(data["cosmetics"] as? [String:Any]) ?? (data["format"] as? String == "paradise.cosmetics.v1" ? data:nil);if let c=cosmetics{self.companionPreview.isHidden=(c["petHidden"] as? Bool) ?? false;let assets=c["assets"] as? [String:Any],color=(assets?["petColor"] as? [String:Any])?["fill"] as? String;let colors:[String:NSColor]=["#8C1D2C":NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1),"#C75B79":NSColor(srgbRed:0.78,green:0.36,blue:0.47,alpha:1),"#365F86":NSColor(srgbRed:0.21,green:0.37,blue:0.53,alpha:1),"#398054":NSColor(srgbRed:0.22,green:0.50,blue:0.33,alpha:1)];self.companionPreview.layer?.backgroundColor=(colors[color ?? ""] ?? colors["#8C1D2C"]!).cgColor}}
         var safe=r;for key in ["recovery","token","digest","passphrase","privateKey","stateKey"]{safe.removeValue(forKey:key)}
         if let data=try? JSONSerialization.data(withJSONObject:safe,options:[.prettyPrinted,.sortedKeys]),let s=String(data:data,encoding:.utf8){output.string=String(s.prefix(36000))}else{output.string=status.stringValue}
@@ -285,16 +303,36 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         mutate(["command":"seed","releaseId":releaseID.stringValue,"rightsConfirmed":true,"expiresAt":Int(Date().timeIntervalSince1970*1000)+3600000])
     }
     @objc func unseed(){mutate(["command":"unseed","releaseId":releaseID.stringValue])}
-    @objc func repoView(){call(["command":"repository","repo":repositoryID.stringValue]){r in
-        self.show(r)
+    @objc func repoView() {
+        let request: [String:Any] = ["command":"repository","repo":repositoryID.stringValue]
+        call(request) { response in self.renderRepository(response) }
+    }
+    private func renderRepository(_ r:[String:Any]) {
+        show(r)
         guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{return}
-        let drafts=data["drafts"] as? [[String:Any]] ?? [],releases=data["releases"] as? [[String:Any]] ?? []
-        self.IDs(self.draftID,drafts);self.IDs(self.releaseID,releases)
-        let name=data["name"] as? String ?? "Repository",summary=data["description"] as? String ?? ""
-        let draftRows=drafts.map{($0["title"] as? String ?? "Draft")+" · "+($0["id"] as? String ?? "")}
-        let releaseRows=releases.map{($0["title"] as? String ?? "Release")+" · "+($0["version"] as? String ?? "")+"\n"+($0["id"] as? String ?? "")}
-        self.output.string=name+"\n"+summary+"\n\nDRAFTS\n"+(draftRows.isEmpty ? "None" : draftRows.joined(separator:"\n"))+"\n\nRELEASES\n"+(releaseRows.isEmpty ? "None" : releaseRows.joined(separator:"\n\n"))
-    }}
+        let drafts: [[String:Any]] = data["drafts"] as? [[String:Any]] ?? []
+        let releases: [[String:Any]] = data["releases"] as? [[String:Any]] ?? []
+        IDs(draftID,drafts)
+        IDs(releaseID,releases)
+        let name: String = data["name"] as? String ?? "Repository"
+        let summary: String = data["description"] as? String ?? ""
+        var draftRows: [String] = []
+        for item in drafts {
+            let title: String = item["title"] as? String ?? "Draft"
+            let id: String = item["id"] as? String ?? ""
+            draftRows.append("\(title) · \(id)")
+        }
+        var releaseRows: [String] = []
+        for item in releases {
+            let title: String = item["title"] as? String ?? "Release"
+            let version: String = item["version"] as? String ?? ""
+            let id: String = item["id"] as? String ?? ""
+            releaseRows.append(["\(title) · \(version)",id].joined(separator:"\n"))
+        }
+        let draftText = draftRows.isEmpty ? "None" : draftRows.joined(separator:"\n")
+        let releaseText = releaseRows.isEmpty ? "None" : releaseRows.joined(separator:"\n\n")
+        output.string = [name,summary,"","DRAFTS",draftText,"","RELEASES",releaseText].joined(separator:"\n")
+    }
     @objc func publish(){mutate(["command":"publish","repo":repositoryID.stringValue,"draft":draftID.stringValue,"review":reviewID.stringValue,"approvalDigest":approvalDigest.stringValue,"visibility":"public","share":true])}
     @objc func roomCreate(){mutate(["command":"room-create","title":roomName.stringValue])}
     @objc func roomsRead(){call(["command":"rooms"]){r in

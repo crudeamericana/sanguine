@@ -1,3 +1,3 @@
-# Native acceptance corrected terminal typecheck
+# Corrected native Swift wrapper acceptance
 
-Actual Mac native canvas/refresh and pinned Freenet passed in run 52206603813, package terminal Swift compilation stopped at strdup type inference. Source exactly matches integrated candidate `f7d057b6e6b70b1fc12421d5c879ffc38d4effeb` except this evidence note. All Swift wrappers preflight before full native acceptance. One corrected standard public free run only; no artifacts or release.
+Source matches `8cc0042d89f75de819e801d92692eb83ff17ae4c` except this evidence note. Prior run 52209959848 demonstrated terminal typecheck fixed; phase3-tools initializer and social presentation inference failed. Both corrected with narrow behavior-preserving changes, 18 structural assertions and five separate display-format equivalence fixtures (JS, not native). One corrected standard free Mac run, no public artifacts or release.
