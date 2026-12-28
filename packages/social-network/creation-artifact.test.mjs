@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import fs from 'node:fs';import {deflateSync} from 'node:zlib';import os from 'node:os';import path from 'node:path';
 import {createPortableLayout} from '../app-framework/portable-layout.mjs';
-import {inspectCreation,validateCreationDescriptor,createCreationStore,previewCreationImage} from './creation-artifact.mjs';
+import {inspectCreation,validateCreationDescriptor,createCreationStore,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
 const opts={kind:'file',filename:'sample.txt',title:'Sample',description:'An original fixture',license:'CC0-1.0',rightsConfirmed:true};
 test('generic download-only file literal descriptor, rights and strict keys',()=>{
  const d=inspectCreation({...opts,bytes:'hello'});assert.equal(d.preview.kind,'download-only');assert.equal(d.size,5);
@@ -63,4 +63,15 @@ test('large RGBA preview downscales with alpha intact to at most 128x128',()=>{
  const bytes=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);
  const descriptor=inspectCreation({...opts,kind:'image',filename:'large.png',bytes}),p=previewCreationImage({descriptor,bytes});
  assert.equal(p.width,128);assert.equal(p.height,96);const rgba=Buffer.from(p.rgbaBase64,'base64');assert.equal(rgba.length,128*96*4);assert.deepEqual([...rgba.subarray(0,8)],[0,0,17,123,2,0,17,123]);
+});
+
+test('only canonical owner-approved PCM WAV silence; no metadata, unsafe rates, excess or tampering',()=>{
+ function wav(frames=100,rate=22050,c=1){const b=Buffer.alloc(44+frames*c*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(c,22);b.writeUInt32LE(rate,24);b.writeUInt32LE(rate*c*2,28);b.writeUInt16LE(c*2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);return b}
+ const opts2={...opts,kind:'audio',filename:'silence.wav'},bytes=wav(),descriptor=inspectCreation({...opts2,bytes});
+ assert.deepEqual(descriptor.preview,{kind:'audio-held',channels:1,sampleRate:22050,frames:100});
+ const sanitized=previewCreationAudio({descriptor,bytes});assert.deepEqual(sanitized,bytes);sanitized[44]=1;assert.equal(bytes[44],0);
+ assert.throws(()=>previewCreationAudio({descriptor,bytes:sanitized}),/exact/);
+ for(const b of [wav(100,8000),wav(100,22050,3),wav(22050*30+1),Buffer.concat([bytes,Buffer.from('metadata')]),bytes.subarray(0,-1)])assert.throws(()=>inspectCreation({...opts2,bytes:b}));
+ const bad=Buffer.from(bytes);bad.writeUInt16LE(24,34);assert.throws(()=>inspectCreation({...opts2,bytes:bad}));
+ assert.throws(()=>inspectCreation({...opts2,bytes,rightsConfirmed:false}));
 });
