@@ -44,7 +44,7 @@ test('portable layout is actual literal preview, download and reviewed use/remix
 test('protocol negotiation and scope cannot read private roots or invoke mutation',async t=>{
  const f=await fixture(t),s=f.s;const p=await s.perform({kind:'protocol-hello',versions:[1]});assert.deepEqual(p.protocol.capabilities,['community.read']);
  const q=(id,method,params)=>s.perform({format:'paradise.local.v1',version:1,id,method,params});
- assert.equal((await q(1,'community.feed',{})).ok,true);assert.equal((await q(1,'community.feed',{})).error.code,'invalid-request');
+ assert.equal((await q(1,'community.feed',{})).ok,true);assert.equal((await s.perform({kind:'protocol-hello',versions:[1]})).ok,false);assert.equal((await q(1,'community.feed',{})).error.code,'invalid-request');
  assert.equal((await q(2,'creation.confirm',{})).error.code,'scope-denied');assert.equal((await q(3,'community.feed',{actor:f.actor})).error.code,'scope-denied');
  await ok(s,{command:'lock'});assert.equal((await q(4,'community.feed',{})).ok,false);
 });
