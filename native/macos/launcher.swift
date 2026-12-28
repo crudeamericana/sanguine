@@ -2,6 +2,15 @@ import AppKit
 import Foundation
 import Darwin
 
+private func canonicalPath(_ path:String)->String? {
+    guard path.hasPrefix("/") else{return nil}
+    return path.withCString { value in
+        guard let resolved=realpath(value,nil) else{return nil}
+        defer{free(resolved)}
+        return String(cString:resolved)
+    }
+}
+
 enum LauncherArea:Int {case workspace=0,agent=1,community=2}
 final class Launcher:NSObject,NSWindowDelegate {
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
@@ -151,8 +160,9 @@ final class Launcher:NSObject,NSWindowDelegate {
             let p=process(executable,args,cwd:cwd)
             if let terminalRoot=terminalRoot{
                 var env=p.environment ?? [:]
-                env["HOME"]=terminalRoot.path
-                env["PARADISE_HOME"]=root.resolvingSymlinksInPath().path
+                guard let terminalPath=canonicalPath(terminalRoot.path) else{throw NSError(domain:"Sanguine",code:1)}
+                env["HOME"]=terminalPath
+                env["PARADISE_HOME"]=(terminalPath as NSString).deletingLastPathComponent
                 p.environment=env
             }
             try p.run();children[id]=p;status.stringValue="Opened "+id
@@ -161,23 +171,27 @@ final class Launcher:NSObject,NSWindowDelegate {
     }
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
     @objc func openTerminal(){
-        // The sole launch route is an explicit local button, with a fixed packaged executable.
-        // The terminal window starts stopped; it is not an agent shell or an OS sandbox.
+        // Only the human-operated local terminal, fixed packaged executable.
         let fm=FileManager.default
-        let d=root.resolvingSymlinksInPath().appendingPathComponent("terminal",isDirectory:true).standardizedFileURL
-        let executable=resources.resolvingSymlinksInPath().appendingPathComponent("bin/sanguine-terminal").standardizedFileURL
-        let cli=resources.resolvingSymlinksInPath().appendingPathComponent("bin/paradise").standardizedFileURL
+        guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{status.stringValue="Sanguine Terminal unavailable";return}
+        let terminalPath=ownerPath+"/terminal", executablePath=resourcePath+"/bin/sanguine-terminal", cliPath=resourcePath+"/bin/paradise"
+        let d=URL(fileURLWithPath:terminalPath,isDirectory:true)
+        let executable=URL(fileURLWithPath:executablePath)
         do{
-            guard d.resolvingSymlinksInPath().path==d.path,
-                  [executable,cli].allSatisfy({url in
-                      guard url.resolvingSymlinksInPath().path==url.path,
-                            let attrs=try? fm.attributesOfItem(atPath:url.path) else{return false}
-                      return attrs[.type] as? FileAttributeType == .typeRegular && fm.isExecutableFile(atPath:url.path)
-                  }) else{throw NSError(domain:"Sanguine",code:1)}
+            // Reject an existing symlink before calling privateDir (which sets
+            // owner-only mode). A missing directory may be created normally.
+            var st=stat()
+            if lstat(terminalPath,&st)==0 {
+                guard (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR),canonicalPath(terminalPath)==terminalPath else{throw NSError(domain:"Sanguine",code:1)}
+            }else if errno != ENOENT {throw NSError(domain:"Sanguine",code:1)}
+            guard [executablePath,cliPath].allSatisfy({path in
+                guard canonicalPath(path)==path,
+                      let attrs=try? fm.attributesOfItem(atPath:path) else{return false}
+                return attrs[.type] as? FileAttributeType == .typeRegular && fm.isExecutableFile(atPath:path)
+            }) else{throw NSError(domain:"Sanguine",code:1)}
             try privateDir(d)
-            guard d.resolvingSymlinksInPath().path==d.path else{throw NSError(domain:"Sanguine",code:1)}
-            // child() supplies only the existing minimal environment, never inherited account tokens.
-            child("Sanguine Terminal",executable,[d.path,cli.path],cwd:d,terminalRoot:d)
+            guard canonicalPath(d.path)==terminalPath else{throw NSError(domain:"Sanguine",code:1)}
+            child("Sanguine Terminal",executable,[terminalPath,cliPath],cwd:d,terminalRoot:d)
         }catch{status.stringValue="Sanguine Terminal unavailable"}
     }
     @objc func installSample(){
@@ -291,13 +305,21 @@ if smoke{
     l.startCanvas.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
     guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
     l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
-    let terminalRoot=root.resolvingSymlinksInPath().appendingPathComponent("terminal",isDirectory:true).standardizedFileURL
-    let terminalCLI=resources.resolvingSymlinksInPath().appendingPathComponent("bin/paradise").standardizedFileURL
-    guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalRoot.path,terminalCLI.path],
-          terminalProcess.currentDirectoryURL?.path==terminalRoot.path,
-          terminalProcess.environment?["HOME"]==terminalRoot.path,
-          terminalProcess.environment?["PARADISE_HOME"]==root.resolvingSymlinksInPath().path,
+    guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{exit(38)}
+    let terminalPath=ownerPath+"/terminal",cliPath=resourcePath+"/bin/paradise"
+    let terminalRoot=URL(fileURLWithPath:terminalPath,isDirectory:true)
+    guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalPath,cliPath],
+          terminalProcess.currentDirectoryURL.flatMap({canonicalPath($0.path)})==terminalPath,
+          terminalProcess.environment?["HOME"]==terminalPath,
+          terminalProcess.environment?["PARADISE_HOME"]==ownerPath,
           Set(terminalProcess.environment?.keys.map{$0} ?? [])==Set(["PATH","HOME","BLOOD_OFFLINE","BLOOD_TOOLCHAIN_AUTO","PYTHONNOUSERSITE","PARADISE_HOME"]),
           l.children["local node settings"]==nil else{exit(38)}
+    // Verify the same packaged terminal actually creates its stopped native window,
+    // not merely that Process.isRunning was true before startup guards executed.
+    guard let terminalExecutable=terminalProcess.executableURL else{exit(47)}
+    let probe=l.process(terminalExecutable,["--window-smoke",terminalPath,cliPath],cwd:terminalRoot)
+    probe.standardError=FileHandle.standardError;probe.standardOutput=FileHandle.standardOutput
+    do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
+    guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
     print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, no implicit terminal or local-node start.")
 }else{app.run()}

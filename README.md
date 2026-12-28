@@ -9,7 +9,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). Native visual acceptance of this redesigned candidate is pending.
+The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). Combined Apple Silicon run verified redesigned canvas and installed navigation through terminal filter; full PTY/install acceptance is still pending. Measured signed DMG: 235 MB.
 
 ## What you can build
 

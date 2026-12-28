@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,symlinkSync,realpathSync,chmodSync,lstatSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -28,5 +29,25 @@ test('installed terminal smoke receives the same canonical resource root as laun
  const terminal=readFileSync(join(root,'native/macos/terminal.swift'),'utf8');
  assert.match(script,/R="\$\(cd "\$INST\/Contents\/Resources" && pwd -P\)"/);
  assert.match(script,/--pty-smoke "\$STATE\/terminal" "\$R\/bin\/paradise"/);
- assert.match(terminal,/cli\.deletingLastPathComponent\(\)\.path==bin\.path/);
+ assert.match(terminal,/\(cliPath as NSString\)\.deletingLastPathComponent==binPath/);
+});
+
+test('POSIX path normalization model and staged installed terminal smoke keep strict authority',()=>{
+ const launcher=readFileSync(join(root,'native/macos/launcher.swift'),'utf8'),terminal=readFileSync(join(root,'native/macos/terminal.swift'),'utf8'),script=readFileSync(join(root,'native/macos/prove-beta.sh'),'utf8');
+ for(const source of [launcher,terminal])assert.match(source,/realpath\(value,nil\)/);
+ assert.match(terminal,/canonicalPath\(path\)==path/);assert.match(terminal,/st\.st_uid != getuid\(\)/);assert.match(terminal,/st\.st_mode & 0o777\) != 0o700/);
+ assert.match(terminal,/cliPath==args\[1\]/);assert.match(terminal,/refusePreflight\("cli-sibling"\)/);
+ assert.match(launcher,/\(st\.st_mode & mode_t\(S_IFMT\)\)==mode_t\(S_IFDIR\)/);
+ assert.match(launcher,/--window-smoke/);assert.match(terminal,/panel\.window\.isVisible,panel\.shellStopped/);
+ for(const stage of ['owner-terminal-directory','cli-path-canonical','cli-sibling'])assert.ok(script.includes('expect_terminal_refusal '+stage));
+ const fixture=mkdtempSync(join(tmpdir(),'paradise-terminal-path-'));try{
+  const parent=realpathSync.native(fixture),owner=join(parent,'terminal'),alias=join(parent,'alias');
+  mkdirSync(owner,{mode:0o700});symlinkSync(owner,alias);
+  assert.equal(realpathSync.native(owner),owner);assert.notEqual(realpathSync.native(alias),alias);assert.equal(lstatSync(alias).isSymbolicLink(),true);
+  chmodSync(owner,0o755);assert.notEqual(lstatSync(owner).mode&0o777,0o700);chmodSync(owner,0o700);
+  assert.equal(lstatSync(owner).mode&0o777,0o700);
+  const bin=join(parent,'bin'),other=join(parent,'other');mkdirSync(bin,{mode:0o700});mkdirSync(other,{mode:0o700});
+  const cli=join(bin,'paradise'),wrong=join(other,'paradise');writeFileSync(cli,'fixture',{mode:0o700});writeFileSync(wrong,'fixture',{mode:0o700});
+  assert.equal(dirname(realpathSync.native(cli)),bin);assert.notEqual(dirname(realpathSync.native(wrong)),bin);
+ }finally{rmSync(fixture,{recursive:true,force:true})}
 });
