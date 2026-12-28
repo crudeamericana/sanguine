@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+import fs from 'node:fs';import {deflateSync} from 'node:zlib';import os from 'node:os';import path from 'node:path';
 import {createPortableLayout} from '../app-framework/portable-layout.mjs';
-import {inspectCreation,validateCreationDescriptor,createCreationStore} from './creation-artifact.mjs';
+import {inspectCreation,validateCreationDescriptor,createCreationStore,previewCreationImage} from './creation-artifact.mjs';
 const opts={kind:'file',filename:'sample.txt',title:'Sample',description:'An original fixture',license:'CC0-1.0',rightsConfirmed:true};
 test('generic download-only file literal descriptor, rights and strict keys',()=>{
  const d=inspectCreation({...opts,bytes:'hello'});assert.equal(d.preview.kind,'download-only');assert.equal(d.size,5);
@@ -40,4 +40,27 @@ test('video metadata bounded, held; fake structure only and no decode',()=>{
  assert.deepEqual(d.preview,{kind:'video-held',container:'mp4'});assert.equal(d.version,'2.1.0');
  assert.throws(()=>inspectCreation({...opts,kind:'video',filename:'movie.mp4',bytes:bytes.subarray(0,-1)}));
  assert.throws(()=>validateCreationDescriptor({...d,version:'latest'}));
+});
+
+test('explicit PNG decoding uses exact digest, all filters and bounded RGBA',()=>{
+ const h=Buffer.alloc(13);h.writeUInt32BE(2);h.writeUInt32BE(5,4);h[8]=8;h[9]=2;
+ // Every row encodes the same RGB values with different PNG filter predictors.
+ const rows=Buffer.from([0,10,20,30,40,50,60,1,10,20,30,30,30,30,2,0,0,0,0,0,0,3,5,10,15,15,15,15,4,0,0,0,0,0,0]);
+ const wrap=compressed=>Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',compressed),chunk('IEND',Buffer.alloc(0))]);
+ const opts2={...opts,kind:'image',filename:'fixture.png'};
+ const bytes=wrap(deflateSync(rows)),descriptor=inspectCreation({...opts2,bytes});
+ const preview=previewCreationImage({descriptor,bytes});assert.equal(preview.width,2);assert.equal(preview.height,5);
+ assert.deepEqual(Buffer.from(preview.rgbaBase64,'base64'),Buffer.from(Array(5).fill([10,20,30,255,40,50,60,255]).flat()));
+ assert.throws(()=>previewCreationImage({descriptor,bytes:wrap(deflateSync(Buffer.alloc(100000)))}),/exact/);
+ for(const b of [wrap(deflateSync(Buffer.alloc(100000))),wrap(deflateSync(rows.subarray(0,-1))),wrap(Buffer.concat([deflateSync(rows),Buffer.from('extra')])),wrap(deflateSync(Buffer.from([5,...rows.subarray(1)])))]){
+  const d=inspectCreation({...opts2,bytes:b});assert.throws(()=>previewCreationImage({descriptor:d,bytes:b}),/PNG/);
+ }
+});
+
+test('large RGBA preview downscales with alpha intact to at most 128x128',()=>{
+ const width=256,height=192,h=Buffer.alloc(13);h.writeUInt32BE(width);h.writeUInt32BE(height,4);h[8]=8;h[9]=6;
+ const rows=Buffer.alloc((1+4*width)*height);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const at=y*(1+4*width)+1+4*x;rows.set([x,y,17,123],at)}
+ const bytes=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);
+ const descriptor=inspectCreation({...opts,kind:'image',filename:'large.png',bytes}),p=previewCreationImage({descriptor,bytes});
+ assert.equal(p.width,128);assert.equal(p.height,96);const rgba=Buffer.from(p.rgbaBase64,'base64');assert.equal(rgba.length,128*96*4);assert.deepEqual([...rgba.subarray(0,8)],[0,0,17,123,2,0,17,123]);
 });
