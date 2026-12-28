@@ -215,7 +215,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
     let petView=CompanionPetView(frame:.zero)
     let petReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
-    let petColor=NSPopUpButton(),petAccessory=NSPopUpButton()
+    let petColor=NSPopUpButton(),petAccessory=NSPopUpButton(),petAnimation=NSPopUpButton()
     let petHide=NSButton(title:"Hide companion",target:nil,action:nil)
     private var lastHeartbeat:AgentHeartbeat?
     private var heartbeatState="disconnected",heartbeatTransient:String?
@@ -288,13 +288,15 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         petStatus.font = .systemFont(ofSize:13,weight:.semibold);petStatus.setAccessibilityLabel("Agent activity status")
         petStatus.widthAnchor.constraint(equalToConstant:260).isActive=true
         petReduced.state = .on;petReduced.target=self;petReduced.action=#selector(updatePetAppearance)
-        petColor.addItems(withTitles:["Sanguine","Rose","Ink"]);petColor.target=self;petColor.action=#selector(updatePetAppearance)
-        petAccessory.addItems(withTitles:["None","Bow","Cap"]);petAccessory.target=self;petAccessory.action=#selector(updatePetAppearance)
-        petColor.setAccessibilityLabel("Companion color");petAccessory.setAccessibilityLabel("Companion accessory")
+        petColor.addItems(withTitles:CompanionPetView.freeColors.map{$0.0});petColor.target=self;petColor.action=#selector(updatePetAppearance)
+        petAccessory.addItems(withTitles:CompanionPetView.freeAccessories.map{$0.0});petAccessory.target=self;petAccessory.action=#selector(updatePetAppearance)
+        petAnimation.addItems(withTitles:CompanionPetView.freeAnimations.map{$0.0});petAnimation.target=self;petAnimation.action=#selector(updatePetAppearance)
+        petColor.setAccessibilityLabel("Companion color");petAccessory.setAccessibilityLabel("Companion accessory");petAnimation.setAccessibilityLabel("Companion animation");petReduced.setAccessibilityLabel("Reduce companion motion")
         petHide.target=self;petHide.action=#selector(hidePet)
         let colors=NSStackView(views:[NSTextField(labelWithString:"Color"),petColor,NSTextField(labelWithString:"Accessory"),petAccessory])
         colors.orientation = .horizontal;colors.spacing=6
-        let ps=NSStackView(views:[petView,petStatus,petChat,colors,petReduced,petPin,petHide])
+        let motion=NSStackView(views:[NSTextField(labelWithString:"Animation"),petAnimation,petReduced]);motion.orientation = .horizontal;motion.spacing=6
+        let ps=NSStackView(views:[petView,petStatus,petChat,colors,motion,petPin,petHide])
         ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=7;ps.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);pet.contentView=ps
         petChat.setAccessibilityLabel("Talk to your agent")
         bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.agentTransportLost()}}
@@ -326,10 +328,8 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             "idle":"Agent selected · idle","working":"Request sent · awaiting reply","waiting-approval":"Waiting for your approval",
             "done":"Last request completed","failed":"Last request failed","unknown":"Status unknown · no progress reported"]
         petStatus.stringValue=labels[state] ?? labels["unknown"]!
-        let colors=["#8C1D2C","#C75B79","#365F86"],shapes=["none","bow","cap"]
-        let color=colors[max(0,min(colors.count-1,petColor.indexOfSelectedItem))]
-        let shape=shapes[max(0,min(shapes.count-1,petAccessory.indexOfSelectedItem))]
-        let cosmetics:[String:Any]=["petColor":["fill":color],"accessory":["shape":shape],"animation":["kind":petReduced.state == .on ? "still":"blink"]]
+        let cosmetics=CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
+        petAnimation.isEnabled = petReduced.state != .on
         _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
     }
     @objc func updatePetAppearance(){refreshHeartbeatAppearance()}
