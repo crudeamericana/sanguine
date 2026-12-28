@@ -69,4 +69,5 @@ test('companion renderer is shared by fixed native entry points; trusted heartbe
  assert.match(check,/check companion\.swift.*companion-pet-view\.swift/);
  assert.match(comp,/heartbeatTimer=Timer.scheduledTimer\(withTimeInterval:30,repeats:false/);
  assert.doesNotMatch(script,/dropet|steam-sdk|blood-cages/);
+ const renderer=readFileSync(join(root,'native/macos/companion-pet-view.swift'),'utf8');assert.match(renderer,/private var petAppearance=Appearance\.initial/);assert.doesNotMatch(renderer,/\bvar appearance\s*=/);
 });
