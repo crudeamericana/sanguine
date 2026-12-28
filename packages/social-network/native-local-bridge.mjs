@@ -4,6 +4,9 @@ import {openVault,recoverVault} from './vault.mjs';
 import {openPrivateState} from './private-state.mjs';
 import {createLocalSocialHost} from './local-social-host.mjs';
 import {createReviewSessionHost} from './review-session-host.mjs';
+import {createCreationStore} from './creation-artifact.mjs';
+import {canonical} from './core.mjs';
+import {createProtocolEndpoint} from './protocol-endpoint.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {lstat,realpath,mkdir} from 'node:fs/promises';
 import {join,isAbsolute,dirname} from 'node:path';
@@ -29,16 +32,17 @@ export async function resolveWorkspaceAppStore(root,sharedRoot=null){
  return sharedRoot;
 }
 export async function createNativeLocalService(root,sharedRoot=null){
- await privateRoot(root);const appRoot=await resolveWorkspaceAppStore(root,sharedRoot),vaultRoot=await ensureChild(root,'vault'),stateRoot=await ensureChild(root,'social-state');
- let vault=null,privateState=null,host=null,queue=Promise.resolve();
- async function lock(){try{await host?.close?.()}finally{host=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
+ await privateRoot(root);const appRoot=await resolveWorkspaceAppStore(root,sharedRoot),vaultRoot=await ensureChild(root,'vault'),stateRoot=await ensureChild(root,'social-state'),creationRoot=await ensureChild(root,'creations'),exportRoot=await ensureChild(root,'creation-exports');
+ let vault=null,privateState=null,host=null,endpoint=null,queue=Promise.resolve();
+ async function lock(){try{await host?.close?.()}finally{host=null;endpoint=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
  async function unlock(passphrase,create){
   if(host)throw Error('Lock the current workspace first');
-  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=createReviewSessionHost({vault,host:await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot)})});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
+  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=createReviewSessionHost({vault,host:await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot),creationStore:createCreationStore(creationRoot),exportRoot})});endpoint=createProtocolEndpoint({host,authorizedScopes:['community.read']});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
   catch(e){await lock().catch(()=>{});throw Error('Unable to open local workspace. Check passphrase and private storage.')}
   finally{key?.fill(0);pass?.fill(0)}
  }
  async function command(input){
+  if(input?.kind==='protocol-hello'||input?.format==='paradise.local.v1'){if(!endpoint)throw Error('Unlock and select local identity first');return endpoint.perform(input)}
   if(!input||typeof input.command!=='string')throw Error('Local command required');
   switch(input.command){
    case 'status':exact(input,['command']);return host?{...await host.perform(input),unlocked:true}:ok('Local workspace locked',{unlocked:false});
@@ -53,6 +57,6 @@ export async function createNativeLocalService(root,sharedRoot=null){
  return Object.freeze({perform,close:async()=>{await queue;await lock()}});
 }
 async function main(){const root=process.argv[2];if(![3,4].includes(process.argv.length))throw Error('Trusted local root required');const service=await createNativeLocalService(root,process.argv[3]??null);try{
- for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){if(Buffer.byteLength(line)>LIMIT)break;let reply;try{reply=await service.perform(JSON.parse(line));let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
+ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){if(Buffer.byteLength(line)>LIMIT)break;let reply;try{const input=JSON.parse(line);if((input?.kind==='protocol-hello'||input?.format==='paradise.local.v1')&&canonical(input)!==line)throw Error('Noncanonical protocol frame');reply=await service.perform(input);let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
  }finally{await service.close()}}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{process.exitCode=1});
