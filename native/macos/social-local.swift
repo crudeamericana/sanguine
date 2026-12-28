@@ -1,14 +1,17 @@
 import AppKit
 import Foundation
+import Darwin
 
 // Trusted local native panel. The fixed child is not a web server or a fixture.
 // Passphrases travel only in the private stdin pipe, never argv, env, output or logs.
 final class LocalSocialBridge {
+    let rootPath:String
     private let process=Process(), input=Pipe(), output=Pipe()
     private let worker=DispatchQueue(label:"paradise.local.social.pipe")
     private var buffer=Data()
     private var closed=false
     init(node:String,script:String,root:String,appStoreRoot:String?=nil)throws{
+        self.rootPath=root
         process.executableURL=URL(fileURLWithPath:node)
         process.arguments=[script,root]+(appStoreRoot.map{[$0]} ?? []);process.currentDirectoryURL=URL(fileURLWithPath:root)
         process.environment=["PATH":"/usr/bin:/bin","HOME":root,"BLOOD_OFFLINE":"1","BLOOD_TOOLCHAIN_AUTO":"0"]
@@ -71,6 +74,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     let actor=NSComboBox()
     let message=NSTextField(),feedQuery=NSTextField(),postID=NSComboBox(),replyText=NSTextField()
     let feedMode=NSPopUpButton()
+    let communityRows=NSStackView(),communityContext=NSStackView()
+    let communitySelectionLabel=NSTextField(wrappingLabelWithString:"Select a post to see its creator and available actions.")
+    let communityPortfolio=NSPopUpButton()
+    private let communityNext=NSButton(title:"Next page",target:nil,action:nil)
+    private var communityCards:[[String:Any]]=[],communityWorks:[[String:Any]]=[]
+    private var communitySelected:[String:Any]?,communityCreation:[String:Any]?
+    private var communityCursor:[String:Any]?,communityMode="",communityQuery=""
+    private var communityPostActions:[NSButton]=[],communityCreatorActions:[NSButton]=[],communityCreationActions:[NSButton]=[]
+    private var communityPortfolioOpen:NSButton?,communityUse:NSButton?,communityRemix:NSButton?,communityDownload:NSButton?,communityReveal:NSButton?,communityLike:NSButton?,communityPortfolioMore:NSButton?
+    private var communityPortfolioCursor:[String:Any]?,communityPortfolioActor:String?
+    private var communityAvailable:Bool?,communityExportPath:String?,communityRemixSource:String?
     let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSComboBox(),draftID=NSComboBox(),reviewID=NSTextField(),approvalDigest=NSTextField()
     let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewNotice=NSTextField(),reviewAttribution=NSTextField(),reviewDigest=NSTextField()
     private var outgoingReviewDigest:String?,encryptedReviewDigest:String?
@@ -103,7 +117,36 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
             preview.setAccessibilityLabel("Local cosmetic companion appearance preview");preview.isHidden=true
         }
         livingCompanionDetails.isHidden=true;livingAchievementDetails.isHidden=true
-        let home=stack([label("Your feed · local posts and deliberately published creations"),row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),message,button("Post…",#selector(post)),label("Select a post to interact with it."),postID,rowButtons([button("Like…",#selector(like)),button("Unlike…",#selector(unlike)),button("Repost…",#selector(repost)),button("Read replies",#selector(thread))]),replyText,button("Reply…",#selector(replyPost))])
+        communityRows.orientation = .vertical;communityRows.alignment = .leading;communityRows.spacing=10
+        communityContext.orientation = .vertical;communityContext.alignment = .leading;communityContext.spacing=8
+        communitySelectionLabel.font = .systemFont(ofSize:13,weight:.semibold)
+        communityPortfolio.setAccessibilityLabel("Creator portfolio work")
+        let likeButton=button("Like…",#selector(toggleCommunityLike)),repostButton=button("Repost…",#selector(repost)),repliesButton=button("Read replies",#selector(thread)),replyButton=button("Reply…",#selector(replyPost))
+        communityPostActions=[likeButton,repostButton,repliesButton,replyButton];communityLike=likeButton
+        let creatorButton=button("Creator portfolio",#selector(viewCommunityCreator))
+        communityCreatorActions=[creatorButton]
+        let openWork=button("Open portfolio work",#selector(openCommunityPortfolioWork));communityPortfolioOpen=openWork
+        let moreWork=button("More creator work",#selector(nextCommunityPortfolioPage));communityPortfolioMore=moreWork
+        let detailButton=button("Creation details",#selector(viewCommunityCreation))
+        let previewButton=button("Preview",#selector(previewCommunityCreation))
+        let useButton=button("Use…",#selector(useCommunityCreation))
+        let remixButton=button("Remix…",#selector(remixCommunityCreation))
+        let downloadButton=button("Download…",#selector(downloadCommunityCreation))
+        let seedButton=button("Keep local copy…",#selector(seedCommunityCreation))
+        let unseedButton=button("Stop retention…",#selector(unseedCommunityCreation))
+        communityCreationActions=[detailButton,previewButton,useButton,remixButton,downloadButton,seedButton,unseedButton]
+        communityUse=useButton;communityRemix=remixButton;communityDownload=downloadButton
+        let revealButton=button("Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
+        let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
+            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
+            rowButtons([seedButton,unseedButton,revealButton]),label("Download saves a file once. Keeping a local copy is separate, voluntary retention, not a live peer count.")]
+        for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
+        communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
+        communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
+        let homeViews:[NSView]=[section("Community"),label("A single local feed of people, agents and deliberately published work. No raw project activity floods the feed."),
+            row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),section("Create"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
+            communityContext,section("Posts"),communityRows,communityNext]
+        let home=stack(homeViews)
         livingTitle.placeholderString="Profile canvas title"
         livingSignature.placeholderString="Short literal signature"
         livingOtherActor.placeholderString="Public profile key fingerprint"
@@ -168,7 +211,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);b.setAccessibilityLabel(title);if protected{mutators.append(b)};return b}
     func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=10;control.setAccessibilityLabel(title);return s}
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
-    func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=10;s.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-28).isActive=true};for view in views{if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true;if let name=field.placeholderString, !name.isEmpty{field.setAccessibilityLabel(name)}}};return sc}
+    func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=10;s.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-28).isActive=true};for view in views{if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true;if let name=field.placeholderString, !name.isEmpty{field.setAccessibilityLabel(name)}};if view===communityRows || view===communityContext{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true}};return sc}
     func refreshButtons(){
         for b in mutators{b.isEnabled=unlocked && selectedActor != nil && !busy}
         for b in vaultButtons{b.isEnabled=unlocked && !busy}
@@ -177,6 +220,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         actor.isEnabled=unlocked && !busy
         let active=unlocked && selectedActor != nil
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
+        refreshCommunityControls(active:active && !busy)
         let appearanceReady=active && recognitionLoaded && !busy
         let appearanceControls:[NSControl]=[palette,banner,badge,pet,accessory,animation,reduced,hide,hideCosmetics,publicProfile]
         for control in appearanceControls{control.isEnabled=appearanceReady}
@@ -243,6 +287,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     }
     private func clearPrivateViews(){
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
+        clearCommunity()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
@@ -301,6 +346,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         bridge.send(q){r in self.busy=false;if let then=then{then(r)}else{self.show(r)};self.refreshButtons()}
     }
     func mutate(_ action:[String:Any]){
+        let command=action["command"] as? String ?? ""
+        if ["creation-download","creation-use","creation-remix"].contains(command){communityExportPath=nil}
         call(["command":"prepare","action":action]){r in
             guard r["ok"] as? Bool != false,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
             let preview:String
@@ -313,6 +360,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                 let data=result["data"] as? [String:Any]
                 switch action["command"] as? String {
                 case "post":self.message.stringValue="";self.feed()
+                case "creation-publish":self.communityRemixSource=nil;self.feed()
+                case "publish":self.status.stringValue="Reviewed release published to the local feed."
+                case "creation-download","creation-use","creation-remix":
+                    let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
+                    if let path=path,self.allowedCommunityExport(path){self.communityExportPath=path}
+                    if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;self.status.stringValue="Attributed recipe saved locally. Review edits in Canvas before a new Publish."}
+                    else if command=="creation-use"{self.status.stringValue="Reviewed layout saved for Canvas editor. No automatic projection."}
+                    else{self.status.stringValue="Exact file downloaded locally. No ongoing retention started."}
+                case "creation-seed","creation-unseed":self.communityCreationQuery(previewOnly:false)
                 case "like","repost":self.feed()
                 case "reply":self.replyText.stringValue="";self.thread()
                 case "repo-create":
@@ -338,13 +394,270 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     @objc func register(){mutate(["command":"register","type":"paradise-human"])}
     @objc func registerExisting(){mutate(["command":"register-existing","actor":actor.stringValue])}
     @objc func selectActor(){guard confirm("Select this local identity?",actor.stringValue) else{return};call(["command":"select","actor":actor.stringValue,"approved":true])}
-    @objc func feed(){
+    private func refreshCommunityControls(active:Bool){
+        let hasPost=active && communitySelected != nil
+        let hasCreation=active && communityCreation != nil
+        for b in communityPostActions{b.isEnabled=hasPost}
+        communityLike?.title=(communitySelected?["liked"] as? Bool)==true ? "Unlike…":"Like…"
+        communityLike?.setAccessibilityLabel(communityLike?.title ?? "Like")
+        for b in communityCreatorActions{b.isEnabled=hasPost}
+        for b in communityCreationActions{b.isEnabled=hasCreation}
+        let kind=communityCreation?["kind"] as? String ?? ""
+        let bytesReady=communityAvailable != false
+        communityUse?.isEnabled=hasCreation && bytesReady && (kind=="layout" || kind=="reviewed-tool")
+        communityRemix?.isEnabled=hasCreation && bytesReady && kind=="layout"
+        communityDownload?.isEnabled=hasCreation && bytesReady && kind != "reviewed-tool"
+        communityReveal?.isEnabled=active && communityExportPath != nil
+        replyText.isEnabled=hasPost
+        communityPortfolio.isEnabled=active && !communityWorks.isEmpty
+        communityPortfolioOpen?.isEnabled=communityPortfolio.isEnabled
+        communityPortfolioMore?.isEnabled=active && communityPortfolioCursor != nil && communityPortfolioActor != nil
+        communityNext.isEnabled=active && communityCursor != nil
+    }
+    private func removeCommunityRows(){
+        for view in communityRows.arrangedSubviews{communityRows.removeArrangedSubview(view);view.removeFromSuperview()}
+    }
+    private func clearCommunity(){
+        removeCommunityRows();communityCards=[];communityWorks=[];communitySelected=nil;communityCreation=nil
+        communityCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
+        communityAvailable=nil;communityExportPath=nil;communityRemixSource=nil;communityPortfolioCursor=nil;communityPortfolioActor=nil
+        communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
+    }
+    private func cardCreation(_ item:[String:Any])->[String:Any]?{
+        if let creation=item["creation"] as? [String:Any],creation["id"] is String{return creation}
+        if var release=item["release"] as? [String:Any],release["id"] is String{release["kind"]="reviewed-tool";return release}
+        if let kind=item["kind"] as? String,["layout","file","image","video"].contains(kind),item["id"] is String{return item}
+        return nil
+    }
+    private func createCard(_ item:[String:Any],index:Int)->NSView{
+        let profile=item["profile"] as? [String:Any]
+        let key=item["author"] as? String ?? ""
+        let name=profile?["name"] as? String ?? String(key.prefix(12))
+        let type=item["type"] as? String ?? "text"
+        let kinds:[String:String]=["publish":"Publish","photo":"Photo","video":"Video","repost":"Repost","comment":"Reply","text":"Post","post":"Post"]
+        let kind=kinds[type] ?? "Post"
+        let creation=cardCreation(item)
+        let title=creation?["title"] as? String
+        let text=item["text"] as? String ?? title ?? "Shared reference"
+        let likes=item["likes"] as? Int ?? 0
+        let heading=NSTextField(wrappingLabelWithString:"\(name) · \(kind)")
+        heading.font = .systemFont(ofSize:15,weight:.semibold)
+        let body=NSTextField(wrappingLabelWithString:String(text.prefix(1024)))
+        let activity=NSTextField(wrappingLabelWithString:"\(max(0,likes)) likes · Local signed key")
+        activity.textColor = .secondaryLabelColor
+        let select=NSButton(title:"Open post",target:self,action:#selector(selectCommunityCard(_:)))
+        select.tag=index;select.setAccessibilityLabel("Open \(kind) by \(name)")
+        let card=NSStackView(views:[heading,body,activity,select])
+        card.orientation = .vertical;card.alignment = .leading;card.spacing=8
+        card.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8)
+        for field in [heading,body,activity]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-16).isActive=true}
+        return card
+    }
+    private func renderCommunityCards(_ items:[[String:Any]]){
+        removeCommunityRows()
+        communityCards=Array(items.prefix(25));communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
+        postID.stringValue=""
+        communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
+        if communityCards.isEmpty{
+            communityRows.addArrangedSubview(label("No local posts yet. Create your first post, or return when you have shared work."))
+        }
+        for (index,item) in communityCards.enumerated(){
+            let card=createCard(item,index:index)
+            communityRows.addArrangedSubview(card);card.widthAnchor.constraint(equalTo:communityRows.widthAnchor).isActive=true
+            let separator=NSBox();separator.boxType = .separator
+            communityRows.addArrangedSubview(separator);separator.widthAnchor.constraint(equalTo:communityRows.widthAnchor).isActive=true
+        }
+        refreshButtons()
+    }
+    @objc func selectCommunityCard(_ sender:NSButton){
+        guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
+        let item=communityCards[sender.tag]
+        guard let id=item["id"] as? String else{return}
+        communitySelected=item;communityCreation=cardCreation(item);communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
+        postID.stringValue=id
+        let name=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12))
+        let title=communityCreation?["title"] as? String ?? "Post"
+        communitySelectionLabel.stringValue="Selected · \(name) · \(title)"
+        status.stringValue="Context actions are ready. Nothing changes until you approve."
+        refreshButtons()
+        communityContext.scrollToVisible(communityContext.bounds)
+    }
+    private func requestCommunityFeed(cursor:[String:Any]?=nil){
         let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
-        call(["command":"feed","mode":mode,"query":feedQuery.stringValue]){r in
+        let query=feedQuery.stringValue
+        var request:[String:Any]=["command":"feed","mode":mode,"query":query,"limit":25]
+        if let cursor=cursor{request["cursor"]=cursor}
+        call(request){r in
             self.show(r)
-            if r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]]{self.IDs(self.postID,items)}
+            guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]] else{
+                self.clearCommunity();self.refreshButtons();return
+            }
+            self.communityCursor=data["nextCursor"] as? [String:Any];self.communityMode=mode;self.communityQuery=query
+            self.IDs(self.postID,items)
+            self.renderCommunityCards(items)
         }
     }
+    @objc func feed(){requestCommunityFeed()}
+    @objc func nextCommunityPage(){
+        let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
+        guard mode==communityMode,feedQuery.stringValue==communityQuery,let cursor=communityCursor else{feed();return}
+        requestCommunityFeed(cursor:cursor)
+    }
+    @objc func openPublishComposer(){
+        guard unlocked,selectedActor != nil,!busy else{return}
+        let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
+        chooser.prompt="Select creation"
+        guard chooser.runModal() == .OK,let url=chooser.url else{return}
+        let popup=NSPopUpButton();popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post"])
+        let title=NSTextField(string:String(url.deletingPathExtension().lastPathComponent.prefix(128)))
+        let description=NSTextField();description.placeholderString="Short introduction to your creation"
+        let version=NSTextField(string:"1.0.0")
+        let previous=NSTextField(string:communityRemixSource ?? "");previous.placeholderString="Previous creation ID, only for an attributed remix/version"
+        let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
+        let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label("Previous exact creation (optional)"),previous]
+        form.frame=NSRect(x:0,y:0,width:480,height:320)
+        for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:480).isActive=true}}
+        for field in [title,description,version,previous]{field.widthAnchor.constraint(equalToConstant:460).isActive=true}
+        let a=NSAlert();a.messageText="Prepare a creation post"
+        a.informativeText="Only select files you own and can release under CC0. This prepares an exact review, not a public network upload."
+        a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");a.addButton(withTitle:"Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else{return}
+        let index=popup.indexOfSelectedItem
+        guard (0...3).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+            title.stringValue.utf8.count<=128,description.stringValue.utf8.count<=512,
+            version.stringValue.range(of:"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",options:.regularExpression) != nil else{status.stringValue="Enter a title, short description and version like 1.0.0.";return}
+        let prior=previous.stringValue
+        guard prior.isEmpty || (prior.count==64 && prior.allSatisfy({$0.isHexDigit}) && prior==prior.lowercased()) else{status.stringValue="Previous creation must be its exact 64-character ID.";return}
+        let kinds=["layout","file","image","video"],types=["publish","publish","photo","video"]
+        let priorValue:Any
+        if prior.isEmpty{priorValue=NSNull()}else{priorValue=prior}
+        let action:[String:Any]=["command":"creation-publish","path":url.path,"title":title.stringValue,"description":description.stringValue,
+            "filename":url.lastPathComponent,"version":version.stringValue,"kind":kinds[index],"postType":types[index],"previous":priorValue,"license":"CC0-1.0","rightsConfirmed":true]
+        mutate(action)
+    }
+    @objc func viewCommunityCreator(){
+        guard let item=communitySelected,let actor=item["author"] as? String else{return}
+        requestCommunityCreator(actor:actor)
+    }
+    @objc func nextCommunityPortfolioPage(){
+        guard let actor=communityPortfolioActor,let cursor=communityPortfolioCursor else{return}
+        requestCommunityCreator(actor:actor,cursor:cursor)
+    }
+    private func requestCommunityCreator(actor:String,cursor:[String:Any]?=nil){
+        var request:[String:Any]=["command":"community-creator","actor":actor,"limit":25]
+        if let cursor=cursor{request["cursor"]=cursor}
+        call(request){r in
+            self.show(r)
+            self.communityWorks=[];self.communityPortfolio.removeAllItems();self.communityPortfolioCursor=nil;self.communityPortfolioActor=nil
+            guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],
+                let portfolio=data["portfolio"] as? [String:Any],let items=portfolio["items"] as? [[String:Any]] else{self.refreshButtons();return}
+            self.communityPortfolioCursor=portfolio["nextCursor"] as? [String:Any];self.communityPortfolioActor=actor
+            let profile=data["profile"] as? [String:Any]
+            let name=profile?["name"] as? String ?? String(actor.prefix(12))
+            let bio=profile?["bio"] as? String ?? ""
+            var lines:[String]=[name,bio,"Local key: "+actor,"","Published work"]
+            for item in items.prefix(25){
+                guard let descriptor=self.cardCreation(item),descriptor["id"] is String else{continue}
+                self.communityWorks.append(descriptor)
+                let title=descriptor["title"] as? String ?? "Published creation"
+                self.communityPortfolio.addItem(withTitle:title+" · "+String((descriptor["id"] as? String ?? "").prefix(10)))
+                lines.append(title)
+            }
+            if self.communityWorks.isEmpty{lines.append("No visible published work.")}
+            self.output.string=lines.joined(separator:"\n")
+            self.status.stringValue="Creator portfolio · signed local key, not proof of personhood."
+            self.refreshButtons()
+        }
+    }
+    @objc func openCommunityPortfolioWork(){
+        let index=communityPortfolio.indexOfSelectedItem
+        guard communityWorks.indices.contains(index) else{return}
+        communityCreation=communityWorks[index];communityAvailable=nil
+        communitySelectionLabel.stringValue="Selected portfolio work · "+(communityCreation?["title"] as? String ?? "Creation")
+        refreshButtons();viewCommunityCreation()
+    }
+    private func communityCreationQuery(previewOnly:Bool){
+        guard let c=communityCreation,let id=c["id"] as? String else{return}
+        let kind=c["kind"] as? String ?? ""
+        if kind=="reviewed-tool"{
+            call(["command":"artifact-inspect","releaseId":id]){r in self.show(r);self.status.stringValue="Reviewed repository tool · exact release details."}
+            return
+        }
+        call(["command":"community-creation","creationId":id]){r in
+            self.show(r)
+            guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{return}
+            self.communityAvailable=data["available"] as? Bool
+            let descriptor=(data["descriptor"] as? [String:Any]) ?? (data["creation"] as? [String:Any]) ?? data
+            let title=descriptor["title"] as? String ?? "Creation"
+            let actualKind=descriptor["kind"] as? String ?? kind
+            let version=descriptor["version"] as? String ?? ""
+            let license=descriptor["license"] as? String ?? "License unavailable"
+            var lines:[String]=[title,actualKind+" · "+version+" · "+license]
+            if self.communityAvailable==false{lines.append("Exact local bytes are not available.")}
+            if let preview=data["preview"] as? [String:Any]{
+                if actualKind=="layout"{
+                    let appearance=preview["theme"] as? String ?? "unknown"
+                    let swapped=(preview["swapped"] as? Bool)==true
+                    let expanded=(preview["expanded"] as? Bool)==true
+                    lines.append("Layout preview · \(appearance), swapped: \(swapped), expanded: \(expanded)")
+                    if let widget=preview["widgetTitle"] as? String{lines.append("Widget: "+widget)}
+                    if let literal=preview["text"] as? String{lines.append(String(literal.prefix(1024)))}
+                }else{lines.append("Only safe structural metadata is shown. No media decoder or playback starts here.")}
+            }
+            if !previewOnly{
+                if let previous=descriptor["previous"] as? String{lines.append("Previous version / remix: "+previous)}
+                if let digest=descriptor["digest"] as? String{lines.append("Digest: "+digest)}
+                if let size=descriptor["size"] as? Int{lines.append("\(size) bytes")}
+                lines.append("Creation ID: "+id)
+                if let availability=data["availability"] as? [String:Any],let n=availability["localRetentions"] as? Int{lines.append("Verified local copies: \(n)")}
+            }
+            self.output.string=lines.joined(separator:"\n")
+            self.status.stringValue=previewOnly ? "Safe local preview; nothing installed or downloaded.":"Creation details; no automatic use or retention."
+            self.refreshButtons()
+        }
+    }
+    @objc func viewCommunityCreation(){communityCreationQuery(previewOnly:false)}
+    @objc func previewCommunityCreation(){communityCreationQuery(previewOnly:true)}
+    @objc func useCommunityCreation(){
+        guard let c=communityCreation,let id=c["id"] as? String else{return}
+        let kind=c["kind"] as? String ?? ""
+        if kind=="reviewed-tool"{mutate(["command":"artifact-install","releaseId":id,"licenseReviewed":true]);return}
+        guard kind=="layout" else{return}
+        mutate(["command":"creation-use","creationId":id,"licenseReviewed":true])
+    }
+    @objc func remixCommunityCreation(){
+        guard let c=communityCreation,let id=c["id"] as? String,c["kind"] as? String=="layout" else{return}
+        mutate(["command":"creation-remix","creationId":id,"licenseReviewed":true])
+    }
+    @objc func downloadCommunityCreation(){
+        guard let c=communityCreation,let id=c["id"] as? String,c["kind"] as? String != "reviewed-tool" else{return}
+        mutate(["command":"creation-download","creationId":id,"licenseReviewed":true])
+    }
+    @objc func seedCommunityCreation(){
+        guard let c=communityCreation,let id=c["id"] as? String,
+            confirm("Keep this exact creation locally?","Confirm your retention rights. Keep its verified bytes for one hour. This is not a live network upload.") else{return}
+        let until=Int(Date().timeIntervalSince1970*1000)+3600000
+        if c["kind"] as? String=="reviewed-tool"{mutate(["command":"seed","releaseId":id,"rightsConfirmed":true,"expiresAt":until])}
+        else{mutate(["command":"creation-seed","creationId":id,"rightsConfirmed":true,"expiresAt":until])}
+    }
+    @objc func unseedCommunityCreation(){
+        guard let c=communityCreation,let id=c["id"] as? String else{return}
+        if c["kind"] as? String=="reviewed-tool"{mutate(["command":"unseed","releaseId":id])}
+        else{mutate(["command":"creation-unseed","creationId":id])}
+    }
+    private func communityCanonical(_ path:String)->String?{
+        guard let raw=realpath(path,nil) else{return nil};defer{free(raw)};return String(cString:raw)
+    }
+    private func allowedCommunityExport(_ path:String)->Bool{
+        guard let base=communityCanonical(bridge.rootPath),communityCanonical(path)==path,path.hasPrefix(base+"/") else{return false}
+        var st=stat()
+        return lstat(path,&st)==0 && (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG) && st.st_uid==getuid() && (st.st_mode & 0o077)==0
+    }
+    @objc func revealCommunityExport(){
+        guard let path=communityExportPath,allowedCommunityExport(path) else{communityExportPath=nil;status.stringValue="The saved local file is no longer available.";refreshButtons();return}
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
+    }
+    @objc func toggleCommunityLike(){if (communitySelected?["liked"] as? Bool)==true{unlike()}else{like()}}
     @objc func like(){mutate(["command":"like","target":postID.stringValue,"enabled":true])}
     @objc func unlike(){mutate(["command":"like","target":postID.stringValue,"enabled":false])}
     @objc func repost(){mutate(["command":"repost","target":postID.stringValue])}
