@@ -32,3 +32,7 @@ test("ACP v1 real duplex JSON-RPC transport, privilege requests denied",async()=
   assert.equal(sent.find(x=>x.id===998).result.outcome.outcome,"cancelled");
  }finally{input.destroy();output.destroy()}
 });
+test('ACP disconnect during initialize cancels immediately; concurrent startup and invalid prompts denied',async()=>{
+ const input=new PassThrough(),output=new PassThrough();const a=acpAdapter({input,output,cwd:'/synthetic'});let sent=0;output.on('data',()=>sent++);
+ await assert.rejects(a.turn({prompt:'x'.repeat(9000)}),/not allowed/);const first=a.turn({prompt:'ok'});await assert.rejects(a.turn({prompt:'second'}),/not allowed/);assert.equal(sent,1);a.cancel();await assert.rejects(first,/disconnected/);assert.equal(input.destroyed,true);assert.equal(output.destroyed,true)
+});

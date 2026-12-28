@@ -41,3 +41,11 @@ test("refuse nonprivate directory, unapproved capture, unsafe URL and unknown tr
   assert.throws(()=>v.prepareTransfer(["0".repeat(32)],{approved:true}),/denied/);v.close();
  }finally{fs.rmSync(d,{recursive:true,force:true})}
 });
+test('stale recall snapshots cannot search or transfer deleted data; hardlinks and replaced root rejected',()=>{
+ const d=dir(),other=d+'-old';try{
+  const a=new RecallVault(d,PASS);a.setPaused(false,{approved:true});const id=a.addSelected({label:'Private',text:'selected secret'},{approved:true}),b=new RecallVault(d,PASS);
+  a.remove(id,{approved:true});assert.throws(()=>b.search('selected'),/changed/);assert.throws(()=>b.prepareTransfer([id],{approved:true}),/changed/);assert.throws(()=>b.paused,/changed/);b.close();
+  const f=path.join(d,'recall.v1.enc'),hard=path.join(d,'link');fs.linkSync(f,hard);assert.throws(()=>new RecallVault(d,PASS),/invalid vault file/);fs.unlinkSync(hard);
+  fs.renameSync(d,other);fs.mkdirSync(d,{mode:0o700});assert.throws(()=>a.search('selected'),/directory changed/);a.close()
+ }finally{fs.rmSync(d,{recursive:true,force:true});fs.rmSync(other,{recursive:true,force:true})}
+});

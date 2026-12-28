@@ -76,3 +76,21 @@ test("Keep in tools uses the same exact review without altering the canvas",asyn
  const f=await fixture(t);const r=await draft(f.h,"1.0.0","kept only");assert.equal((await accept(f.h,"canvas-keep",r)).placement,"kept");assert.equal((await call(f.h,"publication-list")).count,1);
  await assert.rejects(readFile(join(f.workspace,"selected-widget.txt")),{code:"ENOENT"});await assert.rejects(accept(f.h,"canvas-promote",r));
 });
+
+test("Canvas refuses linked projection and bounded export quota without altering existing contents",async t=>{
+ const f=await fixture(t),p=join(f.workspace,"selected-widget.txt"),other=join(f.d,"other");const {link}=await import("node:fs/promises");
+ await writeFile(other,"outside",{mode:0o600});await link(other,p);await assert.rejects(draft(f.h,"1.0.0","new"),/invalid private canvas file/);assert.equal(await readFile(other,"utf8"),"outside");await rm(p);
+ const opts={title:"Layout",description:"Fixture",author:"Owner",license:"CC0-1.0",rightsConfirmed:true,layout:{theme:"dark",swapped:false,expanded:true},includeCandidate:false};
+ for(let i=0;i<128;i++)await writeFile(join(f.root,"layout-"+"0".repeat(64)+"-"+i.toString(16).padStart(12,"0")+".json"),"retained",{mode:0o600});
+ const r=await call(f.h,"canvas-export-review",opts);await assert.rejects(accept(f.h,"canvas-export",r),/quota/);assert.equal(await readFile(join(f.root,"layout-"+"0".repeat(64)+"-"+"0".repeat(12)+".json"),"utf8"),"retained");
+});
+
+test("native workspace frame limit closes oversized input before newline",async t=>{
+ const f=await fixture(t);await f.h.close();const {spawn}=await import("node:child_process"),{once}=await import("node:events");const bridge=new URL("./native-bridge.mjs",import.meta.url);
+ const child=spawn(process.execPath,[bridge.pathname,f.root,join(f.d,"frame-store"),f.workspace],{stdio:["pipe","pipe","pipe"]});let out="";child.stdout.on("data",b=>out+=b);child.stdin.on("error",()=>{});const ended=once(child,"exit");child.stdin.write("x".repeat(12001));let timer;try{const result=await Promise.race([ended,new Promise((_,reject)=>{timer=setTimeout(()=>{child.kill();reject(Error("oversized frame did not close"))},5000)})]);assert.deepEqual(result,[0,null]);assert.equal(out,"")}finally{clearTimeout(timer);child.stdin.end()}
+ const h=await f.reopen();assert.equal((await call(h,"canvas-status")).ok,true);
+});
+
+test("replaced workspace lease refuses mutation and does not remove the replacement",async t=>{
+ const f=await fixture(t),{rename}=await import("node:fs/promises");const lock=join(f.root,"host.lock"),saved=join(f.root,"original-lock");await rename(lock,saved);await mkdir(lock,{mode:0o700});await assert.rejects(draft(f.h,"1.0.0","new"),/lease changed/);await assert.rejects(f.h.close(),/lease changed/);assert.equal((await stat(lock)).isDirectory(),true);
+});

@@ -123,7 +123,7 @@ export async function openPrivateState({root,key}={}){
   }
   async function readFile(s){
     check(safeFile(s,uid)&&s.size>=BigInt(HEADER)&&s.size<=BigInt(PRIVATE_STATE_MAX_BYTES+HEADER),'unsafe journal file');
-    const f=await fs.open(files.journal,C.O_RDONLY|C.O_NOFOLLOW);
+    const f=await fs.open(files.journal,C.O_RDONLY|C.O_NOFOLLOW|C.O_NONBLOCK);
     let data;
     try {
       const current=await f.stat({bigint:true});check(safeFile(current,uid)&&unchanged(current,s),'journal file changed');

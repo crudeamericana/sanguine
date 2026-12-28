@@ -15,27 +15,31 @@ import {AppStore} from "../app-framework/store.mjs";
 import {createBrowserWorkspace} from "../browser-host/workspace.mjs";
 import {createCanvasEditor} from "./canvas-editor.mjs";
 const digest=b=>createHash("sha256").update(b).digest("hex");
-async function privateDir(p){try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=="EEXIST")throw e}const s=await lstat(p);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077)!==0||await realpath(p)!==p||(typeof process.getuid==="function"&&s.uid!==process.getuid()))throw Error("private directory required")}
+async function privateDir(p){try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=="EEXIST")throw e}const s=await lstat(p);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077)!==0||await realpath(p)!==p||(typeof process.getuid==="function"&&s.uid!==process.getuid()))throw Error("private directory required");return s}
 async function readSelected(p,max){
  if(typeof p!=="string"||!p.startsWith("/")||p.length>4096)throw Error("explicit local path required");
- const h=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW);
- try{const s=await h.stat();if(!s.isFile()||s.size<1||s.size>max)throw Error("selected file exceeds bound");const b=Buffer.alloc(s.size);let n=0;while(n<b.length){let v=await h.read(b,n,b.length-n,n);if(!v.bytesRead)throw Error("file changed");n+=v.bytesRead}const after=await h.stat();if(after.size!==s.size||after.mtimeMs!==s.mtimeMs)throw Error("file changed");return b}finally{await h.close()}
+ const h=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ try{const s=await h.stat();if(!s.isFile()||s.size<1||s.size>max)throw Error("selected file exceeds bound");const b=Buffer.alloc(s.size);let n=0;while(n<b.length){let v=await h.read(b,n,b.length-n,n);if(!v.bytesRead)throw Error("file changed");n+=v.bytesRead}const after=await h.stat();if(after.size!==s.size||after.mtimeMs!==s.mtimeMs||after.ctimeMs!==s.ctimeMs||after.dev!==s.dev||after.ino!==s.ino)throw Error("file changed");return b}finally{await h.close()}
 }
 export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot=null,workspaceRoot=null,roomRuntime=null}={}){
- root=resolve(root);await privateDir(root);
- const lock=join(root,"host.lock");await mkdir(lock,{mode:0o700});let closed=false;
+ root=resolve(root);const rootIdentity=await privateDir(root);
+ const lock=join(root,"host.lock");await mkdir(lock,{mode:0o700});const lockIdentity=await lstat(lock);let closed=false;
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
+ async function verifyLease(){const r=await lstat(root),l=await lstat(lock);if(!r.isDirectory()||!l.isDirectory()||!same(r,rootIdentity)||!same(l,lockIdentity)||r.uid!==rootIdentity.uid||l.uid!==lockIdentity.uid||(r.mode&0o077)!==0||(l.mode&0o077)!==0||await realpath(root)!==root)throw Error("workspace lease changed")}
+ async function releaseLease(){await verifyLease();await rmdir(lock)}
  try {
  const media=await createMediaStore(join(root,"media-cache")),preview=join(root,"media-preview");await privateDir(preview);
  // Only remove the app-owned ephemeral media copies from an interrupted session.
  for(const n of await readdir(preview)){if(!/^[a-f0-9]{24}\.(?:mp4|webm)$/.test(n))throw Error("unexpected preview file");const p=join(preview,n),s=await lstat(p);if(!s.isFile()||s.isSymbolicLink())throw Error("unexpected preview item");await unlink(p)}
  const store=new AppStore(appStoreRoot??join(root,"app-store"));
- const workspace=workspaceRoot?resolve(workspaceRoot):null;if(workspace)await privateDir(workspace);
+ const workspace=workspaceRoot?resolve(workspaceRoot):null;const workspaceIdentity=workspace?await privateDir(workspace):null;
+ async function verifyWorkspace(){await verifyLease();if(workspace){const s=await lstat(workspace);if(!s.isDirectory()||!same(s,workspaceIdentity)||s.uid!==workspaceIdentity.uid||(s.mode&0o077)!==0||await realpath(workspace)!==workspace)throw Error("workspace root changed")}}
  const projection=workspace?join(workspace,"selected-widget.txt"):null;
  const themeFile=workspace?join(workspace,"selected-theme.txt"):null;
  const canvas=createCanvasEditor({root,workspace,store,readSelected});
- async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
+ async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.nlink!==1||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
  async function applyTheme(appearance){await themeAppearance();const t=resolveTheme({appearance,accent:"#8C1D2C"});const temp=join(workspace,".theme-"+randomBytes(12).toString("hex"));try{await writeFile(temp,"sanguine-theme-v1:"+t.appearance+"\n",{flag:"wx",mode:0o600});await rename(temp,themeFile)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}return t}
- async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
+ async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.nlink!==1||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
  async function placeProjection(selected){
   if(!projection)throw Error("workspace projection unavailable");
   await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
@@ -59,7 +63,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  async function perform(m){
   if(!m||typeof m!=="object"||Array.isArray(m)||m.approved!==true)throw Error("explicit trusted control required");
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
-  try{
+  try{await verifyWorkspace();
    if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
    canvas.cancel();
    switch(m.kind){
@@ -252,6 +256,6 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
    }
   }finally{busy=false}
  }
- return Object.freeze({perform,async close(){if(closed)return;closed=true;canvas.cancel();try{await room?.close();await offerController?.close();await browser.close();await clearPreview()}finally{await rmdir(lock)}}})
- }catch(e){await rmdir(lock);throw e}
+ return Object.freeze({perform,async close(){if(closed)return;closed=true;canvas.cancel();try{await verifyLease();await room?.close();await offerController?.close();await browser.close();await clearPreview()}finally{await releaseLease()}}})
+ }catch(e){await releaseLease();throw e}
 }

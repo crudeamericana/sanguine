@@ -117,7 +117,7 @@ export function createCreationStore(root){
  check(base.isDirectory()&&base.uid===uid&&(base.mode&0o077)===0,'private store required');
  function scope(){const st=fs.lstatSync(root);check(st.isDirectory()&&st.uid===uid&&(st.mode&0o077)===0&&st.ino===base.ino&&st.dev===base.dev&&fs.realpathSync(root)===root,'store changed')}
  function inspect(d,b){const computed=inspectCreation({...d,bytes:b,rightsConfirmed:true});check(same(d,computed),'exact creation bytes mismatch');return b}
- function read(d){scope();const name=path.join(root,d.digest);const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ function read(d){scope();const name=path.join(root,d.digest);const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{const s=fs.fstatSync(fd);check(s.isFile()&&s.uid===uid&&(s.mode&0o077)===0&&s.size===d.size&&s.nlink===1,'invalid stored creation');const b=Buffer.alloc(s.size);let off=0;while(off<b.length){const n=fs.readSync(fd,b,off,b.length-off,null);check(n>0,'stored bytes truncated');off+=n}check(fs.fstatSync(fd).size===s.size,'stored bytes changed');return inspect(d,b)}finally{fs.closeSync(fd)}
  }
  return Object.freeze({

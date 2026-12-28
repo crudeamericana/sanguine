@@ -10,7 +10,8 @@ export function createProtocolEndpoint({host,authorizedScopes=[]}){
  const response=(id,ok,data)=>({format:FORMAT,version:1,id,ok,...(ok?{result:data??null}:{error:{code:data}})});
  return Object.freeze({async perform(input){
   let x;try{const s=canonical(input);if(Buffer.byteLength(s)>MAX)throw Error();x=JSON.parse(s)}catch{return response(null,false,'invalid-request')}
-  if(x.kind==='protocol-hello'){if(!shape(x,['kind','versions'])||!Array.isArray(x.versions)||x.versions.length>8||x.versions.some(v=>!Number.isSafeInteger(v))||!x.versions.includes(1))return {ok:false,text:'No supported protocol version'};negotiated=true;last=0;return {ok:true,text:'Paradise local protocol',protocol:{format:FORMAT,version:1,capabilities:scopes,transport:'private-json-lines'}}}
+  if(!x||typeof x!=='object'||Array.isArray(x))return response(null,false,'invalid-request');
+  if(x.kind==='protocol-hello'){if(negotiated||!shape(x,['kind','versions'])||!Array.isArray(x.versions)||x.versions.length>8||x.versions.some(v=>!Number.isSafeInteger(v)||v<1)||!x.versions.includes(1))return {ok:false,text:'No supported protocol version'};negotiated=true;return {ok:true,text:'Paradise local protocol',protocol:{format:FORMAT,version:1,capabilities:scopes,transport:'private-json-lines'}}}
   const rid=Number.isSafeInteger(x.id)&&x.id>0?x.id:null;
   if(!negotiated||!shape(x,['format','version','id','method','params'])||x.format!==FORMAT||x.version!==1||rid===null||rid<=last)return response(rid,false,'invalid-request');
   last=rid;if(!scopes.includes('community.read'))return response(rid,false,'scope-denied');

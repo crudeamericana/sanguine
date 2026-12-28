@@ -55,3 +55,23 @@ test('private helper pipe and exclusive per-owner credential lease using a synth
   await assert.rejects(openKeychainPlanStore({root:d,helper}));await store.close();store=await openKeychainPlanStore({root:d,helper});assert.deepEqual(await store.get(),record);
  }finally{await store?.close();await rm(d,{recursive:true,force:true})}
 });
+test('cancelled exchange remains exclusive until it settles, never writes credentials or replaces newer state',async()=>{
+ let stored=null,entered,release;const began=new Promise(r=>entered=r),blocked=new Promise(r=>release=r);
+ const host=createChatGPTPlanHost({store:{get:async()=>stored,set:async x=>{stored=structuredClone(x)}},transport:async()=>{entered();await blocked;throw Error('cancelled fixture')}});
+ try{const start=await host.begin({approved:true,eligibleLocal:true}),q=new URL(start.authorizationUrl).searchParams;
+  await fetch(q.get('redirect_uri')+'?'+new URLSearchParams({state:q.get('state'),code:'fixture-code',client_id:'oaiapp_fixture'}));await began;
+  assert.equal(host.cancel(),true);assert.equal((await host.status()).state,'sign-in-cancelled');await assert.rejects(host.begin({approved:true,eligibleLocal:true}),/refused/);
+  release();await new Promise(r=>setTimeout(r,20));assert.equal((await host.status()).state,'sign-in-cancelled');assert.deepEqual(stored.accounts,[]);
+  await host.begin({approved:true,eligibleLocal:true});host.cancel();
+ }finally{release();await host.close()}
+});
+test('credential commit cannot falsely report cancellation, and model discovery returns no mutable authority',async()=>{
+ let stored=null,q,started,release,writeCount=0;const entered=new Promise(r=>started=r),blocked=new Promise(r=>release=r),clock=1800000000000,client='oaiapp_fixture';
+ const host=createChatGPTPlanHost({now:()=>clock,store:{get:async()=>stored,set:async x=>{if(++writeCount===2){started();await blocked}stored=structuredClone(x)}},transport:async(url)=>{
+ if(url===CHATGPT_PLAN.token)return Response.json({token_type:'Bearer',id_token:jwt(q.get('nonce'),client,clock),access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,scope});if(url===CHATGPT_PLAN.jwks)return Response.json(jwks);
+ if(url===CHATGPT_PLAN.models)return Response.json({models:[{slug:'fixture',display_name:'Fixture',visibility:'list'}]});throw Error('unexpected')
+ }});
+ try{const start=await host.begin({approved:true,eligibleLocal:true});q=new URL(start.authorizationUrl).searchParams;await fetch(q.get('redirect_uri')+'?'+new URLSearchParams({state:q.get('state'),code:'fixture-code',client_id:client}));await entered;
+  assert.equal(host.cancel(),false);assert.equal((await host.status()).state,'exchanging');release();await wait(host,'connected');const models=await host.discover({approved:true});models[0].slug='unreviewed';assert.equal((await host.status()).models[0].slug,'fixture');await assert.rejects(host.turn({model:'unreviewed',input:'no',approved:true}),/refused/)
+ }finally{release();await host.close()}
+});

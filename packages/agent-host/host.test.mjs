@@ -42,3 +42,8 @@ test("actual loopback HTTP protocol, one explicitly granted synthetic tool",asyn
   assert.equal(calls[2].messages.at(-1).content,"synthetic approved context");
  }finally{await new Promise(r=>server.close(r))}
 });
+test('adversarial pending turn cannot gain grants or dispatch second tool after disconnect', async()=>{
+ const h=new AgentHost('synthetic private context');let release,calls=0;h.register('x',{turn(){calls++;return new Promise(r=>release=r)}});h.select('x',{approved:true});
+ const grants=[],work=h.prompt('question',{approved:true,grants});grants.push('workspace.summary');release({tool:'workspace.summary'});await assert.rejects(work,/denied/);assert.equal(calls,1);
+ const work2=h.prompt('question',{approved:true,grants:['workspace.summary']});h.disconnect();release({tool:'workspace.summary'});await assert.rejects(work2,/disconnected/);assert.equal(calls,2);assert.deepEqual(h.history,[]);
+});
