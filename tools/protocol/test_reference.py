@@ -5,6 +5,8 @@ import io
 import json
 import pathlib
 import subprocess
+import tempfile
+import shutil
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -31,6 +33,28 @@ class ReferenceTests(unittest.TestCase):
         for invalid in [1.2, 9007199254740992, {"__proto__":1}, "\ud800"]:
             with self.assertRaises(ref.ProtocolError):
                 ref.canonical(invalid)
+
+    def test_signed_vector_independent_openssl(self):
+        vector = VECTORS["signed"]
+        envelope = vector["envelope"]
+        message = ref.envelope_bytes(envelope)
+        self.assertEqual(message.hex(), vector["preimageHex"])
+        self.assertEqual(ref.digest(envelope), vector["recordId"])
+        openssl = shutil.which("openssl")
+        self.assertIsNotNone(openssl, "OpenSSL required for independent signature conformance")
+        # Public fixture only, no secret keys; disposable local files.
+        with tempfile.TemporaryDirectory(prefix="paradise-public-vector-") as tmp:
+            root = pathlib.Path(tmp)
+            key = root / "pub.der"
+            body = root / "message.bin"
+            signature = root / "signature.bin"
+            key.write_bytes(bytes.fromhex("302a300506032b6570032100"+envelope["publicKey"]))
+            body.write_bytes(message)
+            signature.write_bytes(bytes.fromhex(envelope["signature"]))
+            command = [openssl,"pkeyutl","-verify","-pubin","-inkey",str(key),"-keyform","DER","-rawin","-in",str(body),"-sigfile",str(signature)]
+            self.assertEqual(subprocess.run(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode,0)
+            body.write_bytes(message+b"!")
+            self.assertNotEqual(subprocess.run(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode,0)
 
     def test_parse_rejects_invalid_frames(self):
         for invalid in [b'{"x":1,"x":2}\n',b'{"x":NaN}\n',b'{"x":-0}\n',b'{"x":1.2}\n',b'{"x":9007199254740992}\n',b'{}',b'[]\n']:
