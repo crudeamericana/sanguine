@@ -17,7 +17,7 @@ swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundati
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" -o "$RES/bin/social-local"
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
-cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,first-widget} "$RES/bin/"
+# QA-only proof executables stay outside the installed application.
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" -o "$RES/bin/companion"
 swiftc -swift-version 5 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
@@ -44,7 +44,7 @@ mkdir "$RES/packages/social-network"
 cp "$ROOT/packages/social-network/"{core,identity,feed,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
 if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
-find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "*-proof.mjs" \) -delete
+find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete
 # Base distribution contains no model weights, Ollama, or packaged browser binary.
 if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "ollama" -o -name "chrome" \) | grep -q .; then echo "Unexpected optional runtime/weights in base package" >&2; exit 1; fi
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
@@ -114,9 +114,9 @@ PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" list
 "$R/bin/sanguine-terminal" --pty-smoke "$STATE/terminal" "$R/bin/paradise"
 cd "$STATE/workspace"
 (umask 077; printf 'sanguine-theme-v1:dark\n' > selected-theme.txt)
-"${OFFLINE[@]}" "$R/bin/native-smoke"
+"${OFFLINE[@]}" "$SANGUINE_NATIVE_OUTPUT/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
-"${OFFLINE[@]}" "$R/bin/first-widget" | grep -F 'Sample checklist: 3/4 ready'
+"${OFFLINE[@]}" "$SANGUINE_NATIVE_OUTPUT/first-widget" | grep -F 'Sample checklist: 3/4 ready'
 cd "$R";"${OFFLINE[@]}" "$R/bin/node" tools/blood/verify-manual.mjs
 "${OFFLINE[@]}" "$R/bin/blood" guide >/dev/null
 "${OFFLINE[@]}" "$R/bin/companion" --demo-smoke "$R/bin/node" "$R/packages/agent-host/demo-bridge.mjs"

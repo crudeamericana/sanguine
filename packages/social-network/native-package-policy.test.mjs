@@ -12,3 +12,13 @@ test('native package allowlist includes only production local social dependency 
  for(const name of list){assert.doesNotMatch(name,/fixture|test|preview|proof|personhood|peer-exchange/i);const src=readFileSync(join(root,'packages/social-network',name),'utf8');for(const m of src.matchAll(/from\s+['"]\.\/([^'"]+\.mjs)['"]/g))assert.ok(set.has(m[1]),name+' missing '+m[1]);}
  assert.match(script,/social-local\.swift/);assert.match(launcher,/openSocialLocal/);assert.match(launcher,/native-local-bridge\.mjs/);assert.doesNotMatch(launcher,/social-network\/preview\.mjs/);
 });
+
+test('QA proof binaries and browser proof script are not included in installed package',()=>{
+ const script=readFileSync(join(root,'native/macos/prove-beta.sh'),'utf8');
+ assert.doesNotMatch(script,/cp[^\n]*\{native-smoke,first-widget\}/);
+ assert.doesNotMatch(script,/\$R\/bin\/(native-smoke|first-widget)/);
+ assert.match(script,/\$SANGUINE_NATIVE_OUTPUT\/native-smoke/);assert.match(script,/\$SANGUINE_NATIVE_OUTPUT\/first-widget/);
+ assert.match(script,/-name "prove\.mjs"/);
+ assert.match(script,/stat -f "Compressed DMG bytes: %z"/);
+ assert.match(script,/du -sk "\$RES"\/\*/);
+});

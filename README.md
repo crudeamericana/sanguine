@@ -27,7 +27,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Verification status
 
-[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-integrated-qa/docs/standalone-integrated-qa.md): exact baseline 230/231 portable checks (one host-environment Unix socket restriction), then 8/8 focused CLI cleanup tests. A single standard public Linux job will verify the integrated candidate; current native Mac gate remains pending.
+[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-integrated-qa/docs/standalone-integrated-qa.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the integrated source, including actual Unix ACP transport and CLI cancellation; subsequent packaging-only exclusion passed both local policy checks. Current native Mac gate remains pending.
 
 Portable checks previously passed: [unified workspace (137/137)](https://github.com/crudeamericana/sanguine/blob/standalone-unified-workspace/docs/standalone-unified-workspace.md), [design (10/10)](https://github.com/crudeamericana/sanguine/blob/standalone-polished-experience/docs/standalone-step2-polish.md), [AI connections (31/31)](https://github.com/crudeamericana/sanguine/blob/standalone-agent-connectivity/docs/standalone-step3-agents.md), eligible ChatGPT plan adapter (18/18; no real login exercised), [live widget refresh (16/16)](https://github.com/crudeamericana/sanguine/blob/standalone-live-widget-refresh/docs/standalone-live-widget-refresh.md), and [CLI (7/7)](https://github.com/crudeamericana/sanguine/blob/standalone-terminal-cli/docs/standalone-terminal-cli.md). These are separate historical suites, not a combined test total.
 
