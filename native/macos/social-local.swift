@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import CryptoKit
 import Foundation
 import Darwin
 
@@ -59,6 +61,22 @@ private func communityRaster(_ value:[String:Any])->NSImage?{
     image.addRepresentation(rep)
     return image
 }
+private func validProfilePCM(_ bytes:Data)->Bool{
+    guard bytes.count>44,bytes.count<=4*1024*1024 else{return false}
+    func word(_ i:Int)->Int{Int(bytes[i]) | (Int(bytes[i+1]) << 8)}
+    func dword(_ i:Int)->Int{word(i) | (word(i+2) << 16)}
+    func tag(_ i:Int,_ text:String)->Bool{bytes.subdata(in:i..<(i+4))==Data(text.utf8)}
+    guard tag(0,"RIFF"),dword(4)==bytes.count-8,tag(8,"WAVE"),tag(12,"fmt "),dword(16)==16,word(20)==1,
+        tag(36,"data"),dword(40)==bytes.count-44,word(34)==16 else{return false}
+    let channels=word(22),rate=dword(24),align=word(32),length=dword(40)
+    return (channels==1 || channels==2) && [22050,44100,48000].contains(rate) &&
+        align==channels*2 && dword(28)==rate*align && length>0 && length%align==0 && length<=rate*align*30
+}
+private func profilePCMSelfTest()->Bool{
+    let silence=Data([82,73,70,70,38,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,68,172,0,0,136,88,1,0,2,0,16,0,100,97,116,97,2,0,0,0,0,0])
+    var broken=silence;broken[20]=3
+    return validProfilePCM(silence) && !validProfilePCM(broken) && !validProfilePCM(Data(silence.dropLast()))
+}
 private func communityRasterSelfTest()->Bool{
     let pixel=Data([255,0,0,255]).base64EncodedString()
     let valid:[String:Any]=["width":1,"height":1,"rgbaBase64":pixel]
@@ -69,7 +87,7 @@ private func communityRasterSelfTest()->Bool{
         communityRaster(["width":1,"height":2,"rgbaBase64":pixel])==nil &&
         communityRaster(["width":1,"height":1,"rgbaBase64":"!!!!!!!!"])==nil
 }
-final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
+final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudioPlayerDelegate{
     static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
     private var desiredRoute:String
@@ -94,6 +112,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     let profileAvatar=NSImageView(),profileBanner=NSImageView(),communityRasterView=NSImageView()
     let profileMediaStatus=NSTextField(wrappingLabelWithString:"Load local avatar and banner explicitly. No remote image is fetched.")
     private var profileMediaActor:String?
+    private var profileAudioID:String?,profileAudioPlayer:AVAudioPlayer?
+    private var profileAudioPlay:NSButton?,profileAudioStop:NSButton?,profileAudioSet:NSButton?
+    private let profileAudioTitle=NSTextField(wrappingLabelWithString:"No local profile audio selected.")
     private var profileClearButtons:[NSButton]=[],communityMediaButtons:[NSButton]=[]
     let livingStrokeCount=NSTextField(labelWithString:"0 strokes")
     private var livingLoaded=false
@@ -136,6 +157,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     private var mutators:[NSButton]=[]
     init(bridge:LocalSocialBridge,route:String="feed"){
         self.bridge=bridge;self.desiredRoute=route;super.init()
+        NotificationCenter.default.addObserver(self,selector:#selector(applicationHidden(_:)),name:NSApplication.didHideNotification,object:nil)
         window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
         let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor = .labelColor
         let notice=NSTextField(wrappingLabelWithString:"Your workspace stays on this device unless you explicitly exchange approved files. A local key is not proof of personhood.");notice.textColor = .secondaryLabelColor
@@ -173,9 +195,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let avatarButton=button("Use as avatar…",#selector(setProfileAvatar))
         let bannerButton=button("Use as banner…",#selector(setProfileBanner))
         communityMediaButtons=[avatarButton,bannerButton]
+        let audioButton=button("Use as profile audio…",#selector(setProfileAudio));profileAudioSet=audioButton
         let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
             row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
-            communityRasterView,rowButtons([avatarButton,bannerButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download saves a file once. Keeping a local copy is separate, voluntary retention, not a live peer count.")]
+            communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download saves a file once. Keeping a local copy is separate, voluntary retention, not a live peer count.")]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
@@ -213,9 +236,13 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         configureRaster(profileBanner,width:320,height:100,label:"Local profile banner")
         let clearAvatar=button("Remove my avatar…",#selector(clearProfileAvatar))
         let clearBanner=button("Remove my banner…",#selector(clearProfileBanner))
-        profileClearButtons=[clearAvatar,clearBanner]
+        let clearAudio=button("Remove my audio…",#selector(clearProfileAudio))
+        let playAudio=button("Play audio…",#selector(playProfileAudio))
+        let stopAudio=button("Stop",#selector(stopProfileAudio))
+        profileAudioPlay=playAudio;profileAudioStop=stopAudio
+        profileClearButtons=[clearAvatar,clearBanner,clearAudio]
         var profileViews:[NSView]=[section("Living profile"),label("Design a small personal canvas. Your signed identity and permissions stay separate. Drafts stay private until explicitly published."),livingIdentity,section("Profile images"),profileMediaStatus,profileBanner,profileAvatar,
-            button("Show local avatar & banner",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner]),
+            button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio]),
             livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails]
         profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
         let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),livingReduced]
@@ -269,6 +296,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         for control in appearanceControls{control.isEnabled=appearanceReady}
         appearanceSave?.isEnabled=appearanceReady;achievementPublic.isEnabled=appearanceReady && canShareAchievements;achievementSave?.isEnabled=appearanceReady && canShareAchievements
         for b in profileClearButtons{b.isEnabled=active && !busy && profileMediaActor==selectedActor}
+        profileAudioPlay?.isEnabled=active && !busy && profileAudioID != nil && profileAudioPlayer==nil
+        profileAudioStop?.isEnabled=profileAudioPlayer != nil
         let canEdit=active && livingLoaded && !busy
         for b in livingActions{b.isEnabled=canEdit}
         let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced]
@@ -304,6 +333,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     }
     func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
         guard !tabTransition,let route=tabViewItem?.identifier as? String else{return}
+        if route != "profile"{stopProfileAudio()}
         output.string=""
         if route=="account"{accountStatus();return}
         desiredRoute=route
@@ -415,7 +445,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                 case "creation-seed","creation-unseed":self.communityCreationQuery(previewOnly:false)
                 case "profile-media-set":
                     self.clearProfileMedia()
-                    self.status.stringValue="Profile image updated. Open Profile and explicitly show local images."
+                    self.status.stringValue="Profile media updated. Open Profile and explicitly show local media."
+                case "profile-audio-play":
+                    self.startProfileAudio(result:result,actor:action["actor"] as? String)
                 case "like","repost":self.feed()
                 case "reply":self.replyText.stringValue="";self.thread()
                 case "repo-create":
@@ -453,6 +485,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let bytesReady=communityAvailable != false
         let ownImage=kind=="image" && communityCreation?["actor"] as? String==selectedActor
         for b in communityMediaButtons{b.isEnabled=hasCreation && bytesReady && ownImage}
+        profileAudioSet?.isEnabled=hasCreation && bytesReady && kind=="audio" && communityCreation?["actor"] as? String==selectedActor
         communityUse?.isEnabled=hasCreation && bytesReady && (kind=="layout" || kind=="reviewed-tool")
         communityRemix?.isEnabled=hasCreation && bytesReady && kind=="layout"
         communityDownload?.isEnabled=hasCreation && bytesReady && kind != "reviewed-tool"
@@ -476,7 +509,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     private func cardCreation(_ item:[String:Any])->[String:Any]?{
         if let creation=item["creation"] as? [String:Any],creation["id"] is String{return creation}
         if var release=item["release"] as? [String:Any],release["id"] is String{release["kind"]="reviewed-tool";return release}
-        if let kind=item["kind"] as? String,["layout","file","image","video"].contains(kind),item["id"] is String{return item}
+        if let kind=item["kind"] as? String,["layout","file","image","video","audio"].contains(kind),item["id"] is String{return item}
         return nil
     }
     private func createCard(_ item:[String:Any],index:Int)->NSView{
@@ -520,6 +553,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         }
         refreshButtons()
     }
+    fileprivate func smokeCommunityCards(_ items:[[String:Any]],actor:String)->Bool{
+        // Package QA only: the caller obtained this identity and feed from the real unlocked bridge.
+        guard !items.isEmpty,items.count<=25 else{return false}
+        unlocked=true;selectedActor=actor;tabTransition=true
+        tabs.selectTabViewItem(withIdentifier:"feed");tabTransition=false
+        renderCommunityCards(items)
+        window.makeKeyAndOrderFront(nil)
+        _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.05))
+        let rendered=window.isVisible && routeName()=="feed" && communityRows.arrangedSubviews.count==items.count*2
+        window.orderOut(nil);clearPrivateViews();unlocked=false
+        return rendered
+    }
     @objc func selectCommunityCard(_ sender:NSButton){
         guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
         let item=communityCards[sender.tag]
@@ -559,7 +604,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
         chooser.prompt="Select creation"
         guard chooser.runModal() == .OK,let url=chooser.url else{return}
-        let popup=NSPopUpButton();popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post"])
+        let popup=NSPopUpButton();popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
         let title=NSTextField(string:String(url.deletingPathExtension().lastPathComponent.prefix(128)))
         let description=NSTextField();description.placeholderString="Short introduction to your creation"
         let version=NSTextField(string:"1.0.0")
@@ -570,16 +615,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:480).isActive=true}}
         for field in [title,description,version,previous]{field.widthAnchor.constraint(equalToConstant:460).isActive=true}
         let a=NSAlert();a.messageText="Prepare a creation post"
-        a.informativeText="Only select files you own and can release under CC0. This prepares an exact review, not a public network upload."
+        a.informativeText="Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
         a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");a.addButton(withTitle:"Cancel")
         guard a.runModal() == .alertFirstButtonReturn else{return}
         let index=popup.indexOfSelectedItem
-        guard (0...3).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+        guard (0...4).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
             title.stringValue.utf8.count<=128,description.stringValue.utf8.count<=512,
             version.stringValue.range(of:"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",options:.regularExpression) != nil else{status.stringValue="Enter a title, short description and version like 1.0.0.";return}
         let prior=previous.stringValue
         guard prior.isEmpty || (prior.count==64 && prior.allSatisfy({$0.isHexDigit}) && prior==prior.lowercased()) else{status.stringValue="Previous creation must be its exact 64-character ID.";return}
-        let kinds=["layout","file","image","video"],types=["publish","publish","photo","video"]
+        let kinds=["layout","file","image","video","audio"],types=["publish","publish","photo","video","publish"]
         let priorValue:Any
         if prior.isEmpty{priorValue=NSNull()}else{priorValue=prior}
         let action:[String:Any]=["command":"creation-publish","path":url.path,"title":title.stringValue,"description":description.stringValue,
@@ -691,6 +736,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         }
     }
     private func clearProfileMedia(){
+        stopProfileAudio()
+        profileAudioID=nil;profileAudioTitle.stringValue="No local profile audio selected."
         profileMediaActor=nil
         for view in [profileAvatar,profileBanner]{view.image=nil;view.isHidden=true}
         profileMediaStatus.stringValue="Load local avatar and banner explicitly. No remote image is fetched."
@@ -711,6 +758,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                 view.image=image;view.isHidden=false;visible+=1
             }
             self.profileMediaActor=target
+            if let audio=data["audio"] as? [String:Any],let id=audio["creationId"] as? String,
+                id.count==64,id.allSatisfy({$0.isHexDigit}),id==id.lowercased(),let title=audio["title"] as? String{
+                self.profileAudioID=id;self.profileAudioTitle.stringValue="Profile audio: "+String(title.prefix(128))+" · Click Play to listen."
+            }
             self.profileMediaStatus.stringValue=visible==0 ? "No available local profile images.":"Local profile images · "+String(target.prefix(12))
             self.status.stringValue="Local profile image selection loaded. Identity and permissions are unchanged."
         }
@@ -722,7 +773,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
             guard profileMediaActor==owner else{return}
             creation=NSNull()
         }else{
-            guard let c=communityCreation,c["actor"] as? String==owner,c["kind"] as? String=="image",
+            guard let c=communityCreation,c["actor"] as? String==owner,c["kind"] as? String==(slot=="audio" ? "audio":"image"),
                 let id=c["id"] as? String else{return}
             creation=id
         }
@@ -732,6 +783,51 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     @objc func setProfileBanner(){setProfileMedia(slot:"banner",clear:false)}
     @objc func clearProfileAvatar(){setProfileMedia(slot:"avatar",clear:true)}
     @objc func clearProfileBanner(){setProfileMedia(slot:"banner",clear:true)}
+    @objc func setProfileAudio(){setProfileMedia(slot:"audio",clear:false)}
+    @objc func clearProfileAudio(){setProfileMedia(slot:"audio",clear:true)}
+    @objc func playProfileAudio(){
+        guard unlocked,!busy,routeName()=="profile",profileAudioID != nil,let target=profileMediaActor else{return}
+        stopProfileAudio()
+        mutate(["command":"profile-audio-play","actor":target])
+    }
+    @objc func stopProfileAudio(){
+        profileAudioPlayer?.stop();profileAudioPlayer?.delegate=nil;profileAudioPlayer=nil
+        refreshButtons()
+    }
+    @objc private func applicationHidden(_ notification:Notification){stopProfileAudio()}
+    func windowDidMiniaturize(_ notification:Notification){stopProfileAudio()}
+    func audioPlayerDidFinishPlaying(_ player:AVAudioPlayer,successfully flag:Bool){
+        guard profileAudioPlayer===player else{return}
+        stopProfileAudio();status.stringValue=flag ? "Audio finished.":"Audio playback stopped."
+    }
+    private func startProfileAudio(result:[String:Any],actor:String?){
+        guard unlocked,routeName()=="profile",window.isVisible,!window.isMiniaturized,!NSApp.isHidden,
+            let actor=actor,actor==profileMediaActor,profileAudioID != nil,
+            let data=result["data"] as? [String:Any],let path=data["exportPath"] as? String,
+            let digest=data["digest"] as? String,let size=data["size"] as? Int,
+            let bytes=readProfilePCM(path:path,digest:digest,size:size) else{status.stringValue="Verified local audio unavailable. Nothing played.";return}
+        do{
+            let player=try AVAudioPlayer(data:bytes,fileTypeHint:AVFileType.wav.rawValue)
+            player.delegate=self;player.numberOfLoops=0;player.volume=0.5
+            guard player.play() else{status.stringValue="Unable to play local audio.";return}
+            profileAudioPlayer=player;status.stringValue="Playing local profile audio · Stop anytime."
+            refreshButtons()
+        }catch{status.stringValue="Unable to play verified local audio."}
+    }
+    private func readProfilePCM(path:String,digest:String,size:Int)->Data?{
+        guard size>44,size<=4*1024*1024,URL(fileURLWithPath:path).pathExtension.lowercased()=="wav",
+            allowedCommunityExport(path),digest.count==64,digest==digest.lowercased() else{return nil}
+        let fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC)
+        guard fd>=0 else{return nil}
+        let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true);defer{try? handle.close()}
+        var info=stat()
+        guard fstat(fd,&info)==0,(info.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG),
+            info.st_uid==getuid(),(info.st_mode & 0o077)==0,info.st_size==Int64(size),
+            let bytes=try? handle.read(upToCount:size+1),bytes.count==size else{return nil}
+        let actual=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+        guard actual==digest,validProfilePCM(bytes) else{return nil}
+        return bytes
+    }
     @objc func viewCommunityCreation(){communityCreationQuery(previewOnly:false)}
     @objc func previewCommunityCreation(){communityCreationQuery(previewOnly:true)}
     @objc func useCommunityCreation(){
@@ -1202,7 +1298,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         }
     }
     @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return};defer{try? file.close()};guard let bytes=try? file.read(upToCount:256*1024+1),bytes.count<=256*1024,let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
-    func windowWillClose(_ notification:Notification){bridge.close();NSApp.terminate(nil)}
+    func windowWillClose(_ notification:Notification){stopProfileAudio();NotificationCenter.default.removeObserver(self);bridge.close();NSApp.terminate(nil)}
 }
 private func nativeLivingSmoke(_ args:[String])->Bool{
     // Only called by package QA with a new synthetic owner-only root.
@@ -1241,6 +1337,23 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
             (assets["accessory"] as? [String:Any])?["shape"] as? String=="bow" else{return false}
         return true
     }
+    let smokeText="Synthetic community smoke post."
+    guard apply(first,["command":"post","text":smokeText])?["ok"] as? Bool==true else{return false}
+    let fixture=URL(fileURLWithPath:args[2]).appendingPathComponent("community-smoke.txt")
+    let fixtureBytes=Data("Synthetic original creation fixture.".utf8)
+    guard !FileManager.default.fileExists(atPath:fixture.path),
+        FileManager.default.createFile(atPath:fixture.path,contents:fixtureBytes,attributes:[.posixPermissions:0o600]) else{return false}
+    defer{try? FileManager.default.removeItem(at:fixture)}
+    let publish:[String:Any]=["command":"creation-publish","path":fixture.path,"title":"Synthetic creation","description":"Local QA only.",
+        "filename":"community-smoke.txt","version":"1.0.0","kind":"file","postType":"publish","previous":NSNull(),"license":"CC0-1.0","rightsConfirmed":true]
+    guard apply(first,publish)?["ok"] as? Bool==true,
+        let feed=ask(first,["command":"feed","mode":"all","query":"","limit":25]),feed["ok"] as? Bool==true,
+        let feedData=feed["data"] as? [String:Any],let cards=feedData["items"] as? [[String:Any]],
+        cards.contains(where:{$0["text"] as? String==smokeText}),
+        cards.contains(where:{$0["type"] as? String=="publish" && ($0["creation"] as? [String:Any])?["title"] as? String=="Synthetic creation"}) else{return false}
+    let communityPanel=LocalSocialPanel(bridge:first,route:"feed")
+    guard communityPanel.smokeCommunityCards(cards,actor:actor) else{return false}
+    print("PASS: signed local text and generic Publish creation rendered in native Community cards.")
     let design:[String:Any]=["title":"Synthetic living profile","signature":"Approved local smoke","accent":"#8C1D2C","background":"#FAF2F2","layout":"studio","strokes":[["color":"#8C1D2C","width":4,"points":[["x":100,"y":200],["x":900,"y":800]]]],"reducedMotion":true]
     let preview=LivingProfileView(frame:NSRect(x:0,y:0,width:420,height:190))
     let window=NSWindow(contentRect:preview.frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -1275,7 +1388,7 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     static func main(){
         let a=Array(CommandLine.arguments.dropFirst())
         let app=NSApplication.shared
-        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest(),communityRasterSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
+        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest(),communityRasterSelfTest(),profilePCMSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
         if a.first=="--living-profile-smoke"{app.setActivationPolicy(.regular);guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
         guard (3...5).contains(a.count) else{exit(2)}
         let route=a.count>=4 ? a[3]:"feed"
