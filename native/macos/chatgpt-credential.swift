@@ -39,13 +39,13 @@ private func validate(_ r: Any) throws -> [String: Any] {
           integer(o["version"]) == 1, let host = ascii(o["hostId"], 64),
           matches(host, "^urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"),
           let accounts = o["accounts"] as? [[String: Any]], accounts.count <= 8 else { throw StoreError.invalid }
-    var clients = Set<String>(), subjects = Set<String>()
+    var clients = Set<String>(), labels = Set<String>()
     for a in accounts {
         guard exact(a, ["clientId","identity","scopes","expiresAt","sharing","credentials","label"]),
               let client = ascii(a["clientId"], 256), matches(client, "^oaiapp_[a-zA-Z0-9_-]+$"), clients.insert(client).inserted,
               let identity = a["identity"] as? [String: Any], exact(identity, ["issuer","subject"]),
-              identity["issuer"] as? String == "https://auth.openai.com", let subject = ascii(identity["subject"], 512), subjects.insert(subject).inserted,
-              let label = a["label"] as? String, matches(label, "^Account [1-9][0-9]{0,3}$"),
+              identity["issuer"] as? String == "https://auth.openai.com", ascii(identity["subject"], 512) != nil,
+              let label = a["label"] as? String, matches(label, "^Account [1-9][0-9]{0,3}$"), labels.insert(label).inserted,
               let scopes = a["scopes"] as? [String], scopes.count <= knownScopes.count, Set(scopes).count == scopes.count,
               Set(scopes).isSubset(of: knownScopes), let expiry = integer(a["expiresAt"]), let sharing = bool(a["sharing"]) else { throw StoreError.invalid }
         if sharing {
@@ -151,9 +151,24 @@ private func inputFromPipe() throws -> Any {
     guard data.last == 10, data.dropLast().allSatisfy({ $0 != 10 && $0 != 13 }), !data.dropLast().isEmpty else { throw StoreError.invalid }
     return try JSONSerialization.jsonObject(with: Data(data.dropLast()))
 }
-private func pipe(_ fd: Int32) -> Bool {
+private func privateChannel(_ fd: Int32) -> Bool {
     var s = stat()
-    return fstat(fd, &s) == 0 && (s.st_mode & mode_t(S_IFMT)) == mode_t(S_IFIFO)
+    guard fstat(fd, &s) == 0 else { return false }
+    let kind = s.st_mode & mode_t(S_IFMT)
+    if kind == mode_t(S_IFIFO) { return true }
+    // Node/libuv may use connected AF_UNIX socketpairs for stdio pipes.
+    guard kind == mode_t(S_IFSOCK) else { return false }
+    var local = sockaddr_storage(), peer = sockaddr_storage()
+    var localLength = socklen_t(MemoryLayout<sockaddr_storage>.size)
+    var peerLength = socklen_t(MemoryLayout<sockaddr_storage>.size)
+    let localStatus = withUnsafeMutablePointer(to: &local) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &localLength) }
+    }
+    let peerStatus = withUnsafeMutablePointer(to: &peer) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &peerLength) }
+    }
+    return localStatus == 0 && peerStatus == 0 &&
+        Int32(local.ss_family) == AF_UNIX && Int32(peer.ss_family) == AF_UNIX
 }
 private func emit(_ response: [String: Any]) throws {
     var bytes = try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys])
@@ -174,7 +189,10 @@ private func syntheticTest() throws {
     _ = try run(["command":"set","record":record],backend:backend)
     guard let got = try run(["command":"get"],backend:backend)["record"] as? [String: Any],
           NSDictionary(dictionary: got).isEqual(to: record) else { throw StoreError.invalid }
-    record["accounts"] = [signedOut]
+    var second = signedOut
+    second["clientId"] = "oaiapp_fixture_second"; second["label"] = "Account 2"
+    // Separate provider registrations can legitimately share an opaque subject.
+    record["accounts"] = [signedOut,second]
     _ = try run(["command":"set","record":record],backend:backend)
     var bad = record
     bad["accounts"] = Array(repeating: signedOut, count: 9)
@@ -190,7 +208,7 @@ do {
         try syntheticTest()
     } else {
         // Production protocol only operates over private parent-owned pipes.
-        guard CommandLine.arguments.count == 1, pipe(STDIN_FILENO), pipe(STDOUT_FILENO) else { exit(2) }
+        guard CommandLine.arguments.count == 1, privateChannel(STDIN_FILENO), privateChannel(STDOUT_FILENO) else { exit(2) }
         #if os(macOS)
         try emit(run(inputFromPipe(), backend: KeychainBackend()))
         #else
@@ -199,6 +217,6 @@ do {
     }
 } catch {
     // No error description, record, token, path, account ID, or keychain status.
-    if pipe(STDOUT_FILENO) { try? emit(["ok":false,"error":"credential store unavailable"]) }
+    if privateChannel(STDOUT_FILENO) { try? emit(["ok":false,"error":"credential store unavailable"]) }
     exit(1)
 }
