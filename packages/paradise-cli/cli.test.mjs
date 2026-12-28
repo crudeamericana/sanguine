@@ -4,7 +4,7 @@ import {parseCLI,runCLI} from './cli.mjs';
 const D='a'.repeat(64),T='b'.repeat(32);
 function fake({digest=D}={}){
  const calls=[],host={async perform(m){calls.push(m);switch(m.kind){
- case 'theme-status':return {ok:true,text:'Dark'};
+ case 'workspace-status':return {ok:true,text:'Dark · No agent attached',items:[],appearance:'dark',agentSession:'not-attached',roomSession:'not-attached'};
  case 'publication-list':return {ok:true,text:'Installed',items:[{id:'test-app',version:'1.0.0'}]};
  case 'publication-preview':return {ok:true,text:'Literal \x1b]0;bad\x07 preview',selectedId:m.id,selectedVersion:'1.0.0',selectedDigest:digest};
  case 'publication-project-reviewed':return {ok:true,text:'Projected',selectedId:m.id,selectedDigest:m.expectedDigest};
@@ -12,7 +12,7 @@ function fake({digest=D}={}){
  case 'template-draft':return {ok:true,text:'Review license and literal preview',reviewDigest:digest,reviewTicket:T};
  case 'template-install':return {ok:true,text:'Installed',installedId:'test-app'};
  default:throw new Error('private key should not leak');}}};
- let out='',err='';const io={host,stdout:s=>out+=s,stderr:s=>err+=s};
+ let out='',err='';const io={host,stdout:{write:s=>out+=s},stderr:{write:s=>err+=s}};
  return {calls,io,out:()=>out,err:()=>err};
 }
 test('strict grammar rejects unknown commands and no shell, path, secrets or generic flags',()=>{
@@ -22,7 +22,7 @@ test('strict grammar rejects unknown commands and no shell, path, secrets or gen
 test('read-only commands use existing host and sanitize terminal controls',async()=>{
  const x=fake();for(const a of [['status'],['list'],['templates'],['preview','test-app']])assert.equal(await runCLI(a,x.io),0);
  assert.ok(!x.out().includes('\x1b'));assert.match(x.out(),/\\u001b/);
- assert.ok(x.calls.every(m=>m.approved===true));assert.deepEqual(x.calls.map(x=>x.kind),['theme-status','publication-list','publication-list','template-list','publication-preview']);
+ assert.ok(x.calls.every(m=>m.approved===true));assert.deepEqual(x.calls.map(x=>x.kind),['workspace-status','publication-list','template-list','publication-preview']);
  assert.equal(await runCLI(['unknown'],x.io),2);assert.equal(await runCLI(['help'],{}),0);
 });
 test('project reviewed exact digest, no confirmation or stale digest means no mutation',async()=>{
