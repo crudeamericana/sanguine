@@ -3,11 +3,12 @@
 // are intentionally separate. Private journal recovers bookkeeping, not authority.
 import {open,realpath,rename,unlink,lstat,readdir,link} from "node:fs/promises";
 import {constants} from "node:fs";
-import {join} from "node:path";
+import {join,dirname,basename} from "node:path";
 import {randomBytes,createHash} from "node:crypto";
 import {canonical,inspectPackage,makePackage} from "../app-framework/protocol.mjs";
 import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout} from "../app-framework/portable-layout.mjs";
+import {createCanvasBoard} from "./canvas-board.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -28,6 +29,14 @@ async function atomic(root,path,text,max,expected=undefined){
 export function createCanvasEditor({root,workspace,store,readSelected,now=Date.now}){
  const journal=join(root,"canvas-history.json");const projection=workspace&&join(workspace,"selected-widget.txt");const arrangement=workspace&&join(workspace,"shared-arrangement.txt");
  let pending=null,candidate=null;
+ async function exportBoard(bytes,digest){
+  const entries=(await readdir(root)).filter(x=>/^board-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
+  for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}
+  check(entries.length<128&&used+Buffer.byteLength(bytes)<=16*1024*1024,"board export quota");
+  const dest=join(root,"board-"+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
+  try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return dest
+ }
+ const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
  const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
  const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
  async function history(){
@@ -77,6 +86,8 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const result=review("promote",data,"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
  }
  async function perform(m){
+  if(m.kind.startsWith("canvas-board-")){pending=null;candidate=null;const {approved,...request}=m;return board.perform(request)}
+  board.cancel();
   switch(m.kind){
    case "canvas-status":{const {c,j}=await prior();return reply("Canvas: "+(c.text===null?"default":"selected")+"; "+(j?"previous view available":"no previous view available")+".",{currentDigest:c.digest,previousAvailable:!!j})}
    case "canvas-cancel":pending=null;candidate=null;return reply("Draft discarded. Your Canvas hasn't changed.")
@@ -88,6 +99,27 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    case "canvas-stage-agent":{
     pending=null;candidate=null;const raw=await readSelected(m.path,32768),d=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)),p=inspectPackage(d.bytes);
     check(d.digest===p.digest&&d.installed===false&&d.published===false&&p.manifest.license==="UNLICENSED","private agent draft required");return stage(p.bytes,null,"agent")
+   }
+   case "canvas-stage-remix":{
+    pending=null;candidate=null;check(workspace,"workspace unavailable");
+    const social=join(dirname(workspace),"local-social"),exports=join(social,"creation-exports"),handoff=join(social,"approved-remix.json");
+    for(const d of [social,exports]){const st=await lstat(d);check(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===process.getuid?.()&&(st.mode&0o077)===0&&await realpath(d)===d,"private remix directory required")}
+    const raw=await privateRead(handoff,8192,true);check(raw!==null,"no reviewed shared draft");
+    const h=JSON.parse(raw),t=now();
+    check(raw===enc(h)&&exact(h,["format","path","digest","parent","actor","issuedAt","expiresAt"])&&h.format==="paradise.canvas-remix-handoff.v1"&&[h.digest,h.parent,h.actor].every(x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x))&&Number.isSafeInteger(t)&&Number.isSafeInteger(h.issuedAt)&&Number.isSafeInteger(h.expiresAt)&&t>=h.issuedAt&&t<=h.expiresAt&&h.expiresAt-h.issuedAt<=120000,"expired or invalid shared draft");
+    check(typeof h.path==="string"&&dirname(h.path)===exports&&/^[a-f0-9]{16}-[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(basename(h.path)),"invalid remix path");
+    const bytes=await privateRead(h.path,128*1024),portable=inspectPortableLayout(bytes);
+    check(portable.digest===h.digest,"reviewed shared draft changed");
+    const result=await stage(portable.recipe.widget,portable,"community:"+h.parent);
+    check(await privateRead(handoff,8192,true)===raw,"shared draft handoff changed");
+    await unlink(handoff);await syncDir(social);
+    return {...result,text:"From Community · signed source "+h.parent+"\n"+result.text,draftTitle:portable.recipe.widget?inspectPackage(portable.recipe.widget).manifest.title:null,draftText:portable.recipe.widget?inspectPackage(portable.recipe.widget).widget.blocks.map(x=>x.text).join("\n"):null};
+   }
+   case "canvas-edit-remix":{
+    check(candidate?.portable&&candidate.source.startsWith("community:"),"open a shared draft before editing");
+    const original=candidate.portable,source=candidate.source;pending=null;
+    check(typeof m.text==="string"&&Buffer.byteLength(m.text)<=900&&m.license==="CC0-1.0","owned CC0 remix edits required");
+    return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license,blocks:[{type:"text",text:m.text}]}),original,source);
    }
    case "canvas-stage-layout":{
     pending=null;candidate=null;const portable=inspectPortableLayout(await readSelected(m.path,128*1024));return stage(portable.recipe.widget,portable,"selected-layout")
@@ -124,5 +156,5 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    default:fail("unsupported canvas editor action");
   }
  }
- return {perform,cancel(){pending=null;candidate=null}}
+ return {perform,cancel(){pending=null;candidate=null;board.cancel()}}
 }

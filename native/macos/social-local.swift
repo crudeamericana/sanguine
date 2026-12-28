@@ -161,6 +161,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let livingLayout=NSPopUpButton(),livingLicense=NSPopUpButton(),livingWidth=NSTextField(),livingPoints=NSTextField()
     let livingReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
     let livingPreview=LivingProfileView(frame:.zero)
+    private let livingDraftPreview=LivingProfileView(frame:.zero)
+    private var drawingActor:String?
     let livingIdentity=NSTextField(wrappingLabelWithString:"No local profile selected.")
     let profileAvatar=NSImageView(),profileBanner=NSImageView(),communityRasterView=NSImageView()
     let profileMediaStatus=NSTextField(wrappingLabelWithString:"Load local avatar and banner explicitly. No remote image is fetched.")
@@ -181,6 +183,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let message=NSTextField(),feedQuery=NSTextField(),postID=NSComboBox(),replyText=NSTextField()
     let feedMode=NSPopUpButton()
     let communityRows=NSStackView(),communityContext=NSStackView()
+    private let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
     let communitySelectionLabel=NSTextField(wrappingLabelWithString:"Select a post to see its creator and available actions.")
     let communityPortfolio=NSPopUpButton()
     private let communityNext=NSButton(title:"Next page",target:nil,action:nil)
@@ -237,7 +240,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let detailButton=button("Creation details",#selector(viewCommunityCreation))
         let previewButton=button("Preview",#selector(previewCommunityCreation))
         let useButton=button("Use…",#selector(useCommunityCreation))
-        let remixButton=button("Remix…",#selector(remixCommunityCreation))
+        let remixButton=button("Remix in Canvas…",#selector(remixCommunityCreation))
         let downloadButton=button("Download…",#selector(downloadCommunityCreation))
         let seedButton=button("Keep local copy…",#selector(seedCommunityCreation))
         let unseedButton=button("Stop keeping copy…",#selector(unseedCommunityCreation))
@@ -245,13 +248,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityUse=useButton;communityRemix=remixButton;communityDownload=downloadButton
         let revealButton=button("Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
         configureRaster(communityRasterView,width:240,height:180,label:"Selected creation image preview")
+        communityLayoutPreview.font = .systemFont(ofSize:15,weight:.medium)
+        communityLayoutPreview.maximumNumberOfLines=10;communityLayoutPreview.isHidden=true
+        communityLayoutPreview.setAccessibilityLabel("Literal layout preview")
+        communityLayoutPreview.wantsLayer=true
+        communityLayoutPreview.layer?.cornerRadius=8
         let avatarButton=button("Use as avatar…",#selector(setProfileAvatar))
         let bannerButton=button("Use as banner…",#selector(setProfileBanner))
         communityMediaButtons=[avatarButton,bannerButton]
         let audioButton=button("Use as profile audio…",#selector(setProfileAudio));profileAudioSet=audioButton
         let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
             row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
-            communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
+            communityLayoutPreview,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
@@ -266,12 +274,33 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingPoints.placeholderString="Points: 100,500; 400,250; 850,650"
         livingLayout.addItems(withTitles:["classic","studio","compact"])
         livingLicense.addItems(withTitles:["CC-BY-4.0","CC0-1.0"])
+        for control:NSControl in [livingTitle,livingSignature,livingAccent,livingBackground,livingLayout,livingReduced]{control.target=self;control.action=#selector(refreshLivingDraftAction)}
         livingAccent.color=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1)
         livingBackground.color=NSColor(srgbRed:0.98,green:0.95,blue:0.95,alpha:1)
         livingStrokeColor.color=livingAccent.color;livingReduced.state = .on
         livingPreview.widthAnchor.constraint(equalToConstant:420).isActive=true
         livingPreview.heightAnchor.constraint(equalToConstant:190).isActive=true
         livingPreview.setAccessibilityLabel("Living profile preview")
+        livingDraftPreview.widthAnchor.constraint(equalToConstant:420).isActive=true
+        livingDraftPreview.heightAnchor.constraint(equalToConstant:190).isActive=true
+        livingDraftPreview.setAccessibilityLabel("Private drawing surface")
+        livingDraftPreview.isHidden=true
+        livingDraftPreview.enableDrawing(brush:{[weak self] in
+            guard let self=self,self.unlocked,self.livingLoaded,!self.busy,let owner=self.selectedActor,
+                let width=Int(self.livingWidth.stringValue),(1...24).contains(width),
+                let color=self.colorLiteral(self.livingStrokeColor.color),self.livingStrokes.count<16 else{return nil}
+            let total=self.livingStrokes.reduce(0){$0+(($1["points"] as? [[String:Any]])?.count ?? 0)}
+            guard total<256 else{return nil};self.drawingActor=owner
+            return (color:color,width:width,pointLimit:min(64,256-total))
+        },commit:{[weak self] points,brush in
+            guard let self=self else{return};defer{self.drawingActor=nil}
+            guard self.unlocked,self.livingLoaded,!self.busy,self.selectedActor != nil,self.selectedActor==self.drawingActor,
+                self.colorLiteral(self.livingStrokeColor.color)==brush.color,Int(self.livingWidth.stringValue)==brush.width else{return}
+            self.appendStroke(points)
+        },undo:{[weak self] in
+            guard let self=self,self.unlocked,self.livingLoaded,!self.busy,self.selectedActor != nil else{return}
+            self.undoLivingStroke()
+        })
         livingIdentity.font = .systemFont(ofSize:12);livingIdentity.textColor = .secondaryLabelColor
         let previewDraft=button("Preview draft",#selector(previewLiving))
         let savePrivate=button("Save privately…",#selector(saveLivingPrivate))
@@ -300,7 +329,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
         let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),livingReduced]
         profileViews.append(contentsOf:editViews)
-        let strokeViews:[NSView]=[section("Draw a signature"),livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Points use a 0–1000 canvas. Add a flourish for a quick start, or enter your own points."),rowButtons([addStroke,flourish,undoStroke])]
+        let strokeViews:[NSView]=[section("Draw a signature"),livingDraftPreview,livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Drag to draw. Undo removes one stroke. You can also add a flourish or type coordinates from 0–1000."),rowButtons([addStroke,flourish,undoStroke])]
         profileViews.append(contentsOf:strokeViews)
         let reviewViews:[NSView]=[importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),section("Explore a public design"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])]
         profileViews.append(contentsOf:reviewViews)
@@ -352,6 +381,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         profileAudioPlay?.isEnabled=active && !busy && profileAudioID != nil && profileAudioPlayer==nil
         profileAudioStop?.isEnabled=profileAudioPlayer != nil
         let canEdit=active && livingLoaded && !busy
+        if !canEdit{livingDraftPreview.cancelDrawing();drawingActor=nil}
         for b in livingActions{b.isEnabled=canEdit}
         let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced]
         for control in editor{control.isEnabled=canEdit}
@@ -515,7 +545,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 case "creation-download","creation-use","creation-remix":
                     let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
                     if let path=path,self.allowedCommunityExport(path){self.communityExportPath=path}
-                    if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;self.status.stringValue="Attributed recipe saved locally. Review edits in Canvas before a new Publish."}
+                    if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;let ready=(data?["handoff"] as? [String:Any])?["ready"] as? Bool == true;self.status.stringValue=ready ? "Private remix draft ready. In Canvas Tools, choose Open shared draft. Nothing has been installed or published." : "Recipe saved locally. Another draft may be waiting; open the saved file in Canvas if needed."}
                     else if command=="creation-use"{self.status.stringValue="Reviewed layout saved for Canvas editor. No automatic projection."}
                     else{self.status.stringValue="Exact file downloaded locally. No ongoing retention started."}
                 case "creation-seed","creation-unseed":self.communityCreationQuery(previewOnly:false)
@@ -787,6 +817,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                     lines.append("Layout preview · \(appearance), swapped: \(swapped), expanded: \(expanded)")
                     if let widget=preview["widgetTitle"] as? String{lines.append("Widget: "+widget)}
                     if let literal=preview["text"] as? String{lines.append(String(literal.prefix(1024)))}
+                    if self.communityAvailable==true,self.unlocked,self.communityCreation?["id"] as? String==id{
+                        let widget=preview["widgetTitle"] as? String ?? "Arrangement only"
+                        let body=String((preview["text"] as? String ?? "").prefix(1024))
+                        let layoutName=expanded ? "Expanded" : "Compact"
+                        self.communityLayoutPreview.stringValue=title+" · "+layoutName+"\n"+widget+(body.isEmpty ? "" : "\n"+body)
+                        self.communityLayoutPreview.textColor=appearance=="dark" ? .white : NSColor(srgbRed:0.15,green:0.13,blue:0.13,alpha:1)
+                        self.communityLayoutPreview.layer?.backgroundColor=(appearance=="dark" ? NSColor(srgbRed:0.16,green:0.15,blue:0.18,alpha:1) : NSColor(srgbRed:0.96,green:0.94,blue:0.91,alpha:1)).cgColor
+                        self.communityLayoutPreview.isHidden=false
+                    }
                 }else{lines.append("Only safe structural metadata is shown. No media decoder or playback starts here.")}
             }
             if !previewOnly{
@@ -808,7 +847,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         view.setAccessibilityLabel(label)
         view.isHidden=true
     }
-    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true}
+    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true;communityLayoutPreview.stringValue="";communityLayoutPreview.isHidden=true}
     private func loadCommunityRaster(id:String){
         guard let owner=selectedActor else{return}
         clearCommunityRaster()
@@ -1106,7 +1145,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 let shape=(assets["accessory"] as? [String:Any])?["shape"] as? String,let accessoryName=accessoryNames[shape],
                 let motion=(assets["animation"] as? [String:Any])?["kind"] as? String,let animationName=animationNames[motion] else{return false}
             // Appearance-only preview, not a running agent lifecycle. Never animate automatically here.
-            view.setState("idle",cosmetics:["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":"still"]],reducedMotion:true)
+            view.setDecorativeAppearance(cosmetics:["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":"still"]])
             lines.append("Companion: "+petName+" · Accessory: "+accessoryName+" · Saved animation: "+animationName)
         }
         lines.append("Appearance preview only · No AI session or trust status.")
@@ -1156,6 +1195,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard [red,green,blue].allSatisfy({(0...255).contains($0)}) else{return nil}
         return String(format:"#%02X%02X%02X",red,green,blue)
     }
+    @objc func refreshLivingDraftAction(){refreshLivingDraft()}
+    private func refreshLivingDraft(){
+        guard unlocked,livingLoaded,selectedActor != nil,let design=livingDesign(),livingDraftPreview.setDesign(design,animate:false) else{livingDraftPreview.clear();livingDraftPreview.isHidden=true;return}
+        livingDraftPreview.isHidden=false
+    }
     private func strokeCount(){livingStrokeCount.stringValue="\(livingStrokes.count) / 16 strokes"}
     private func defaultLivingEditor(){
         livingTitle.stringValue="My Paradise";livingSignature.stringValue=""
@@ -1169,7 +1213,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         clearLivingCompanion()
         livingPrevious=nil;livingOrigin=nil;livingPublic=nil;livingAttachedLicense=nil;livingLoaded=false
         defaultLivingEditor();livingTitle.stringValue="";livingOtherActor.stringValue=""
-        livingPreview.clear();livingIdentity.stringValue="No local profile selected."
+        livingPreview.clear();livingDraftPreview.clear();livingDraftPreview.isHidden=true;drawingActor=nil;livingIdentity.stringValue="No local profile selected."
     }
     private func loadLivingEditor(_ design:[String:Any])->Bool{
         guard Set(design.keys)==Set(["title","signature","accent","background","layout","strokes","reducedMotion"]),
@@ -1236,7 +1280,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 self.livingIdentity.stringValue="Your local key: \(owner) · No saved design"
                 self.status.stringValue="Start with a private design; nothing is published."
             }
-            self.livingLoaded=true;self.refreshButtons()
+            self.livingLoaded=true;self.refreshLivingDraft();self.refreshButtons()
         }
     }
     @objc func reloadLiving(){guard confirm("Reload saved living profile?","Unsaved editor changes will be discarded; the saved profile is unchanged.") else{return};readLiving()}
@@ -1246,7 +1290,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard livingStrokes.count<16,(1...64).contains(points.count),total+points.count<=256,
             let width=Int(livingWidth.stringValue),(1...24).contains(width),
             let color=colorLiteral(livingStrokeColor.color) else{status.stringValue="Stroke limits: 16 strokes, 256 points total, width 1–24.";return}
-        livingStrokes.append(["color":color,"width":width,"points":points]);strokeCount();status.stringValue="Stroke added to private editor. Preview to review it."
+        livingStrokes.append(["color":color,"width":width,"points":points]);strokeCount();refreshLivingDraft();status.stringValue="Stroke added privately. Review before saving or publishing."
     }
     @objc func addLivingStroke(){
         var points:[[String:Int]]=[]
@@ -1260,11 +1304,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         appendStroke(points)
     }
     @objc func addLivingFlourish(){appendStroke([["x":90,"y":670],["x":230,"y":280],["x":390,"y":580],["x":560,"y":360],["x":740,"y":570],["x":910,"y":260]])}
-    @objc func undoLivingStroke(){if !livingStrokes.isEmpty{livingStrokes.removeLast();strokeCount();status.stringValue="Last private editor stroke removed."}}
+    @objc func undoLivingStroke(){if !livingStrokes.isEmpty{livingStrokes.removeLast();strokeCount();refreshLivingDraft();status.stringValue="Last private editor stroke removed."}}
     @objc func importLivingDraft(){
         guard livingLoaded,let draft=readPublicJSON("Select a declarative design-only JSON draft"),loadLivingEditor(draft) else{status.stringValue="Draft refused: expected bounded design-only JSON. No identity or commands accepted.";return}
         clearProfileMedia();livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Imported editable design · Not saved or published"
-        livingPublic=nil;refreshButtons();status.stringValue="Draft loaded into editor. Preview or explicitly save after review."
+        livingPublic=nil;refreshLivingDraft();refreshButtons();status.stringValue="Draft loaded into editor. Preview or explicitly save after review."
     }
     private func cancelLiving(_ text:String){call(["command":"cancel"]){_ in self.status.stringValue=text}}
     private func confirmLiving(_ title:String,_ exact:String)->Bool{
@@ -1320,7 +1364,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard let record=self.profileRecord(r),record["actor"] as? String==target,
                 record["visibility"] as? String=="public",let design=record["design"] as? [String:Any],
                 self.livingPreview.setDesign(design) else{self.status.stringValue="No visible public profile for that key.";self.refreshButtons();return}
-            self.livingPublic=record;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
+            self.livingPublic=record;self.livingDraftPreview.cancelDrawing();self.drawingActor=nil;self.livingDraftPreview.clear();self.livingDraftPreview.isHidden=true;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
             self.status.stringValue="Public design viewed. Your editor is unchanged.";self.output.string="Public design · "+(record["license"] as? String ?? "License unavailable")
             self.showLivingAvailability(r);self.renderLivingCompanion(r);self.refreshButtons()
         }
@@ -1334,7 +1378,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard loadLivingEditor(design) else{status.stringValue="Source design cannot be edited.";return}
         livingOrigin=["actor":actor,"id":id];livingAttachedLicense=license;livingLicense.selectItem(withTitle:license)
         clearProfileMedia();livingPublic=nil;livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Private remix editor · Source \(actor)"
-        refreshButtons();status.stringValue="Remix staged, with attribution. Review before publishing."
+        refreshLivingDraft();refreshButtons();status.stringValue="Remix staged, with attribution. Review before publishing."
     }
     @objc func seedLiving(){
         guard let r=livingPublic,let actor=r["actor"] as? String,let id=r["id"] as? String,

@@ -75,9 +75,11 @@ export class AppStore {
   try{const packages=new WeakMap(),s=this.#read(true,packages);const r=fn(s,packages);check(same(fs.lstatSync(this.#lock),lock),'store lock changed');this.#write(s,packages);return r;}finally{this.#verifyRoot();check(same(fs.lstatSync(this.#lock),lock),'store lock changed');fs.rmdirSync(this.#lock);}
  }
  inspect(bytes){const p=inspectPackage(bytes);return {manifest:p.manifest,digest:p.digest,resources:p.resources};}
- install(bytes,approval){
-  const p=approvedPackage(inspectPackage(bytes),approval);
-  return this.#update((s,packages)=>{
+ install(bytes,approval){return this.installBatch([{bytes,approval}])[0];}
+ installBatch(items){
+  check(Array.isArray(items)&&items.length>0&&items.length<=4,'invalid install batch');
+  const values=items.map(({bytes,approval})=>approvedPackage(inspectPackage(bytes),approval));
+  return this.#update((s,packages)=>values.map(p=>{
    let a=s.apps.find(x=>x.id===p.manifest.id);
    if(!a){check(s.apps.length<MAX_APPS,'app count cap');a={id:p.manifest.id,enabled:true,active:0,versions:[]};s.apps.push(a);}
    const existing=a.versions.findIndex(v=>packages.get(v).manifest.version===p.manifest.version);
@@ -85,7 +87,7 @@ export class AppStore {
    check(a.versions.length<MAX_VERSIONS,'version retention cap');
    const record={bytes:p.bytes,approval:{digest:p.digest,resources:p.resources}};packages.set(record,p);a.versions.push(record);
    a.active=a.versions.length-1;a.enabled=true;return p.digest;
-  });
+  }));
  }
  list(){return this.#read().apps.map(a=>({id:a.id,enabled:a.enabled,version:this.#verified(a.versions[a.active]).manifest.version,versions:a.versions.length}));}
  disable(id){appId(id);this.#update(s=>{const a=s.apps.find(x=>x.id===id);check(a,'unknown app');a.enabled=false;});}
@@ -98,6 +100,11 @@ export class AppStore {
   });
  }
  uninstall(id){appId(id);this.#update(s=>{const i=s.apps.findIndex(x=>x.id===id);check(i>=0,'unknown app');s.apps.splice(i,1);});}
+ packageByDigest(digest){
+  check(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'invalid package digest');
+  for(const a of this.#read().apps){if(!a.enabled)continue;for(const r of a.versions){const p=this.#verified(r);if(p.digest===digest){check(p.resources.length===0&&p.manifest.toolchain==='data-v1'&&p.bytes.source===p.bytes.artifact&&p.widget.blocks.every(b=>b.type==='text'),'only zero-grant literal recipes are portable');return structuredClone(p.bytes)}}}
+  throw Error('exact installed recipe unavailable');
+ }
  projection(id){
   // Read one validated immutable active version; no resource grants or executable content.
   appId(id);const a=this.#read().apps.find(x=>x.id===id);check(a&&a.enabled,'approved installed declaration required');

@@ -79,6 +79,24 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let loaded = sanguine_desktop.load_layout()?
         let .Some(next) = loaded else { return 8u8 }
         if next != state.layout { return 9u8 }
+        // Exercise the new board's native renderer without writing a persistent
+        // board fixture. The previously verified legacy layout stays unchanged.
+        let board = std.bytes.Bytes.new()
+        board.push_str("paradise-canvas-board-v2\n11111111111111111111111111111111\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\nFirst test tool")
+        board.push_byte(30u8)
+        board.push_str("22222222222222222222222222222222\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nexpanded\nSecond test tool")
+        board.push_byte(30u8)
+        if !sanguine_desktop.apply_board_projection(mut state, board.to_str()?) { return 19u8 }
+        let board_frame = w.step_with(state, mut sh, t, sanguine_desktop.draw)
+        let _ = sh.present(mut w, board_frame, false)
+        if state.board.len() != 2 || state.board[0].text != "First test tool" || !state.board[1].expanded { return 20u8 }
+        if (w.a11y.node(swap) is .Some) || (w.a11y.node(resize) is .Some) || (w.a11y.node(shared) is .Some) { return 21u8 }
+        if !(w.a11y.node(refresh) is .Some) { return 22u8 }
+        if sanguine_desktop.apply_board_projection(mut state, "bad") || state.board.len() != 2 { return 23u8 }
+        sanguine_desktop.clear_board_projection(mut state)
+        let legacy_frame = w.step_with(state, mut sh, t, sanguine_desktop.draw)
+        let _ = sh.present(mut w, legacy_frame, false)
+        if !(w.a11y.node(swap) is .Some) || state.layout != arranged { return 24u8 }
         std.sys.Stdio.write_out("PASS: native AppKit/Metal window opened, accessible controls routed, panels reordered/resized, literal and theme refresh preserved last-good/layout, shared arrangement explicit and invalid rejected, durable layout reloaded.\n")?
         0u8
     }

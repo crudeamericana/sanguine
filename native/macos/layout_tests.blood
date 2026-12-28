@@ -44,3 +44,85 @@ test "damaged layout opens default view without opting into replacement" {
     assert !valid.layout_held
     assert valid.layout.swapped
 }
+
+fn board_record(mut bytes: std.bytes.Bytes, id: str, size: str, body: str) {
+    bytes.push_str(id)
+    bytes.push_byte(10u8)
+    bytes.push_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    bytes.push_byte(10u8)
+    bytes.push_str(size)
+    bytes.push_byte(10u8)
+    bytes.push_str(body)
+    bytes.push_byte(30u8)
+}
+
+test "board renders exact bounded records in host order and rejects partial updates" {
+    let first = "11111111111111111111111111111111"
+    let second = "22222222222222222222222222222222"
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("paradise-canvas-board-v2\n")
+    board_record(mut bytes, second, "expanded", "café\nnotes")
+    board_record(mut bytes, first, "compact", "Checklist")
+    let text = bytes.to_str()?
+    let s = sanguine_desktop.Workspace {}
+    assert sanguine_desktop.apply_board_projection(mut s, text)
+    assert s.board_active && s.board.len() == 2
+    assert s.board[0].slot_id == second && s.board[0].expanded
+    assert s.board[0].text == "café\nnotes"
+    assert s.board[1].slot_id == first && !s.board[1].expanded
+    assert !sanguine_desktop.apply_board_projection(mut s, "paradise-canvas-board-v2\ntruncated")
+    assert s.board_active && s.board.len() == 2 && s.board[0].slot_id == second
+    assert sanguine_desktop.apply_board_projection(mut s, text)
+    assert sanguine_desktop.apply_board_projection(mut s, "paradise-canvas-board-v2\n")
+    assert s.board_active && s.board.len() == 0
+    sanguine_desktop.clear_board_projection(mut s)
+    assert !s.board_active && s.board.len() == 0
+}
+
+test "board rejects duplicate IDs invalid size and control bytes" {
+    let id = "11111111111111111111111111111111"
+    let b = std.bytes.Bytes.new()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, id, "compact", "A")
+    board_record(mut b, id, "expanded", "B")
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, id, "unknown", "A")
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "compact", "A")
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n")
+    b.push_str(id)
+    b.push_str("\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\n")
+    b.push_byte(255u8)
+    b.push_byte(30u8)
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n")
+    b.push_str(id)
+    b.push_str("\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\n")
+    b.push_byte(1u8)
+    b.push_byte(30u8)
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+}
+
+test "board rejects excess records and oversized content" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, "11111111111111111111111111111111", "compact", "A")
+    board_record(mut b, "22222222222222222222222222222222", "compact", "B")
+    board_record(mut b, "33333333333333333333333333333333", "compact", "C")
+    board_record(mut b, "44444444444444444444444444444444", "compact", "D")
+    assert sanguine_desktop.decode_board(b.view_of()) is .Some(_)
+    board_record(mut b, "55555555555555555555555555555555", "compact", "E")
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n11111111111111111111111111111111\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\n")
+    for _i in 0..1025 { b.push_byte(65u8) }
+    b.push_byte(30u8)
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+}

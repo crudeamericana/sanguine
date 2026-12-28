@@ -4,7 +4,18 @@ namespace sanguine_desktop
 @derive(Copy, Eq) pub enum Appearance { Dark, Light }
 @derive(Copy, Eq) pub struct Layout { pub swapped: bool = false, pub expanded: bool = false }
 
+// Board records are literal display values projected by the trusted host.
+pub struct BoardCard {
+    pub slot_id: str,
+    pub manifest_digest: str,
+    pub expanded: bool,
+    pub text: str,
+}
+
 pub struct Workspace {
+    pub board: Vec<BoardCard> = [],
+    pub board_active: bool = false,
+    pub board_source: str = "",
     pub layout: Layout = Layout {},
     pub widget_text: str = "Start with a template, or make something of your own.",
     pub layout_held: bool = false,
@@ -114,7 +125,82 @@ pub fn refresh_appearance() -> Option<Appearance> needs { std.sys.Fs } fails { s
     let .Some(text) = read_projection("selected-theme.txt",32)? else { return .None }
     decode_appearance(text)
 }
+// No path, command, capability or executable is accepted from the projection.
+fn lower_hex(bytes: [u8], length: u64) -> bool {
+    if bytes.len() != length { return false }
+    for b in bytes {
+        if !(b >= 48u8 && b <= 57u8) && !(b >= 97u8 && b <= 102u8) { return false }
+    }
+    true
+}
+
+fn board_text(bytes: [u8]) -> Option<str> {
+    try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None }
+}
+
+pub fn decode_board(bytes: [u8]) -> Option<Vec<BoardCard>> {
+    let header = "paradise-canvas-board-v2\n"
+    let end = bytes.len()
+    if end < header.len() || end > 5000 { return .None }
+    let .Some(prefix) = board_text(bytes[..header.len()]) else { return .None }
+    if prefix != header { return .None }
+    let cards: Vec<BoardCard> = []
+    let at = header.len()
+    while at < end {
+        if cards.len() >= 4 { return .None }
+        let id_end = bytes.find_byte(at, end, 10u8)
+        if id_end == end || !lower_hex(bytes[at..id_end], 32) { return .None }
+        let .Some(id) = board_text(bytes[at..id_end]) else { return .None }
+        for previous in cards {
+            if previous.slot_id == id { return .None }
+        }
+        at = id_end + 1
+        let digest_end = bytes.find_byte(at, end, 10u8)
+        if digest_end == end || !lower_hex(bytes[at..digest_end], 64) { return .None }
+        let .Some(digest) = board_text(bytes[at..digest_end]) else { return .None }
+        at = digest_end + 1
+        let size_end = bytes.find_byte(at, end, 10u8)
+        if size_end == end { return .None }
+        let .Some(size) = board_text(bytes[at..size_end]) else { return .None }
+        if size != "compact" && size != "expanded" { return .None }
+        at = size_end + 1
+        let text_end = bytes.find_byte(at, end, 30u8)
+        if text_end == end || text_end - at > 1024 || !projection_bytes_ok(bytes[at..text_end]) { return .None }
+        let .Some(text) = board_text(bytes[at..text_end]) else { return .None }
+        cards.push(BoardCard { slot_id: move id, manifest_digest: move digest, expanded: size == "expanded", text: move text })
+        at = text_end + 1
+    }
+    .Some(move cards)
+}
+
+// Complete frames replace the entire snapshot. A rejected frame changes nothing.
+pub fn apply_board_projection(mut state: Workspace, text: str) -> bool {
+    if state.board_active && text == state.board_source { return true }
+    let .Some(cards) = decode_board(text) else { return false }
+    state.board = move cards
+    state.board_source = text.clone()
+    state.board_active = true
+    true
+}
+
+pub fn clear_board_projection(mut state: Workspace) {
+    state.board.clear()
+    state.board_source = ""
+    state.board_active = false
+}
+
+fn refresh_board(mut state: Workspace) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("canvas-board.txt")? {
+        clear_board_projection(mut state)
+        return true
+    }
+    let st = std.sys.Fs.stat("canvas-board.txt")?
+    if !(st.kind is .File) || st.len > 5000 || st.len == 0 { return false }
+    apply_board_projection(mut state, std.sys.Fs.read_text("canvas-board.txt")?)
+}
+
 pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
+    let board_ok = try { refresh_board(mut state)? } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
     let present = state.has_widget
     let widget: Option<str> = try { refresh_widget(mut present)? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let appearance: Option<Appearance> = try { refresh_appearance()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
@@ -128,7 +214,11 @@ pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
         if value != state.appearance { state.appearance = value }
     }
     let status = if has_widget && has_theme { "Up to date." } else if has_widget { "Tool refreshed. Theme unchanged." } else if has_theme { "Theme refreshed. Keeping your last tool." } else { "Couldn't refresh. Keeping your last view." }
-    if status != state.refresh_status { state.refresh_status = move status }
+    if !board_ok {
+        state.refresh_status = "Couldn't refresh Canvas. Keeping your last view."
+    } else if state.board_active {
+        state.refresh_status = "Canvas up to date. Arrange in Tools."
+    } else if status != state.refresh_status { state.refresh_status = move status }
 }
 // Shared arrangement comes from the trusted host's reviewed import. Only the
 // explicit action applies it; refresh never reads it and no layout write occurs here.
@@ -196,19 +286,31 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
             v.text("heading", "Canvas", heading)
             v.text("subtitle", "Paradise", secondary)
         }
-        if s.layout_held { v.text("arrange-label", "Saved layout couldn't be read. Reset before saving changes.", secondary) } else { v.text("arrange-label", "Make it work your way.", secondary) }
+        if s.board_active {
+            v.text("arrange-label", "Arrange in Tools. Refresh to see your changes.", secondary)
+        } else if s.layout_held { v.text("arrange-label", "Saved layout couldn't be read. Reset before saving changes.", secondary) } else { v.text("arrange-label", "Make it work your way.", secondary) }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("reorder", "Swap", .Reorder)
-            v.button("resize", if s.layout.expanded { "Compact" } else { "Expand" }, .Resize)
-            v.button("reset", if s.layout_held { "Reset saved layout" } else { "Reset layout" }, .Reset)
-            v.button("shared", "Use shared layout", .ApplyShared)
+            if !s.board_active {
+                v.button("reorder", "Swap", .Reorder)
+                v.button("resize", if s.layout.expanded { "Compact" } else { "Expand" }, .Resize)
+                v.button("reset", if s.layout_held { "Reset saved layout" } else { "Reset layout" }, .Reset)
+                v.button("shared", "Use shared layout", .ApplyShared)
+            }
             v.button("refresh", "Refresh", .Refresh)
             v.button("quit", "Done", .Quit)
         }
         // Scrollable, width-filling workspace; expanding the widget grows its
         // minimum height, rather than forcing content beyond the window width.
         v.scroll("canvas", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-            if s.layout.swapped {
+            if s.board_active {
+                if s.board.len() == 0 {
+                    panel(mut v, "empty-board", "Make it yours", 136.0, "Your Canvas is empty.", "Add a tool in Tools, or ask your AI to make one.", s.appearance)
+                }
+                for card in s.board {
+                    panel(mut v, card.slot_id, "Your tool", if card.expanded { 208.0 } else { 136.0 }, card.text, "", s.appearance)
+                }
+                panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
+            } else if s.layout.swapped {
                 panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
                 panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, s.appearance)
             } else {
@@ -225,15 +327,20 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: Workspace, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
-    apply(mut s.layout, msg)
-    if msg is .Reset { s.layout_held = false }
+    // Board actions must go through the trusted host. Ignore stale legacy controls.
+    if !s.board_active {
+        apply(mut s.layout, msg)
+        if msg is .Reset { s.layout_held = false }
+    }
     if msg is .Quit { cmds.quit() }
     if msg is .ToggleLive {
         s.live = !s.live
         if s.live { refresh_workspace(mut s) }
     }
     if msg is .Refresh { refresh_workspace(mut s) }
-    if msg is .ApplyShared { apply_shared_arrangement(mut s) }
+    if !s.board_active {
+        if msg is .ApplyShared { apply_shared_arrangement(mut s) }
+    }
     if msg is .RefreshTick {
         s.timer_pending = false
         if s.live { refresh_workspace(mut s) }
@@ -255,7 +362,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         defer sh.close()
         let scene = ui.Scene.open<Msg>(128, 720.0, 520.0)
         sh.run_with(mut scene, mut state, 16u64, draw) { mut state, move msg, move cmds => on(mut state, move msg, move cmds) }
-        if !state.layout_held { save_layout(state.layout)? }
+        if !state.board_active {
+            if !state.layout_held { save_layout(state.layout)? }
+        }
         0u8
     }
 }
