@@ -7,15 +7,19 @@ import { createFeedState } from './feed.mjs';
 function setup() {
   const keys=Array.from({length:4},()=>generateKeyPairSync('ed25519'));
   const actors=keys.map(k=>actorId(k.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex')));
-  const [a,b,c,d]=actors; const active=new Set(actors); const releases=new Map(); const project=hash('fixture project'); const projects=new Set([project]);
-  const state=createFeedState({hasIdentity:k=>actors.includes(k),isActive:k=>active.has(k),publicRelease:k=>releases.get(k),publicProject:k=>projects.has(k)});
+  const [a,b,c,d]=actors; const active=new Set(actors); const releases=new Map(),creations=new Map(); const project=hash('fixture project'); const projects=new Set([project]);
+  const state=createFeedState({hasIdentity:k=>actors.includes(k),isActive:k=>active.has(k),publicRelease:k=>releases.get(k),publicCreation:k=>creations.get(k),publicProject:k=>projects.has(k)});
   const sign=(i,kind,p,nonce)=>signEnvelope(keys[i].privateKey,kind,p,nonce);
   const act=(i,kind,p)=>state.apply(sign(i,kind,p));
   const release=(overrides={})=>{
     const r={id:hash({fixture:'release',number:releases.size}),author:a,projectId:project,title:'Completed app',description:'My reviewed tool',version:'1.0',visibility:'public',share:true,...overrides};
     releases.set(r.id,r); return r;
   };
-  return {state,keys,actors,a,b,c,d,active,releases,project,projects,release,act,sign};
+  const creation=(overrides={})=>{
+    const r={id:hash({fixture:'creation',number:creations.size}),actor:a,title:'A design',description:'Literal description',version:'1.0.0',visibility:'public',kind:'layout',digest:hash('fixture bytes'),size:16,license:'CC0-1.0',previous:null,postType:'publish',...overrides};
+    creations.set(r.id,r);return r;
+  };
+  return {state,keys,actors,a,b,c,d,active,releases,project,projects,release,creation,creations,act,sign};
 }
 test('signed text, profiles, following/search, deterministic chronological paging, no raw activity',()=>{
   const {state,a,b,act,sign}=setup();
@@ -122,4 +126,52 @@ test('actor event cap blocks unbounded repeated writes',()=>{
   for(let i=0;i<256;i++) act(0,'feed.profile',{name:'Name '+i,bio:''});
   assert.throws(()=>act(0,'feed.post',{text:'limit'}),/event limit/);
   assert.equal(state.feed().items.length,0);
+});
+
+test('person-centric mixed feed and creator portfolio only show deliberate public work',()=>{
+ const {state,a,b,act,creation,release}=setup();
+ const text=act(0,'feed.post',{text:'ordinary post'});
+ const layout=creation();const published=state.addCreation(layout.id);
+ const photo=state.addCreation(creation({kind:'image',postType:'photo'}).id);
+ const video=state.addCreation(creation({kind:'video',postType:'video'}).id);
+ const reviewed=state.addPublished(release().id);
+ assert.deepEqual(state.feed().items.map(x=>x.type),['publish','video','photo','publish','text']);
+ assert.equal(state.post(photo).creation.kind,'image');
+ assert.equal(state.post(published).creation.digest,layout.digest);
+ assert.equal(state.post(reviewed).release.title,'Completed app');
+ assert.deepEqual(state.portfolio(a).items.map(x=>x.id),[reviewed,published]);
+ assert.deepEqual(state.portfolio(b).items,[]);
+ const page=state.portfolio(a,null,{limit:1});assert.equal(page.items[0].id,reviewed);
+ assert.equal(state.portfolio(a,null,{limit:1,cursor:page.nextCursor}).items[0].id,published);
+ assert.throws(()=>state.portfolio(b,null,{limit:1,cursor:page.nextCursor}),/cursor/);
+ assert.equal(state.addCreation(layout.id),published);
+ act(1,'feed.follow',{targetType:'actor',target:a,enabled:true});
+ assert.deepEqual(state.feed(b,{mode:'following'}).items.map(x=>x.id),[reviewed,video,photo,published,text]);
+ assert.equal(state.feed(null,{query:'A DESIGN'}).items.length,3);
+});
+test('creation cards reject hostile fields, kinds, fake availability, and raw signed bypass',()=>{
+ const {state,creation,act}=setup();
+ for(const input of [{visibility:'private'},{kind:'executable'},{postType:'photo'},{size:0},{size:4194305},{version:'1.0'},{license:'MIT'},{digest:'fake'},{previous:'missing'},{path:'/private'},{bytes:'secret'},{license:''},{title:'x'.repeat(129)}])assert.throws(()=>state.addCreation(creation(input).id),/unavailable/);
+ assert.throws(()=>act(0,'publish.creation',{title:'bypass'}),/unsupported/);
+ assert.throws(()=>act(0,'feed.media',{title:'bypass'}),/unsupported/);
+ assert.equal(state.feed().items.length,0);
+});
+test('creation revocation hides mixed feed, direct and portfolio reads, and descendants',()=>{
+ const {state,a,b,act,creation,creations,active}=setup();
+ const r=creation();const post=state.addCreation(r.id);
+ const reply=act(1,'feed.reply',{target:post,text:'hello'});
+ const repost=act(1,'feed.repost',{target:post});
+ act(1,'feed.like',{target:post,enabled:true});
+ assert.equal(state.post(post,b).likes,1);
+ state.suppress(post);
+ assert.equal(state.post(repost),null);assert.equal(state.post(reply),null);assert.equal(state.portfolio(a).items.length,0);
+ state.restore(post);
+ act(1,'feed.block',{target:a,enabled:true});
+ assert.equal(state.post(post,b),null);assert.equal(state.portfolio(a,b).items.length,0);
+ act(1,'feed.block',{target:a,enabled:false});
+ creations.set(r.id,{...r,digest:hash('altered')});
+ assert.equal(state.post(post),null);assert.equal(state.post(repost),null);assert.equal(state.portfolio(a).items.length,0);
+ assert.throws(()=>state.addCreation(r.id),/changed immutable/);
+ creations.set(r.id,r);active.delete(a);
+ assert.equal(state.feed().items.length,0);
 });
