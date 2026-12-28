@@ -7,6 +7,10 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 **In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-integrated-qa).
 
+## Canvas · Community · Agent
+
+The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). Native visual acceptance of this redesigned candidate is pending.
+
 ## What you can build
 
 - **Use:** a native Blood canvas, five editable dashboard starters, AI connections, local media, private recall and Sanguine Terminal.
