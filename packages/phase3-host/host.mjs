@@ -34,6 +34,15 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
  async function applyTheme(appearance){await themeAppearance();const t=resolveTheme({appearance,accent:"#8C1D2C"});const temp=join(workspace,".theme-"+randomBytes(12).toString("hex"));try{await writeFile(temp,"sanguine-theme-v1:"+t.appearance+"\n",{flag:"wx",mode:0o600});await rename(temp,themeFile)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}return t}
  async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
+ async function placeProjection(selected){
+  if(!projection)throw Error("workspace projection unavailable");
+  await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
+  try{const file=await open(temp,"wx",0o600);try{await file.writeFile(selected.text);await file.sync()}finally{await file.close()}
+   await rename(temp,projection)
+  }finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+  return {selectedId:selected.id,selectedVersion:selected.version,selectedDigest:selected.digest}
+ }
+
  const community=createCommunityControls(store),browser=createBrowserWorkspace({runtime:browserRuntime}),room=roomRuntime?createRoomHost(roomRuntime):null;
  let catalog,pending,templatePending,remixPending,current,previewPath,busy=false;
  const mediaRecord=join(root,"media-current.json"),receivedRecord=join(root,"media-received.json");
@@ -72,10 +81,28 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      const ticket=randomBytes(16).toString("hex");templatePending={bytes:p.bytes,p,ticket,expires:Date.now()+120000};
      return {...result("External agent private draft: "+p.manifest.title+"\nLicense: UNLICENSED\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
     }
+    case "template-install-and-place":
     case "template-install":{
      const t=templatePending;templatePending=undefined;
      if(!t||Date.now()>t.expires||m.reviewTicket!==t.ticket||m.reviewDigest!==t.p.digest||m.licenseReviewed!==true)throw Error("fresh exact template review required");
+     const place=m.kind==="template-install-and-place";
+     if(place){
+      if(!projection||t.p.resources.length||t.p.widget.blocks.some(x=>x.type!=="text"))throw Error("only approved literal local tools fit the canvas");
+      const text=t.p.manifest.title+"\n"+t.p.widget.blocks.map(x=>x.text).join("\n");
+      if(!text.trim()||Buffer.byteLength(text)>1024)throw Error("selected projection exceeds canvas bound");
+      await existingProjection();
+     }
      store.install(t.bytes,{digest:t.p.digest,resources:[]});
+     if(place){
+      // Install and display are separate durable operations. A failed placement
+      // never claims the canvas changed or overwrites the previous good view.
+      try{
+       const selected=store.projection(t.p.manifest.id);
+       if(selected.digest!==t.p.digest)throw Error("reviewed version changed");
+       const placed=await placeProjection(selected);
+       return {...result("Added "+t.p.manifest.title+" to your canvas. Refresh now or enable live refresh."),installedId:t.p.manifest.id,placement:"placed",...placed};
+      }catch{return {...result("Installed locally, but the canvas did not change. Choose Show on canvas to try again."),installedId:t.p.manifest.id,placement:"installed-not-placed"}}
+     }
      const view=store.render(t.p.manifest.id,new Map());
      return {...result("Installed local approved template\n"+view.title+"\n"+view.blocks.map(x=>x.text).join("\n")),installedId:t.p.manifest.id};
     }
@@ -143,13 +170,8 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      if(!projection||typeof m.id!=="string")throw Error("approved installed declaration required");
      const selected=store.projection(m.id);
      if(m.kind==="publication-project-reviewed"&&m.expectedDigest!==selected.digest)throw Error("reviewed projection digest changed");
-     await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
-     try{
-      const file=await open(temp,"wx",0o600);try{await file.writeFile(selected.text);await file.sync()}finally{await file.close()}
-      // Only the previously validated literal snapshot reaches the running canvas.
-      await rename(temp,projection);
-     }finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}
-     return {...result("Selected "+selected.id+" · "+selected.version+" for Canvas refresh. Enable live refresh or choose Refresh now in the canvas."),selectedId:selected.id,selectedVersion:selected.version,selectedDigest:selected.digest}
+     const placed=await placeProjection(selected);
+     return {...result("Selected "+selected.id+" · "+selected.version+" for Canvas refresh. Enable live refresh or choose Refresh now in the canvas."),...placed}
     }
     case "publication-clear-projection":{
      if(await existingProjection())await unlink(projection);

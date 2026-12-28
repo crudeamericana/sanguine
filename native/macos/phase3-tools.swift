@@ -13,7 +13,7 @@ struct InstalledTool:Decodable {let id:String;let version:String}
 struct StarterSection:Decodable {let key:String;let label:String;let example:String}
 struct StarterTemplate:Decodable {let id:String;let title:String;let description:String;let sections:[StarterSection]}
 struct StarterForm:Equatable {let templateId:String;let id:String;let version:String;let title:String;let license:String;let values:[String:String]}
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -120,7 +120,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let listTemplates=NSButton(title:"List starter templates",target:nil,action:nil)
     let externalDraft=NSButton(title:"Review external agent draft file",target:nil,action:nil)
     let draftTemplate=NSButton(title:"Review local starter",target:nil,action:nil)
-    let installTemplate=NSButton(title:"Approve starter install",target:nil,action:nil)
+    let installTemplate=NSButton(title:"Review & add to canvas",target:nil,action:nil)
     var templateReview:ToolReply?,copyReview:ToolReply?,roomReview:ToolReply?,roomURL:URL?
     var receivedCopy=false,roomRunning=false
     let prepareCopy=NSButton(title:"Prepare local copy",target:nil,action:nil)
@@ -410,7 +410,37 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         refresh()
     }
     func controlTextDidChange(_ notification:Notification){templateEdited()}
-    @objc func reviewExternalDraft(){let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.allowsMultipleSelection=false;guard panel.runModal() == .OK,let url=panel.url else{return};templateReview=nil;reviewedForm=nil;request(["kind":"agent-draft-inspect","path":url.path]){r in self.output.string=r.text;guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest,self.confirm("Approve exact private agent draft?",r.text+"\nThis installs only literal local content. Nothing is published or executed.") else{return};self.request(["kind":"template-install","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){rr in self.output.string=rr.text;if let id=rr.installedId{self.refreshInstalled();self.status.stringValue="Installed "+id+"; select it in Tools to show on canvas."}}}}
+    // Single review sheet, two explicitly different outcomes. Cancel is the
+    // second/default escape route; installation alone never changes the canvas.
+    func choosePlacement(_ title:String,_ message:String)->Bool? {
+        let alert=NSAlert()
+        alert.messageText=title
+        alert.informativeText=message+"\nNothing is executed or published."
+        alert.addButton(withTitle:"Add to canvas")
+        alert.addButton(withTitle:"Cancel")
+        alert.addButton(withTitle:"Keep in tools")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:return true
+        case .alertThirdButtonReturn:return false
+        default:return nil
+        }
+    }
+    @objc func reviewExternalDraft(){
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        templateReview=nil;reviewedForm=nil
+        request(["kind":"agent-draft-inspect","path":url.path]){r in
+            self.output.string=r.text
+            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest,
+                  let place=self.choosePlacement("Review your agent's creation",r.text+"\nChoose where to keep this exact private literal tool.") else{return}
+            let kind=place ? "template-install-and-place" : "template-install"
+            self.request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){rr in
+                self.output.string=rr.text
+                if let id=rr.installedId{self.installedId=id}
+            }
+        }
+    }
     @objc func reviewTemplate(){
         guard let form=starterForm() else{return}
         templateReview=nil;reviewedForm=nil
@@ -418,14 +448,15 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.templateReview=r;self.reviewedForm=form};self.output.string=r.text
         }
     }
-    func confirmedTemplateInstall(){
+    func confirmedTemplateInstall(place:Bool=true){
         guard displayed(templateReview),let form=reviewedForm,form==starterForm(),let r=templateReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
         templateReview=nil;reviewedForm=nil
-        request(["kind":"template-install","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text;if let id=v.installedId{self.installedId=id}}
+        let kind=place ? "template-install-and-place" : "template-install"
+        request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text;if let id=v.installedId{self.installedId=id}}
     }
     @objc func approveTemplate(){
         guard let form=reviewedForm,form==starterForm(),displayed(templateReview) else{return}
-        if confirm("Install this exact local starter?","Review version "+form.version+", the "+form.license+" license label, manifest and literal content in Action details. No resources or executable code are granted."){confirmedTemplateInstall()}
+        if let place=choosePlacement("Review your new tool","Review version "+form.version+", the "+form.license+" license label, manifest and literal content in Action details. No resources or executable code are granted."){confirmedTemplateInstall(place:place)}
     }
     @objc func openNativePreview(){if webPreview==nil{webPreview=LocalWebPreview()};webPreview?.show()}
     @objc func startBrowser(){request(["kind":"browser-status"]){r in
@@ -506,7 +537,7 @@ if smoke {
     panel.templateVersion.stringValue="1.2.0";panel.refresh();guard !panel.installTemplate.isEnabled else{exit(33)}
     panel.confirmedTemplateInstall();guard !panel.busy else{exit(34)}
     panel.draftTemplate.performClick(nil);guard wait({!panel.busy}),panel.installTemplate.isEnabled,panel.output.string.contains("1.2.0") else{exit(35)}
-    panel.confirmedTemplateInstall();guard wait({!panel.busy}),panel.last?.installedId=="native-starter" else{exit(21)}
+    panel.confirmedTemplateInstall();guard wait({!panel.busy}),panel.last?.installedId=="native-starter",panel.last?.placement=="placed" else{exit(21)}
     print("PASS: actual native appearance selection and exact reviewed starter template installation.")
     bridge.close();bridge.child.waitUntilExit()
     guard bridge.child.terminationStatus==0 else{exit(12)}

@@ -74,3 +74,18 @@ test('DOM renderer treats all supplied text as literal nodes',()=>{
  assert.equal(root.children[0].children[0].textContent,'<img src=x>');
  assert.equal(root.children[0].children[1].children[0].textContent,'<script>no</script>');
 });
+
+test('exact-byte cache accelerates unchanged reads without surviving external updates or corruption',()=>withStore((store,dir)=>{
+ const a=fixture({blocks:[{type:'text',text:'first'}],resources:[]}),b=fixture({version:'0.1.1',blocks:[{type:'text',text:'second'}],resources:[]});
+ store.install(a,approve(a));assert.equal(store.projection('demo-app').text,'Demo\nfirst');
+ assert.equal(store.list()[0].version,'0.1.0');const external=new AppStore(dir);
+ external.install(b,approve(b));assert.equal(store.projection('demo-app').text,'Demo\nsecond');
+ const returned=store.render('demo-app',new Map());returned.blocks[0].text='untrusted';assert.equal(store.projection('demo-app').text,'Demo\nsecond');
+ external.disable('demo-app');assert.throws(()=>store.projection('demo-app'),/approved/);
+ external.rollback('demo-app','0.1.0',approve(a));assert.equal(store.projection('demo-app').text,'Demo\nfirst');
+ const file=path.join(dir,'state.json'),before=fs.readFileSync(file),stat=fs.statSync(file),bad=Buffer.from(before);
+ const offset=bad.indexOf(Buffer.from('first'));assert.ok(offset>=0);bad[offset]=102===bad[offset]?103:102;
+ fs.writeFileSync(file,bad);fs.utimesSync(file,stat.atime,stat.mtime);
+ assert.throws(()=>store.list());assert.throws(()=>store.projection('demo-app'));
+ fs.writeFileSync(file,before);assert.equal(store.projection('demo-app').text,'Demo\nfirst');
+}));

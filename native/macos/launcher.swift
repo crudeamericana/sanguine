@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Darwin
 
+enum LauncherArea:Int {case workspace=0,agent=1,community=2}
 final class Launcher:NSObject,NSWindowDelegate {
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
@@ -28,6 +29,17 @@ final class Launcher:NSObject,NSWindowDelegate {
     let node=NSButton(title:"Local node settings (isolated)",target:nil,action:nil)
     let code=NSButton(title:"Coding demo (local toolchain)",target:nil,action:nil)
     let cleanup=NSButton(title:"Cleanup demo (local toolchain)",target:nil,action:nil)
+    let workspaceNav=NSButton(title:"Canvas",target:nil,action:nil)
+    let agentNav=NSButton(title:"Agent",target:nil,action:nil)
+    let communityNav=NSButton(title:"Community",target:nil,action:nil)
+    let settingsDisclosure=NSButton(title:"Settings & help",target:nil,action:nil)
+    let developerDisclosure=NSButton(title:"Developer previews",target:nil,action:nil)
+    let pageHost=NSStackView()
+    var pages:[LauncherArea:NSView]=[:]
+    var settingsPage:NSView?,developerPage:NSView?
+    var pageWidths:[NSLayoutConstraint]=[]
+    var area:LauncherArea = .workspace
+    var settingsOpen=false,developerOpen=false
     let root:URL, resources:URL
     var children:[String:Process]=[:]
     var busy=false,lastOK=false
@@ -42,42 +54,76 @@ final class Launcher:NSObject,NSWindowDelegate {
         let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=3
         brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
         brand.layer?.cornerRadius=12
-        let explanation=NSTextField(wrappingLabelWithString:"Your personal workspace, built around you and your AI. Start locally with no account, payment, model download or network required.")
-        explanation.font = .systemFont(ofSize:14)
         for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(terminal,#selector(openTerminal)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
-        func group(_ title:String,_ buttons:[NSButton])->NSStackView{
-            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:14,weight:.semibold)
-            let v=NSStackView(views:([heading as NSView]+buttons.map{$0 as NSView}));v.orientation = .vertical;v.alignment = .leading;v.spacing=8
-            for b in buttons{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:28).isActive=true}
+        // Navigation changes visible controls only. Opening a child always requires its own button.
+        let primaryNavigation=[workspaceNav,agentNav,communityNav]
+        for (index,button) in primaryNavigation.enumerated(){
+            button.tag=index;button.setButtonType(.toggle);button.bezelStyle = .rounded
+            button.target=self;button.action=#selector(selectArea(_:));button.setAccessibilityLabel(button.title)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true
+        }
+        for (button,action) in [(settingsDisclosure,#selector(toggleSettings)),(developerDisclosure,#selector(toggleDeveloper))]{
+            button.setButtonType(.toggle);button.bezelStyle = .rounded;button.target=self;button.action=action
+            button.setAccessibilityLabel(button.title);button.heightAnchor.constraint(greaterThanOrEqualToConstant:36).isActive=true
+        }
+        terminal.toolTip="Open the local terminal. Nothing starts until you choose it."
+        func page(_ title:String,_ hint:String,_ buttons:[NSButton],primary:Bool=false)->NSStackView{
+            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:24,weight:.semibold)
+            let explanation=NSTextField(wrappingLabelWithString:hint);explanation.font = .systemFont(ofSize:14);explanation.textColor = .secondaryLabelColor
+            let v=NSStackView(views:([heading as NSView,explanation as NSView]+buttons.map{$0 as NSView}))
+            v.orientation = .vertical;v.alignment = .leading;v.spacing=10
+            v.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
+            v.wantsLayer=true;v.layer?.cornerRadius=12;v.layer?.borderWidth=1;v.layer?.borderColor=NSColor.separatorColor.cgColor
+            explanation.widthAnchor.constraint(equalTo:v.widthAnchor,constant:-28).isActive=true
+            for (index,button) in buttons.enumerated(){
+                button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
+                button.widthAnchor.constraint(equalTo:v.widthAnchor,constant:-28).isActive=true
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant:(primary && index==0) ? 48:36).isActive=true
+            }
             return v
         }
-        let startHeading=NSTextField(labelWithString:"Start here");startHeading.font = .systemFont(ofSize:20,weight:.semibold)
-        let startHint=NSTextField(wrappingLabelWithString:"Create a workspace, choose an editable dashboard, or connect an AI you already use. You can skip any step.");startHint.font = .systemFont(ofSize:14);startHint.textColor = .secondaryLabelColor
-        let startRow=NSStackView(views:[startCanvas,startTemplate,startAgent]);startRow.orientation = .horizontal;startRow.spacing=8;startRow.distribution = .fillEqually
-        for b in [startCanvas,startTemplate,startAgent]{b.bezelStyle = .rounded;b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true}
-        let gettingStarted=NSStackView(views:[startHeading,startHint,startRow]);gettingStarted.orientation = .vertical;gettingStarted.alignment = .leading;gettingStarted.spacing=12
-        gettingStarted.edgeInsets=NSEdgeInsets(top:16,left:16,bottom:16,right:16)
-        gettingStarted.wantsLayer=true;gettingStarted.layer?.cornerRadius=12
-        gettingStarted.layer?.borderWidth=1;gettingStarted.layer?.borderColor=NSColor.separatorColor.cgColor
-        startHint.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
-        startRow.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
-        let primary=group("Workspace",[workspace,localAgent,phase3,browser,media,terminal,recall])
-        terminal.toolTip="Open the local terminal. Nothing starts until you choose it."
-        let community=group("Community",[socialLocal,repos,rooms,appearance])
-        let support=group("Settings & help",[node,manual])
-        let experimental=group("Developer previews — optional",[sample,companion,code,cleanup])
-        let left=NSStackView(views:[primary,community]);left.orientation = .vertical;left.alignment = .leading;left.spacing=20
-        let right=NSStackView(views:[support,experimental]);right.orientation = .vertical;right.alignment = .leading;right.spacing=20
-        let columns=NSStackView(views:[left,right]);columns.orientation = .horizontal;columns.alignment = .top;columns.spacing=36;columns.distribution = .fillEqually
-        let stack=NSStackView(views:[brand,explanation,gettingStarted,columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
+        pages[.workspace]=page("Your canvas","Start with a canvas or make a tool of your own. Everything stays local until you choose to share.",[startCanvas,startTemplate,phase3,browser,media,terminal],primary:true)
+        pages[.agent]=page("Your AI","Connect an AI you already use. This is optional; no sign-in, download or paid usage starts here.",[startAgent,recall],primary:true)
+        pages[.community]=page("Community","Explore your feed, repositories and rooms. Joining and sharing are optional.",[socialLocal,repos,rooms,appearance],primary:true)
+        settingsPage=page("Settings & help","Local node settings are optional. Read the bundled guide offline.",[node,manual])
+        developerPage=page("Developer previews","Experimental local tools. They do not start automatically.",[sample,companion,code,cleanup])
+        let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure,developerDisclosure])
+        rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=10
+        rail.widthAnchor.constraint(equalToConstant:190).isActive=true
+        for view in rail.arrangedSubviews{view.widthAnchor.constraint(equalTo:rail.widthAnchor).isActive=true}
+        if let separator=rail.arrangedSubviews[4] as? NSBox{separator.boxType = .separator}
+        pageHost.orientation = .vertical;pageHost.alignment = .leading;pageHost.spacing=14
+        let columns=NSStackView(views:[rail,pageHost]);columns.orientation = .horizontal;columns.alignment = .top;columns.spacing=20
+        let stack=NSStackView(views:[columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
         stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
         let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
-        for v in [brand,explanation,gettingStarted,columns,status] as [NSView]{v.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true}
+        columns.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true
+        pageHost.widthAnchor.constraint(equalTo:columns.widthAnchor,constant:-210).isActive=true
+        status.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true
         window.contentView=scroll;window.minSize=NSSize(width:720,height:500);window.center()
+        renderNavigation()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
+    }
+    @objc func selectArea(_ sender:NSButton){guard let next=LauncherArea(rawValue:sender.tag) else{return};area=next;renderNavigation()}
+    @objc func toggleSettings(){settingsOpen.toggle();renderNavigation()}
+    @objc func toggleDeveloper(){developerOpen.toggle();renderNavigation()}
+    func renderNavigation(){
+        // Reattach a single selected page plus any explicitly disclosed secondary panels.
+        NSLayoutConstraint.deactivate(pageWidths);pageWidths.removeAll()
+        for view in pageHost.arrangedSubviews{pageHost.removeArrangedSubview(view);view.removeFromSuperview()}
+        var visible:[NSView]=[]
+        if let selected=pages[area]{visible.append(selected)}
+        if settingsOpen,let settings=settingsPage{visible.append(settings)}
+        if developerOpen,let developer=developerPage{visible.append(developer)}
+        for view in visible{
+            pageHost.addArrangedSubview(view)
+            let width=view.widthAnchor.constraint(equalTo:pageHost.widthAnchor);width.isActive=true;pageWidths.append(width)
+        }
+        for button in [workspaceNav,agentNav,communityNav]{button.state=button.tag==area.rawValue ? .on:.off}
+        settingsDisclosure.state=settingsOpen ? .on:.off;developerDisclosure.state=developerOpen ? .on:.off
     }
     func privateDir(_ url:URL)throws{
         let fm=FileManager.default
@@ -229,12 +275,20 @@ if smoke{
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
     guard l.startCanvas.title=="Start with canvas",l.startTemplate.title=="Choose a starter template",l.startAgent.title=="Connect your AI (optional)",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+    guard l.area == .workspace,l.workspaceNav.state == .on,!l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(39)}
+    l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty else{exit(40)}
+    l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty else{exit(41)}
+    l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty else{exit(42)}
+    l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty else{exit(43)}
+    l.settingsDisclosure.performClick(nil);guard !l.settingsOpen,l.pageHost.arrangedSubviews.count==1 else{exit(44)}
     let projection=root.appendingPathComponent("workspace/approved-widget.txt")
     if l.sample.isEnabled{
+        l.developerDisclosure.performClick(nil);guard l.developerOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty else{exit(45)}
         l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
+        l.developerDisclosure.performClick(nil);guard !l.developerOpen else{exit(46)}
     }
     guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
-    l.workspace.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
+    l.startCanvas.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
     guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
     l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
     let terminalRoot=root.resolvingSymlinksInPath().appendingPathComponent("terminal",isDirectory:true).standardizedFileURL

@@ -7,6 +7,10 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 **In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-integrated-qa).
 
+## Canvas · Community · Agent
+
+The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). Native visual acceptance of this redesigned candidate is pending.
+
 ## What you can build
 
 - **Use:** a native Blood canvas, five editable dashboard starters, AI connections, local media, private recall and Sanguine Terminal.
@@ -27,13 +31,13 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Verification status
 
-[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-integrated-qa/docs/standalone-integrated-qa.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the integrated source, including actual Unix ACP transport and CLI cancellation; subsequent packaging-only exclusion passed both local policy checks. Current native Mac gate remains pending.
+[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-integrated-qa/docs/standalone-integrated-qa.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the integrated source, including actual Unix ACP transport and CLI cancellation; subsequent packaging-only exclusion passed both local policy checks. Actual Apple Silicon canvas, accessible live refresh, layout persistence and pinned Freenet passed. Integrated installer remains pending: corrected Swift wrappers are undergoing native preflight.
 
 Portable checks previously passed: [unified workspace (137/137)](https://github.com/crudeamericana/sanguine/blob/standalone-unified-workspace/docs/standalone-unified-workspace.md), [design (10/10)](https://github.com/crudeamericana/sanguine/blob/standalone-polished-experience/docs/standalone-step2-polish.md), [AI connections (31/31)](https://github.com/crudeamericana/sanguine/blob/standalone-agent-connectivity/docs/standalone-step3-agents.md), eligible ChatGPT plan adapter (18/18; no real login exercised), [live widget refresh (16/16)](https://github.com/crudeamericana/sanguine/blob/standalone-live-widget-refresh/docs/standalone-live-widget-refresh.md), and [CLI (7/7)](https://github.com/crudeamericana/sanguine/blob/standalone-terminal-cli/docs/standalone-terminal-cli.md). These are separate historical suites, not a combined test total.
 
 Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md), [Apple Silicon internal package](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md) and [independent encrypted review](https://github.com/crudeamericana/sanguine/blob/social-independent-review/docs/independent-review-spec.md).
 
-**No current Mac installer or public release yet.** Latest native compile, clean install, UI/PTY acceptance and package measurements remain unverified. Real provider login, human proof and public federation require separate acceptance. Finish the standalone product and internal QA before owner beta; test with peers afterward.
+**No current Mac installer or public release yet.** Latest integrated native wrapper compile, clean install, terminal/PTY and package measurements remain unverified. Real provider login, human proof and public federation require separate acceptance. Finish the standalone product and internal QA before owner beta; test with peers afterward.
 
 ## Start here
 

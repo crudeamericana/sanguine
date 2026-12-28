@@ -22,3 +22,11 @@ test('QA proof binaries and browser proof script are not included in installed p
  assert.match(script,/stat -f "Compressed DMG bytes: %z"/);
  assert.match(script,/du -sk "\$RES"\/\*/);
 });
+
+test('installed terminal smoke receives the same canonical resource root as launcher',()=>{
+ const script=readFileSync(join(root,'native/macos/prove-beta.sh'),'utf8');
+ const terminal=readFileSync(join(root,'native/macos/terminal.swift'),'utf8');
+ assert.match(script,/R="\$\(cd "\$INST\/Contents\/Resources" && pwd -P\)"/);
+ assert.match(script,/--pty-smoke "\$STATE\/terminal" "\$R\/bin\/paradise"/);
+ assert.match(terminal,/cli\.deletingLastPathComponent\(\)\.path==bin\.path/);
+});

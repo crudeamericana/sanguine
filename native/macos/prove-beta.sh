@@ -99,7 +99,7 @@ echo "Installed resource component sizes (KiB):"; du -sk "$RES"/* | sort -nr
 hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -mountpoint "$MOUNT" -quiet
 ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
 hdiutil detach "$MOUNT" -quiet
-INST="$TMP/install/Paradise.app";R="$INST/Contents/Resources"
+INST="$TMP/install/Paradise.app";R="$(cd "$INST/Contents/Resources" && pwd -P)"
 codesign --verify --deep --strict "$INST"
 if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then
   PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-tools.sh"
@@ -111,6 +111,7 @@ OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
 PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" status
 PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" list
 "${OFFLINE[@]}" "$R/bin/sanguine-terminal" --self-test
+echo "Native terminal PTY smoke (canonical owner and installed resource paths)"
 "$R/bin/sanguine-terminal" --pty-smoke "$STATE/terminal" "$R/bin/paradise"
 cd "$STATE/workspace"
 (umask 077; printf 'sanguine-theme-v1:dark\n' > selected-theme.txt)

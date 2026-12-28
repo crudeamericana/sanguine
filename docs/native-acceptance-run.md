@@ -1,3 +1,3 @@
-# Corrected native Swift wrapper acceptance
+# Cohesive candidate native acceptance
 
-Source matches `8cc0042d89f75de819e801d92692eb83ff17ae4c` except this evidence note. Prior run 52209959848 demonstrated terminal typecheck fixed; phase3-tools initializer and social presentation inference failed. Both corrected with narrow behavior-preserving changes, 18 structural assertions and five separate display-format equivalence fixtures (JS, not native). One corrected standard free Mac run, no public artifacts or release.
+Exact product source `3f438a3fe95d9c2c3fddbf4bab6504931db23a99` (standalone-cohesive-workspace), except this evidence note; previous 52213648084 passed all seven Swift wrappers and built 235,308,470-byte signed DMG, installed UI/CLI through terminal filter; fixed probable noncanonical installed Resources argument in terminal PTY smoke. Current Canvas / Community / Agent design, exact reviewed creation-to-canvas and safe exact-byte store cache: 22/22 focused Node, 3/3 packaging policy, pinned Blood 0.0.23 check/lint zero/VM 2/2. One standard public free Mac acceptance, no artifact upload or release.
