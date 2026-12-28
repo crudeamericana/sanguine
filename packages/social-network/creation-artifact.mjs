@@ -1,6 +1,7 @@
 // Creation publishing uses inert bytes only. Rights confirmation is a claim, never ownership proof.
 import {createHash,randomBytes} from 'node:crypto';
 import fs from 'node:fs';
+import {inflateSync} from 'node:zlib';
 import path from 'node:path';
 import {canonical} from '../app-framework/protocol.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
@@ -27,21 +28,21 @@ export function validateCreationDescriptor(d){
 }
 const CRC_TABLE=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});
 function crc(b){let c=0xffffffff;for(const v of b)c=CRC_TABLE[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0}
-function png(b){
+function png(b,decode=false){
  check(b.length>=45&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),'invalid PNG');
- let pos=8,header=null,data=false,ended=false,chunks=0;
+ let pos=8,header=null,data=false,ended=false,chunks=0,channels=0;const idats=[];
  while(pos<b.length){
   check(++chunks<=512&&b.length-pos>=12,'PNG chunk limit');const n=b.readUInt32BE(pos),end=pos+12+n;
   check(end<=b.length,'invalid PNG length');const type=b.toString('ascii',pos+4,pos+8),payload=b.subarray(pos+8,pos+8+n);
   check(crc(b.subarray(pos+4,pos+8+n))===b.readUInt32BE(pos+8+n),'PNG CRC mismatch');
   if(!header){check(type==='IHDR'&&n===13,'PNG header required');const width=payload.readUInt32BE(0),height=payload.readUInt32BE(4);
-   check(validDim(width)&&validDim(height)&&width*height<=8_000_000&&payload[8]===8&&[2,6].includes(payload[9])&&payload[10]===0&&payload[11]===0&&payload[12]===0,'unsupported PNG dimensions or encoding');header={kind:'image-held',width,height};
-  }else if(type==='IDAT'){check(n>0&&!ended,'invalid PNG data');data=true}
+   check(validDim(width)&&validDim(height)&&width*height<=8_000_000&&payload[8]===8&&[2,6].includes(payload[9])&&payload[10]===0&&payload[11]===0&&payload[12]===0,'unsupported PNG dimensions or encoding');header={kind:'image-held',width,height};channels=payload[9]===6?4:3;
+  }else if(type==='IDAT'){check(n>0&&!ended,'invalid PNG data');data=true;if(decode)idats.push(payload)}
   else if(type==='IEND'){check(n===0&&data&&end===b.length,'invalid PNG end');ended=true}
   else throw Error('PNG metadata and other chunks held');
   pos=end;
  }
- check(ended,'PNG end required');return header;
+ check(ended,'PNG end required');return decode?{...header,channels,compressed:Buffer.concat(idats)}:header;
 }
 function video(b,filename){
  if(filename.endsWith('.mp4')){
@@ -66,6 +67,31 @@ export function inspectCreation({bytes,kind,filename,title,description,license,r
  else if(kind==='file')preview={kind:'download-only'};
  else throw Error('unsupported creation kind');
  return validateCreationDescriptor({format:'paradise.creation.v1',kind,title,description,filename,version,size:b.length,digest:digest(b),license,previous,preview});
+}
+// Opt-in bounded decoder for our strict PNG subset. Never decode generic media or URLs.
+export function previewCreationImage({descriptor,bytes}){
+ const d=validateCreationDescriptor(descriptor),b=bytesOf(bytes);check(d.kind==='image','PNG descriptor required');
+ check(same(d,inspectCreation({...d,bytes:b,rightsConfirmed:true})),'exact image bytes mismatch');
+ const {width,height,channels,compressed}=png(b,true),stride=width*channels,expected=(stride+1)*height;
+ let result;try{result=inflateSync(compressed,{maxOutputLength:expected,info:true})}catch{throw Error('PNG compressed data invalid')}
+ check(result.buffer.length===expected&&result.engine.bytesWritten===compressed.length,'PNG compressed data length mismatch');
+ const raw=result.buffer,scale=Math.min(1,128/width,128/height),outWidth=Math.max(1,Math.floor(width*scale)),outHeight=Math.max(1,Math.floor(height*scale));
+ const out=Buffer.alloc(outWidth*outHeight*4);let prev=Buffer.alloc(stride),row=Buffer.alloc(stride),target=0;
+ function paeth(a,b,c){const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c}
+ for(let y=0;y<height;y++){
+  const at=y*(stride+1),filter=raw[at];check(filter<=4,'invalid PNG row filter');
+  for(let x=0;x<stride;x++){
+   const a=x>=channels?row[x-channels]:0,up=prev[x],c=x>=channels?prev[x-channels]:0;
+   const f=filter===0?0:filter===1?a:filter===2?up:filter===3?Math.floor((a+up)/2):paeth(a,up,c);
+   row[x]=(raw[at+x+1]+f)&255;
+  }
+  if(target<outHeight&&y===Math.floor(target*height/outHeight)){
+   for(let x=0;x<outWidth;x++){const src=Math.floor(x*width/outWidth)*channels,dst=(target*outWidth+x)*4;out[dst]=row[src];out[dst+1]=row[src+1];out[dst+2]=row[src+2];out[dst+3]=channels===4?row[src+3]:255}
+   target++;
+  }
+  [prev,row]=[row,prev];
+ }
+ check(target===outHeight,'PNG preview incomplete');return {width:outWidth,height:outHeight,rgbaBase64:out.toString('base64')};
 }
 function inspectWidgetTitle(m){return JSON.parse(m).title}
 function same(a,b){return canonical(a)===canonical(b)}
