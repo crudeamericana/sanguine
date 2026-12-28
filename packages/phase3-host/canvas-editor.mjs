@@ -1,0 +1,129 @@
+// Canvas transaction boundary v1. Only reviewed zero-grant literal packages.
+// The display pointer is a single atomic file; installed library and canvas placement
+// are intentionally separate. Private journal recovers bookkeeping, not authority.
+import {open,realpath,rename,unlink} from "node:fs/promises";
+import {constants} from "node:fs";
+import {join} from "node:path";
+import {randomBytes,createHash} from "node:crypto";
+import {canonical,inspectPackage,makePackage} from "../app-framework/protocol.mjs";
+import {createTemplatePackage} from "../app-framework/design.mjs";
+import {createPortableLayout,inspectPortableLayout,remixPortableLayout} from "../app-framework/portable-layout.mjs";
+const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
+const fail=m=>{throw Error(m)};
+const check=(x,m)=>{if(!x)fail(m)};
+const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const literal=p=>{check(p.manifest.toolchain==="data-v1"&&p.resources.length===0&&p.bytes.source===p.bytes.artifact&&p.widget.blocks.every(b=>b.type==="text"),"only zero-grant literal canvas recipes supported");const text=p.manifest.title+"\n"+p.widget.blocks.map(b=>b.text).join("\n");check(Buffer.byteLength(text)<=1024&&text.trim()&&!/[\u0000-\u0008\u000b-\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text),"canvas text exceeds bound or contains unsafe display controls");return text};
+function snap(text){return {text,digest:sha(enc({text}))}}
+function checkedSnapshot(x){check(exact(x,["text","digest"])&&(x.text===null||typeof x.text==="string"&&Buffer.byteLength(x.text)<=1024&&x.text.trim())&&x.digest===snap(x.text).digest,"invalid canvas snapshot");return x}
+async function privateRead(path,max,missing=false){
+ let fd;try{fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW)}catch(e){if(missing&&e.code==="ENOENT")return null;throw e}
+ try{const s=await fd.stat();check(s.isFile()&&s.nlink===1&&(s.mode&0o077)===0&&s.uid===process.getuid?.()&&s.size>0&&s.size<=max&&await realpath(path)===path,"invalid private canvas file");const bytes=await fd.readFile();const a=await fd.stat();check(bytes.length===s.size&&a.size===s.size&&a.mtimeMs===s.mtimeMs&&a.ino===s.ino&&a.mode===s.mode&&a.uid===s.uid,"canvas file changed");return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}finally{await fd.close()}
+}
+async function syncDir(root){const fd=await open(root,constants.O_RDONLY|constants.O_DIRECTORY);try{await fd.sync()}finally{await fd.close()}}
+async function atomic(root,path,text,max){
+ await privateRead(path,max,true);
+ const tmp=join(root,".canvas-"+randomBytes(16).toString("hex"));
+ try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(text);await fd.sync()}finally{await fd.close()}await rename(tmp,path);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+}
+export function createCanvasEditor({root,workspace,store,readSelected,now=Date.now}){
+ const journal=join(root,"canvas-history.json");const projection=workspace&&join(workspace,"selected-widget.txt");const arrangement=workspace&&join(workspace,"shared-arrangement.txt");
+ let pending=null,candidate=null;
+ const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
+ const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
+ async function history(){
+  const raw=await privateRead(journal,8192,true);if(raw===null)return null;
+  const j=JSON.parse(raw);check(raw===enc(j)&&exact(j,["format","status","before","after","previous"])&&j.format==="paradise.canvas-history.v1"&&["pending","committed"].includes(j.status),"invalid private canvas history");
+  checkedSnapshot(j.before);checkedSnapshot(j.after);if(j.previous!==null)checkedSnapshot(j.previous);return j;
+ }
+ async function record(j){await atomic(root,journal,enc(j),8192)}
+ async function prior(){
+  let j=await history(),c=await current();
+  if(j?.status==="pending"){
+   // The exact before/after snapshots disambiguate crash after rename.
+   if(c.digest===j.after.digest){j={...j,status:"committed",previous:null};await record(j)}
+   else if(c.digest===j.before.digest){if(j.previous!==null){j={format:j.format,status:"committed",before:j.previous,after:j.before,previous:null};await record(j)}else return {c,j:null}}
+   else fail("canvas changed during incomplete transaction; prior version held");
+  }
+  return {c,j:j?.after.digest===c.digest?j:null}
+ }
+ async function switchView(before,after){
+  checkedSnapshot(before);checkedSnapshot(after);
+  check((await current()).digest===before.digest,"canvas changed; review again");
+  if(before.digest===after.digest)return false;
+  const old=await history();const previous=old?.status==="committed"&&old.after.digest===before.digest?old.before:null;
+  const j={format:"paradise.canvas-history.v1",status:"pending",before,after,previous};
+  await record(j);
+  check((await current()).digest===before.digest,"canvas changed before placement");
+  if(after.text===null){await unlink(projection);await syncDir(workspace)}
+  else await atomic(workspace,projection,after.text,1024);
+  await record({...j,status:"committed",previous:null});return true;
+ }
+ function review(kind,data,text){
+  check(Buffer.byteLength(text)<=10500,"complete review does not fit");
+  const ticket=randomBytes(16).toString("hex"), digest=sha(enc({format:"paradise.canvas-review.v1",kind,data}));
+  pending={kind,data,ticket,digest,expires:now()+120000};
+  return reply(text+"\nExact review: "+digest,{reviewTicket:ticket,reviewDigest:digest});
+ }
+ function consume(m,kind){
+  const p=pending;pending=null;
+  check(p&&p.kind===kind&&p.expires>=now()&&m.reviewTicket===p.ticket&&m.reviewDigest===p.digest&&m.licenseReviewed===true,"fresh exact canvas review required");return p.data
+ }
+ function summary(p){return p?("Candidate: "+p.manifest.title+" · "+p.manifest.id+"@"+p.manifest.version+"\nLicense: "+p.manifest.license+"\nSource: "+p.manifest.source.sha256+"\nArtifact: "+p.manifest.artifact.sha256+"\nManifest: "+p.digest+"\nRequired dependencies, permissions and network: none\nSize: "+Buffer.byteLength(enc(p.bytes))+" bytes\nNew literal content:\n"+literal(p)):"No widget included; current widget stays unchanged."}
+ async function stage(bytes,portable=null,source="scratch"){
+  const p=bytes?inspectPackage(bytes):null;if(p)literal(p);
+  const {c}=await prior();candidate={p,portable,source};
+  const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source};
+  const layout=portable?"\nPortable title: "+portable.recipe.title+"\nDescription: "+portable.recipe.description+"\nLicense: "+portable.recipe.license+"\nUnsigned attribution: "+portable.recipe.provenance.author+"\nParents: "+enc(portable.recipe.provenance.parents)+"\nShared arrangement: "+enc(portable.recipe.layout)+"Theme and arrangement are not applied automatically.": "";
+  return {...review("promote",data,"Staged privately; nothing installed or changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout),candidateHasWidget:!!p}
+ }
+ async function perform(m){
+  switch(m.kind){
+   case "canvas-status":{const {c,j}=await prior();return reply("Current canvas "+(c.text===null?"default":"selected")+"; "+(j?"previous version available":"no matching rollback")+".",{currentDigest:c.digest,previousAvailable:!!j})}
+   case "canvas-cancel":pending=null;candidate=null;return reply("Draft and review canceled; working canvas unchanged.")
+   case "canvas-stage":{
+    pending=null;candidate=null;check(typeof m.text==="string"&&Buffer.byteLength(m.text)<=900,"literal draft exceeds bound");
+    return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license??"UNLICENSED",blocks:[{type:"text",text:m.text}]}))
+   }
+   case "canvas-stage-template":pending=null;candidate=null;return stage(createTemplatePackage(m.templateId,{id:m.id,version:m.version??"1.0.0",license:m.license??"UNLICENSED",...(m.title===undefined?{}:{title:m.title}),...(m.values===undefined?{}:{values:m.values})}),null,"starter");
+   case "canvas-stage-agent":{
+    pending=null;candidate=null;const raw=await readSelected(m.path,32768),d=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)),p=inspectPackage(d.bytes);
+    check(d.digest===p.digest&&d.installed===false&&d.published===false&&p.manifest.license==="UNLICENSED","private agent draft required");return stage(p.bytes,null,"agent")
+   }
+   case "canvas-stage-layout":{
+    pending=null;candidate=null;const portable=inspectPortableLayout(await readSelected(m.path,128*1024));return stage(portable.recipe.widget,portable,"selected-layout")
+   }
+   case "canvas-keep":{
+    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});return reply("Kept approved local widget in Tools. Canvas and arrangement unchanged.",{installedId:p.manifest.id,placement:"kept"});
+   }
+   case "canvas-promote":{
+    const d=consume(m,"promote");check((await current()).digest===d.before.digest,"canvas changed; review again");
+    let placed=false,installedId=null,selectedDigest=null,selectedVersion=null;
+    if(d.bytes){const p=inspectPackage(d.bytes);const text=literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});installedId=p.manifest.id;
+     try{const selected=store.projection(p.manifest.id);check(selected.digest===p.digest&&selected.text===text,"installed version changed");await switchView(d.before,snap(text));placed=true;selectedDigest=p.digest;selectedVersion=p.manifest.version}
+     catch{const actual=await current();if(actual.digest!==d.before.digest)throw Error("canvas write outcome uncertain; inspect status before retry");return reply("Installed locally, but canvas did not change. Review again.",{installedId,placement:"installed-not-placed"})}
+    }
+    if(d.portable){const v=inspectPortableLayout(Buffer.from(d.portable));const l=v.recipe.layout;try{await atomic(workspace,arrangement,"sanguine-layout-v1:"+(l.swapped?"1":"0")+(l.expanded?"1":"0")+"\n",64)}catch{return reply("Widget placement "+(placed?"completed":"unchanged")+"; shared arrangement could not be saved.",{installedId,placement:placed?"placed":"unchanged",arrangementSaved:false})}}
+    return reply((placed?"Approved version added to canvas. Canvas refresh shows it.":"Current widget unchanged.")+(d.portable?" Shared arrangement ready: use Apply shared arrangement on Canvas; choose theme separately.":""),{installedId,selectedId:installedId,selectedDigest,selectedVersion,placement:placed?"placed":"unchanged",arrangementSaved:!!d.portable})
+   }
+   case "canvas-rollback-review":{
+    pending=null;const {c,j}=await prior();check(j,"no matching previous canvas version");return review("rollback",{before:c,after:j.before},"Restore previous exact canvas display?\nCurrent:\n"+(c.text??"(default canvas)")+"\nRestore:\n"+(j.before.text??"(default canvas)")+"\nInstalled library, layout, theme and private files stay unchanged.")
+   }
+   case "canvas-rollback":{
+    const d=consume(m,"rollback"),{c,j}=await prior();check(j&&c.digest===d.before.digest&&j.before.digest===d.after.digest,"rollback changed; review again");await switchView(c,d.after);return reply("Previous canvas display restored. Refresh Canvas; installed library unchanged.",{placement:"placed"})
+   }
+   case "canvas-export-review":{
+    pending=null;check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
+    let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
+    const opts={title:m.title,description:m.description,author:m.author,license:m.license,rightsConfirmed:true,layout:m.layout,widget};
+    const out=candidate?.portable?remixPortableLayout(candidate.portable.bytes,opts):createPortableLayout(opts);
+    return review("export",{bytes:out.bytes.toString(),digest:out.digest},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
+   }
+   case "canvas-export":{
+    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json");const fd=await open(exportPath,"wx",0o600);
+    try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await syncDir(root);return reply("Reviewed portable layout saved locally (not published): "+exportPath,{exportPath})
+   }
+   default:fail("unsupported canvas editor action");
+  }
+ }
+ return {perform,cancel(){pending=null;candidate=null}}
+}

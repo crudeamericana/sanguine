@@ -5,7 +5,7 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-cohesive-workspace).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-intelligent-canvas).
 
 ## Canvas · Community · Agent
 
@@ -13,7 +13,9 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 **Living Profiles:** [Living Profiles v1](docs/living-profiles.md) adds a private-first MySpace-inspired editor, signed versions, credited remixes and local retention. Actual portable tests and [new native profile acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52245465554) passed; installed renderer and signed private/public save/reopen verified. Current measured DMG 235.43 MB, no retained artifact. The previous baseline Mac acceptance remains verified.
 
-**Agent Companion v1 candidate:** [truthful heartbeat and optional cosmetic recognition](docs/agent-companion.md) uses trusted lifecycle events, actual consent, minimal native animation and verified local achievement evidence. Portable acceptance passed; current native gate pending.
+**Agent Companion v1:** [truthful heartbeat and optional cosmetic recognition](docs/agent-companion.md) uses trusted lifecycle events, actual consent, minimal native animation and verified local achievement evidence. 127/127 portable checks and [corrected Apple Silicon acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52254897576) passed, including actual agent dispatch/completion, renderer and installed profile appearance/reopen. Latest measured DMG 235.52 MB; no retained installer.
+
+**Intelligent Canvas v1 candidate:** [staged recipes, exact promotion/rollback and portable selected layouts](docs/intelligent-canvas.md) are now implemented; 52/52 portable regression/package checks and final 13/13 focused passed. Native acceptance pending; no public installer.
 
 ## What you can build
 
@@ -35,24 +37,24 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 ## Verification status
 
-[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-cohesive-workspace/docs/cohesive-workspace.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the earlier integrated source, followed by focused cohesive and terminal checks. [Native acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52218033140) passed all ten steps on the exact corrected Apple Silicon candidate: seven Swift wrappers, native Blood canvas, mounted/relocated installer, actual PTY and reinstall persistence.
+[Current standalone QA](https://github.com/crudeamericana/sanguine/blob/standalone-intelligent-canvas/docs/cohesive-workspace.md): [232/232 actual portable checks passed](https://github.com/crudeamericana/sanguine/actions/runs/52198471016) on the earlier integrated source, followed by focused cohesive and terminal checks. [Native acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52218033140) passed all ten steps on the exact corrected Apple Silicon candidate: seven Swift wrappers, native Blood canvas, mounted/relocated installer, actual PTY and reinstall persistence.
 
 Portable checks previously passed: [unified workspace (137/137)](https://github.com/crudeamericana/sanguine/blob/standalone-unified-workspace/docs/standalone-unified-workspace.md), [design (10/10)](https://github.com/crudeamericana/sanguine/blob/standalone-polished-experience/docs/standalone-step2-polish.md), [AI connections (31/31)](https://github.com/crudeamericana/sanguine/blob/standalone-agent-connectivity/docs/standalone-step3-agents.md), eligible ChatGPT plan adapter (18/18; no real login exercised), [live widget refresh (16/16)](https://github.com/crudeamericana/sanguine/blob/standalone-live-widget-refresh/docs/standalone-live-widget-refresh.md), and [CLI (7/7)](https://github.com/crudeamericana/sanguine/blob/standalone-terminal-cli/docs/standalone-terminal-cli.md). These are separate historical suites, not a combined test total.
 
 Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md), [Apple Silicon internal package](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md) and [independent encrypted review](https://github.com/crudeamericana/sanguine/blob/social-independent-review/docs/independent-review-spec.md).
 
-**Internal Mac installer QA passed; no retained installer or public release yet.** The tested ad-hoc DMG was temporary. Next: private owner beta delivery, then owner QA and peer testing. Real provider login, human proof and public federation remain separately gated. Living profiles, companion heartbeat, reviewed recipes and richer workspace snapshots are planned extensions.
+**Internal Mac installer QA passed; no retained installer or public release yet.** The tested ad-hoc DMG was temporary. Next: Step 3 native acceptance, then unified Community/open protocol, final QA and private owner beta delivery, then owner QA and peer testing. Real provider login, human proof and public federation remain separately gated. Living Profiles and companion heartbeat v1 are native verified; staged recipes and portable selected layouts are under native acceptance. Full unified Community and open protocol remain planned.
 
 ## Start here
 
-- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-cohesive-workspace/AGENTS.md): development, permissions and agent onboarding.
-- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-cohesive-workspace/vendor/blood/0.0.23): official language guide and examples.
-- [Design system](https://github.com/crudeamericana/sanguine/blob/standalone-cohesive-workspace/docs/design-system.md) · [Terminal and CLI](https://github.com/crudeamericana/sanguine/blob/standalone-cohesive-workspace/docs/standalone-terminal-cli.md) · [Technical documentation](https://github.com/crudeamericana/sanguine/tree/standalone-cohesive-workspace/docs).
+- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-intelligent-canvas/AGENTS.md): development, permissions and agent onboarding.
+- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-intelligent-canvas/vendor/blood/0.0.23): official language guide and examples.
+- [Design system](https://github.com/crudeamericana/sanguine/blob/standalone-intelligent-canvas/docs/design-system.md) · [Terminal and CLI](https://github.com/crudeamericana/sanguine/blob/standalone-intelligent-canvas/docs/standalone-terminal-cli.md) · [Technical documentation](https://github.com/crudeamericana/sanguine/tree/standalone-intelligent-canvas/docs).
 
 In an isolated development environment with Node 24:
 
 ```sh
-git clone --branch standalone-cohesive-workspace --single-branch https://github.com/crudeamericana/sanguine.git
+git clone --branch standalone-intelligent-canvas --single-branch https://github.com/crudeamericana/sanguine.git
 cd sanguine
 # Read AGENTS.md first.
 node tools/blood/verify-manual.mjs

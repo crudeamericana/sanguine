@@ -13,7 +13,9 @@ struct InstalledTool:Decodable {let id:String;let version:String}
 struct StarterSection:Decodable {let key:String;let label:String;let example:String}
 struct StarterTemplate:Decodable {let id:String;let title:String;let description:String;let sections:[StarterSection]}
 struct StarterForm:Equatable {let templateId:String;let id:String;let version:String;let title:String;let license:String;let values:[String:String]}
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String? }
+struct CanvasLiteralForm:Equatable {let id:String;let version:String;let title:String;let text:String;let license:String}
+struct CanvasExportForm:Equatable {let title:String;let description:String;let author:String;let license:String;let theme:String;let swapped:Bool;let expanded:Bool;let includeCandidate:Bool}
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let candidateHasWidget:Bool? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -93,9 +95,9 @@ final class LocalWebPreview:NSObject,WKNavigationDelegate,WKUIDelegate,NSWindowD
 
 // One fixed entry route per launcher destination. No URL, command string or runtime path comes from navigation.
 enum WorkspaceRoute:String {
-    case catalog, media, browser, templates
+    case catalog, media, browser, templates, canvas
     var index:Int {
-        switch self {case .catalog:return 0;case .media:return 1;case .browser:return 2;case .templates:return 3}
+        switch self {case .catalog:return 0;case .media:return 1;case .browser:return 2;case .templates,.canvas:return 3}
     }
 }
 final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDelegate {
@@ -118,9 +120,29 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var sectionFields:[String:NSTextField]=[:]
     var reviewedForm:StarterForm?
     let listTemplates=NSButton(title:"List starter templates",target:nil,action:nil)
-    let externalDraft=NSButton(title:"Review external agent draft file",target:nil,action:nil)
-    let draftTemplate=NSButton(title:"Review local starter",target:nil,action:nil)
-    let installTemplate=NSButton(title:"Review & add to canvas",target:nil,action:nil)
+    let externalDraft=NSButton(title:"Stage agent draft…",target:nil,action:nil)
+    let draftTemplate=NSButton(title:"Stage selected starter",target:nil,action:nil)
+    let installTemplate=NSButton(title:"Approve & promote to canvas…",target:nil,action:nil)
+    let canvasID=NSTextField(),canvasVersion=NSTextField(),canvasTitle=NSTextField(),canvasText=NSTextField()
+    let canvasLicense=NSPopUpButton()
+    let canvasState=NSTextField(wrappingLabelWithString:"No reviewed canvas candidate.")
+    let canvasStage=NSButton(title:"Stage literal tool",target:nil,action:nil)
+    let canvasLayoutImport=NSButton(title:"Stage shared layout…",target:nil,action:nil)
+    let canvasRefresh=NSButton(title:"Read canvas status",target:nil,action:nil)
+    let canvasCancel=NSButton(title:"Discard staged preview…",target:nil,action:nil)
+    let canvasRollbackReview=NSButton(title:"Review previous version",target:nil,action:nil)
+    let canvasRollback=NSButton(title:"Approve restore…",target:nil,action:nil)
+    let exportTitle=NSTextField(),exportDescription=NSTextField(),exportAuthor=NSTextField()
+    let exportTheme=NSPopUpButton()
+    let exportSwap=NSButton(checkboxWithTitle:"Swap panels",target:nil,action:nil)
+    let exportExpand=NSButton(checkboxWithTitle:"Expand widget",target:nil,action:nil)
+    let exportWidget=NSButton(checkboxWithTitle:"Include staged widget",target:nil,action:nil)
+    let exportReview=NSButton(title:"Review CC0 layout export…",target:nil,action:nil)
+    let exportSave=NSButton(title:"Approve local export…",target:nil,action:nil)
+    let exportReveal=NSButton(title:"Reveal exported file",target:nil,action:nil)
+    var canvasReview:ToolReply?,canvasReviewKind="",canvasSource=""
+    var reviewedLiteral:CanvasLiteralForm?,reviewedExport:CanvasExportForm?
+    var canvasCandidate=false,canvasPreviousAvailable=false,canvasCurrentDigest:String?,canvasExportPath:String?
     var templateReview:ToolReply?,copyReview:ToolReply?,roomReview:ToolReply?,roomURL:URL?
     var receivedCopy=false,roomRunning=false
     let prepareCopy=NSButton(title:"Prepare local copy",target:nil,action:nil)
@@ -173,12 +195,25 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         browser.toolTip="Checks installation and exact digest. Does not launch a runtime without approval."
         appearances.addItems(withTitles:["Dark · Sanguine","Light · Sanguine"]);templateID.placeholderString="New app ID";templateTitle.placeholderString="App title"
         appearances.target=self;appearances.action=#selector(previewTheme)
-        licenseChoice.addItems(withTitles:["Private · Unlicensed","MIT · I grant this license"])
+        licenseChoice.addItems(withTitles:["Private · UNLICENSED","CC0 · I own this content"])
         licenseChoice.target=self;licenseChoice.action=#selector(templateEdited)
         templates.target=self;templates.action=#selector(selectTemplate)
         templateID.delegate=self;templateTitle.delegate=self;templateVersion.delegate=self
         templateVersion.placeholderString="1.0.0";templateVersion.toolTip="Version · use a new version when updating a tool";templateVersion.widthAnchor.constraint(greaterThanOrEqualToConstant:90).isActive=true;templateVersion.setAccessibilityLabel("Template version")
         templateDescription.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true
+        canvasID.placeholderString="Tool ID, e.g. my-notes";canvasVersion.stringValue="1.0.0";canvasVersion.placeholderString="Version"
+        canvasTitle.placeholderString="Tool title";canvasText.placeholderString="Literal content (up to 900 UTF-8 bytes)"
+        canvasLicense.addItems(withTitles:["Private · UNLICENSED","CC0 · I own this content"]);canvasLicense.target=self;canvasLicense.action=#selector(canvasLiteralEdited);canvasLicense.setAccessibilityLabel("Literal tool license")
+        exportTitle.placeholderString="Layout title";exportDescription.placeholderString="Short description";exportAuthor.placeholderString="Your attribution name"
+        exportTheme.addItems(withTitles:["Dark","Light"])
+        canvasState.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true
+        for field in [canvasID,canvasVersion,canvasTitle,canvasText,exportTitle,exportDescription,exportAuthor]{
+            field.delegate=self;field.widthAnchor.constraint(greaterThanOrEqualToConstant:120).isActive=true
+            field.setAccessibilityLabel(field.placeholderString ?? "Canvas editor field")
+        }
+        for control in [exportTheme,exportSwap,exportExpand,exportWidget]{control.target=self;control.action=#selector(canvasExportEdited)}
+        let canvasControls:[(NSButton,Selector)]=[(canvasStage,#selector(stageCanvasLiteral)),(canvasLayoutImport,#selector(stageCanvasLayout)),(canvasRefresh,#selector(readCanvasStatus)),(canvasCancel,#selector(cancelCanvas)),(canvasRollbackReview,#selector(reviewCanvasRollback)),(canvasRollback,#selector(approveCanvasRollback)),(exportReview,#selector(reviewCanvasExport)),(exportSave,#selector(approveCanvasExport)),(exportReveal,#selector(revealCanvasExport))]
+        for (button,action) in canvasControls{button.target=self;button.action=action;button.setAccessibilityLabel(button.title)}
         templateSections.orientation = .vertical;templateSections.alignment = .leading;templateSections.spacing=6
         themePreview.setContentHuggingPriority(.required,for:.horizontal)
         previewTheme()
@@ -194,11 +229,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         scroll.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
         player.controlsStyle = .inline;player.heightAnchor.constraint(equalToConstant:170).isActive=true;player.widthAnchor.constraint(greaterThanOrEqualToConstant:650).isActive=true
         func line(_ views:[NSView])->NSStackView{let s=NSStackView(views:views);s.orientation = .horizontal;s.spacing=8;return s}
-        func tab(_ label:String,_ views:[NSView]){
+        func tab(_ label:String,_ views:[NSView],scrollable:Bool=false){
             let item=NSTabViewItem(identifier:label);item.label=label
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=10
             content.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
-            item.view=content;tabs.addTabViewItem(item)
+            if scrollable{let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc}else{item.view=content};tabs.addTabViewItem(item)
         }
         func heading(_ title:String)->NSTextField{
             let label=NSTextField(labelWithString:title);label.font=NSFont.systemFont(ofSize:16,weight:.semibold);return label
@@ -215,11 +250,20 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tab("Browser",[heading("Browse safely"),note("The built-in offline preview requires no installed browser, website, account or network access."),
             line([nativePreview]),heading("Optional browser runtime"),note("Check whether the reviewed runtime is available. It uses a fresh isolated profile and cannot launch without exact approval."),
             line([browser,read,details,stop])])
-        tab("Appearance & starters",[heading("Make Paradise yours"),note("Preview the appearance, then save it to refresh any open canvas."),
-            line([appearances,themePreview,applyTheme,readTheme]),themeState,
-            heading("Starter tools"),note("Choose a template and edit its three literal sections. Installation stays local; no code runs."),
-            line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,
-            line([draftTemplate,installTemplate,externalDraft])])
+        var editorViews:[NSView]=[heading("Canvas editor"),note("Create, preview and deliberately promote a private, literal tool. No account, executable code, network or resource grants are needed."),canvasState,
+            line([canvasRefresh,canvasCancel]),heading("1 · Create or import"),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
+            heading("Start from a template"),note("Choose a starter and edit its literal sections, then stage it in the same review flow."),
+            line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
+            line([externalDraft,canvasLayoutImport])]
+        let reviewViews:[NSView]=[heading("2 · Review & promote"),note("Action details show the exact staged recipe, digest and capabilities. On Canvas, explicitly enable draft preview if desired. Promotion is separate."),
+            installTemplate,heading("3 · Restore safely"),line([canvasRollbackReview,canvasRollback]),
+            note("Imported arrangement is staged only. Use Canvas's Apply shared arrangement button to apply it; theme is never automatic.")]
+        editorViews.append(contentsOf:reviewViews)
+        let exportViews:[NSView]=[heading("Share a local layout file"),note("Export a CC0 layout-only file, or explicitly include an eligible staged widget you own. Nothing is published or automatically opened."),
+            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),
+            heading("Appearance"),note("Preview appearance, then save to refresh an open canvas."),line([appearances,themePreview,applyTheme,readTheme]),themeState]
+        editorViews.append(contentsOf:exportViews)
+        tab("Canvas editor",editorViews,scrollable:true)
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
         tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
@@ -259,7 +303,16 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         templateID.isEnabled = !busy && templates.numberOfItems>0;templateTitle.isEnabled=templateID.isEnabled;templateVersion.isEnabled=templateID.isEnabled;licenseChoice.isEnabled=templateID.isEnabled
         for field in sectionFields.values{field.isEnabled=templateID.isEnabled}
         externalDraft.isEnabled = !busy;draftTemplate.isEnabled = !busy && starterForm() != nil
-        installTemplate.isEnabled = !busy && displayed(templateReview) && reviewedForm != nil && reviewedForm==starterForm()
+        installTemplate.isEnabled = !busy && canvasPromotionReady()
+        canvasStage.isEnabled = !busy && canvasLiteralForm() != nil
+        canvasLayoutImport.isEnabled = !busy;canvasRefresh.isEnabled = !busy;canvasCancel.isEnabled = !busy
+        canvasRollbackReview.isEnabled = !busy && canvasPreviousAvailable
+        canvasRollback.isEnabled = !busy && canvasReviewKind=="rollback" && displayed(canvasReview)
+        exportWidget.isEnabled = !busy && canvasCandidate;exportReview.isEnabled = !busy && canvasExportForm() != nil
+        exportSave.isEnabled = !busy && canvasReviewKind=="export" && displayed(canvasReview) && reviewedExport == canvasExportForm()
+        exportReveal.isEnabled = !busy && canvasExportPath != nil
+        let editor:[NSControl]=[canvasID,canvasVersion,canvasTitle,canvasText,canvasLicense,exportTitle,exportDescription,exportAuthor,exportTheme,exportSwap,exportExpand]
+        for control in editor{control.isEnabled = !busy}
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
@@ -387,7 +440,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let row=NSStackView(views:[label,field]);row.orientation = .horizontal;row.spacing=8
             sectionFields[section.key]=field;templateSections.addArrangedSubview(row)
         }
-        status.stringValue="Edit the sections, then review before installing.";refresh()
+        status.stringValue="Edit the sections, then stage and review before promoting.";refresh()
     }
     func starterForm()->StarterForm?{
         guard let item=templates.selectedItem?.representedObject as? StarterTemplate,
@@ -402,61 +455,198 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.utf8.count<=300 else{return nil}
             values[section.key]=text
         }
-        return StarterForm(templateId:item.id,id:templateID.stringValue,version:templateVersion.stringValue,title:templateTitle.stringValue,license:licenseChoice.indexOfSelectedItem==1 ? "MIT":"UNLICENSED",values:values)
+        return StarterForm(templateId:item.id,id:templateID.stringValue,version:templateVersion.stringValue,title:templateTitle.stringValue,license:licenseChoice.indexOfSelectedItem==1 ? "CC0-1.0":"UNLICENSED",values:values)
+    }
+    private func canvasLiteralForm()->CanvasLiteralForm?{
+        let id=canvasID.stringValue,version=canvasVersion.stringValue,title=canvasTitle.stringValue,text=canvasText.stringValue
+        guard id.range(of:"^[a-z][a-z0-9-]{1,63}$",options:.regularExpression) != nil,
+            version.range(of:"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",options:.regularExpression) != nil,
+            !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=128,
+            !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.utf8.count<=900 else{return nil}
+        return CanvasLiteralForm(id:id,version:version,title:title,text:text,license:canvasLicense.indexOfSelectedItem==1 ? "CC0-1.0":"UNLICENSED")
+    }
+    private func canvasExportForm()->CanvasExportForm?{
+        let title=exportTitle.stringValue,description=exportDescription.stringValue,author=exportAuthor.stringValue
+        guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=128,
+            description.utf8.count<=512,!author.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,author.utf8.count<=128,
+            exportWidget.state != .on || canvasCandidate else{return nil}
+        return CanvasExportForm(title:title,description:description,author:author,license:"CC0-1.0",theme:exportTheme.indexOfSelectedItem==1 ? "light":"dark",swapped:exportSwap.state == .on,expanded:exportExpand.state == .on,includeCandidate:exportWidget.state == .on)
+    }
+    private func canvasPromotionReady()->Bool{
+        guard canvasReviewKind=="stage",displayed(canvasReview) else{return false}
+        if canvasSource=="template"{return reviewedForm != nil && reviewedForm==starterForm()}
+        if canvasSource=="literal"{return reviewedLiteral != nil && reviewedLiteral==canvasLiteralForm()}
+        return canvasSource=="agent" || canvasSource=="layout"
+    }
+    private func invalidateCanvasReview(){
+        canvasReview=nil;canvasReviewKind="";canvasSource="";reviewedLiteral=nil;reviewedExport=nil
+        templateReview=nil;reviewedForm=nil
     }
     @objc func templateEdited(){
+        if canvasReviewKind=="stage" && canvasSource=="template"{invalidateCanvasReview()}
         templateReview=nil;reviewedForm=nil
-        status.stringValue=starterForm()==nil ? "Use a lowercase app ID, a version like 1.0.0, a title and 1–300 UTF-8 bytes per section." : "Ready to review updated starter."
+        status.stringValue=starterForm()==nil ? "Use a lowercase app ID, a version like 1.0.0, a title and 1–300 UTF-8 bytes per section." : "Ready to stage updated starter."
         refresh()
     }
-    func controlTextDidChange(_ notification:Notification){templateEdited()}
-    // Single review sheet, two explicitly different outcomes. Cancel is the
-    // second/default escape route; installation alone never changes the canvas.
-    func choosePlacement(_ title:String,_ message:String)->Bool? {
-        let alert=NSAlert()
-        alert.messageText=title
-        alert.informativeText=message+"\nNothing is executed or published."
-        alert.addButton(withTitle:"Add to canvas")
-        alert.addButton(withTitle:"Cancel")
-        alert.addButton(withTitle:"Keep in tools")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:return true
-        case .alertThirdButtonReturn:return false
-        default:return nil
+    @objc func canvasLiteralEdited(){
+        if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}
+        refresh()
+    }
+    @objc func canvasExportEdited(){
+        if canvasReviewKind=="export"{invalidateCanvasReview()}
+        refresh()
+    }
+    func controlTextDidChange(_ notification:Notification){
+        guard let field=notification.object as? NSTextField else{return}
+        if [canvasID,canvasVersion,canvasTitle,canvasText].contains(where:{$0===field}){
+            if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}
+            status.stringValue="Literal editor changed. Stage the exact new content before promoting.";refresh();return
+        }
+        if [exportTitle,exportDescription,exportAuthor].contains(where:{$0===field}){canvasExportEdited();return}
+        templateEdited()
+    }
+    private func updateCanvasState(_ r:ToolReply){
+        if let prior=r.previousAvailable{canvasPreviousAvailable=prior}
+        if let digest=r.currentDigest{canvasCurrentDigest=digest}
+        let current=canvasCurrentDigest.map{String($0.prefix(12))} ?? "No reviewed selection reported"
+        let candidate=canvasCandidate ? " · Staged preview available":""
+        let previous=canvasPreviousAvailable ? " · Previous version available":""
+        canvasState.stringValue="Canvas selection: "+current+candidate+previous
+    }
+    func loadCanvasStatus(after:@escaping()->Void){
+        request(["kind":"canvas-status"]){r in
+            if r.ok{self.canvasCurrentDigest=r.currentDigest;self.updateCanvasState(r)}
+            if self.canvasReview==nil{self.output.string=r.text}
+            after()
         }
     }
-    @objc func reviewExternalDraft(){
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
-        guard panel.runModal() == .OK,let url=panel.url else{return}
-        templateReview=nil;reviewedForm=nil
-        request(["kind":"agent-draft-inspect","path":url.path]){r in
+    @objc func readCanvasStatus(){loadCanvasStatus(after:{})}
+    private func stageCanvas(_ action:[String:Any],source:String,literal:CanvasLiteralForm?=nil,starter:StarterForm?=nil){
+        invalidateCanvasReview()
+        request(action){r in
             self.output.string=r.text
-            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest,
-                  let place=self.choosePlacement("Review your agent's creation",r.text+"\nChoose where to keep this exact private literal tool.") else{return}
-            let kind=place ? "template-install-and-place" : "template-install"
-            self.request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){rr in
-                self.output.string=rr.text
-                if let id=rr.installedId{self.installedId=id}
+            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{
+                self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource=source
+                self.reviewedLiteral=literal;self.reviewedForm=starter;self.templateReview=source=="template" ? r:nil
+                self.canvasCandidate=true
+                self.status.stringValue="Candidate staged privately. Review exact Action details; nothing placed."
+            }else{
+                self.canvasCandidate=false;self.exportWidget.state = .off
             }
+            self.updateCanvasState(r)
         }
+    }
+    @objc func stageCanvasLiteral(){
+        guard let form=canvasLiteralForm() else{return}
+        if form.license=="CC0-1.0" && !confirm("Grant CC0 to this owned literal tool?","Confirm you own the content and can grant CC0. It remains a private staged candidate until deliberately promoted or exported."){return}
+        let request:[String:Any]=["kind":"canvas-stage","id":form.id,"version":form.version,"title":form.title,"text":form.text,"license":form.license]
+        stageCanvas(request,source:"literal",literal:form)
+    }
+    @objc func reviewExternalDraft(){
+        let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        stageCanvas(["kind":"canvas-stage-agent","path":url.path],source:"agent")
+    }
+    @objc func stageCanvasLayout(){
+        let panel=NSOpenPanel();panel.title="Select a portable layout file";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        stageCanvas(["kind":"canvas-stage-layout","path":url.path],source:"layout")
     }
     @objc func reviewTemplate(){
         guard let form=starterForm() else{return}
-        templateReview=nil;reviewedForm=nil
-        request(["kind":"template-draft","templateId":form.templateId,"id":form.id,"version":form.version,"title":form.title,"license":form.license,"values":form.values]){r in
-            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.templateReview=r;self.reviewedForm=form};self.output.string=r.text
+        if form.license=="CC0-1.0" && !confirm("Grant CC0 to this owned starter?","Confirm the edited content is yours to release under CC0. The candidate is still private until deliberately shared."){return}
+        let action:[String:Any]=["kind":"canvas-stage-template","templateId":form.templateId,"id":form.id,"version":form.version,"title":form.title,"license":form.license,"values":form.values]
+        stageCanvas(action,source:"template",starter:form)
+    }
+    private func canvasReviewChoice(_ heading:String,_ r:ToolReply,allowKeep:Bool=false)->NSApplication.ModalResponse{
+        guard displayed(r),let digest=r.reviewDigest,r.text.utf8.count<=40000 else{return .abort}
+        let alert=NSAlert();alert.messageText=heading
+        alert.informativeText="Review the exact local recipe, capabilities and digest. Nothing runs or publishes automatically."
+        let scroll=NSScrollView(frame:NSRect(x:0,y:0,width:510,height:240))
+        let detail=NSTextView(frame:scroll.bounds);detail.isEditable=false;detail.isSelectable=true;detail.isRichText=false
+        detail.font = .monospacedSystemFont(ofSize:11,weight:.regular);detail.isVerticallyResizable=true
+        detail.autoresizingMask=[.width];detail.textContainer?.widthTracksTextView=true
+        detail.string=r.text+"\n\nReview digest: "+digest
+        scroll.documentView=detail;scroll.hasVerticalScroller=true;alert.accessoryView=scroll
+        alert.addButton(withTitle:allowKeep ? "Add to canvas" : "Approve exact action")
+        if allowKeep{alert.addButton(withTitle:"Keep in tools")}
+        alert.addButton(withTitle:"Cancel")
+        return alert.runModal()
+    }
+    private func confirmCanvasReview(_ heading:String,_ r:ToolReply)->Bool{
+        canvasReviewChoice(heading,r) == .alertFirstButtonReturn
+    }
+    // Called only following explicit UI approval (or by the bounded native smoke).
+    func confirmedTemplateInstall(place:Bool=true){
+        guard canvasPromotionReady(),let r=canvasReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
+        invalidateCanvasReview()
+        request(["kind":place ? "canvas-promote":"canvas-keep","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
+            self.output.string=v.text
+            if v.ok{self.canvasCandidate=false;self.exportWidget.state = .off}
+            if let id=v.installedId{self.installedId=id}
+            self.updateCanvasState(v)
         }
     }
-    func confirmedTemplateInstall(place:Bool=true){
-        guard displayed(templateReview),let form=reviewedForm,form==starterForm(),let r=templateReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
-        templateReview=nil;reviewedForm=nil
-        let kind=place ? "template-install-and-place" : "template-install"
-        request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text;if let id=v.installedId{self.installedId=id}}
-    }
     @objc func approveTemplate(){
-        guard let form=reviewedForm,form==starterForm(),displayed(templateReview) else{return}
-        if let place=choosePlacement("Review your new tool","Review version "+form.version+", the "+form.license+" license label, manifest and literal content in Action details. No resources or executable code are granted."){confirmedTemplateInstall(place:place)}
+        guard canvasPromotionReady(),let review=canvasReview else{return}
+        let canKeep = review.candidateHasWidget == true
+        let choice=canvasReviewChoice("Approve this exact canvas candidate?",review,allowKeep:canKeep)
+        if choice == .alertFirstButtonReturn{confirmedTemplateInstall()}
+        else if canKeep && choice == .alertSecondButtonReturn{confirmedTemplateInstall(place:false)}
+    }
+    @objc func cancelCanvas(){
+        guard confirm("Discard the staged canvas preview?","The approved canvas and installed tools are unchanged.") else{return}
+        invalidateCanvasReview()
+        request(["kind":"canvas-cancel"]){r in
+            self.output.string=r.text
+            if r.ok{self.canvasCandidate=false;self.exportWidget.state = .off}
+            self.updateCanvasState(r)
+        }
+    }
+    @objc func reviewCanvasRollback(){
+        invalidateCanvasReview()
+        request(["kind":"canvas-rollback-review"]){r in
+            self.output.string=r.text
+            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.canvasReview=r;self.canvasReviewKind="rollback"}
+            self.updateCanvasState(r)
+        }
+    }
+    func confirmedCanvasRollback(){
+        guard canvasReviewKind=="rollback",displayed(canvasReview),let r=canvasReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
+        invalidateCanvasReview()
+        request(["kind":"canvas-rollback","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){r in
+            self.output.string=r.text;self.updateCanvasState(r)
+        }
+    }
+    @objc func approveCanvasRollback(){
+        guard canvasReviewKind=="rollback",let r=canvasReview,confirmCanvasReview("Restore this exact previous selection?",r) else{return}
+        confirmedCanvasRollback()
+    }
+    @objc func reviewCanvasExport(){
+        guard let form=canvasExportForm(),confirm("Review CC0 portable layout?","Confirm you own the selected content and have rights to grant CC0. Include the exact staged widget only if you explicitly selected it. Export creates a local file; nothing is published.") else{return}
+        invalidateCanvasReview();canvasExportPath=nil
+        let layout:[String:Any]=["theme":form.theme,"swapped":form.swapped,"expanded":form.expanded]
+        let action:[String:Any]=["kind":"canvas-export-review","title":form.title,"description":form.description,"author":form.author,"license":form.license,"rightsConfirmed":true,"layout":layout,"includeCandidate":form.includeCandidate]
+        request(action){r in
+            self.output.string=r.text
+            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.canvasReview=r;self.canvasReviewKind="export";self.reviewedExport=form}
+        }
+    }
+    @objc func approveCanvasExport(){
+        guard canvasReviewKind=="export",reviewedExport != nil,reviewedExport==canvasExportForm(),
+            let r=canvasReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,confirmCanvasReview("Write this exact local layout file?",r) else{return}
+        invalidateCanvasReview()
+        request(["kind":"canvas-export","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
+            self.output.string=v.text
+            if v.ok,let path=v.exportPath,let base=canonicalPath(self.root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"){
+                self.canvasExportPath=path
+            }
+        }
+    }
+    @objc func revealCanvasExport(){
+        guard let path=canvasExportPath,let base=canonicalPath(root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"),
+            (try? FileManager.default.attributesOfItem(atPath:path)[.type] as? FileAttributeType)==.typeRegular else{status.stringValue="Export file no longer available.";canvasExportPath=nil;refresh();return}
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
     }
     @objc func openNativePreview(){if webPreview==nil{webPreview=LocalWebPreview()};webPreview?.show()}
     @objc func startBrowser(){request(["kind":"browser-status"]){r in
@@ -489,7 +679,7 @@ if smoke {
     guard !panel.find.isEnabled,!panel.install.isEnabled,!panel.remove.isEnabled else{exit(3)}
     // Verify all fixed route indices and independent output when navigating before a local action.
     guard WorkspaceRoute(rawValue:"catalog")?.index==0,WorkspaceRoute(rawValue:"media")?.index==1,
-          WorkspaceRoute(rawValue:"browser")?.index==2,WorkspaceRoute(rawValue:"templates")?.index==3,WorkspaceRoute(rawValue:"other")==nil,
+          WorkspaceRoute(rawValue:"browser")?.index==2,WorkspaceRoute(rawValue:"templates")?.index==3,WorkspaceRoute(rawValue:"canvas")?.index==3,WorkspaceRoute(rawValue:"other")==nil,
           panel.visibleTab==0 else{exit(22)}
     panel.output.string="Synthetic Discover details";panel.tabs.selectTabViewItem(at:2)
     guard panel.visibleTab==2,panel.output.string.isEmpty,!panel.hasBrowser else{exit(23)}
@@ -539,14 +729,42 @@ if smoke {
     panel.draftTemplate.performClick(nil);guard wait({!panel.busy}),panel.installTemplate.isEnabled,panel.output.string.contains("1.2.0") else{exit(35)}
     panel.confirmedTemplateInstall();guard wait({!panel.busy}),panel.last?.installedId=="native-starter",panel.last?.placement=="placed" else{exit(21)}
     print("PASS: actual native appearance selection and exact reviewed starter template installation.")
+    panel.canvasRefresh.performClick(nil)
+    guard wait({!panel.busy}),let oldDigest=panel.canvasCurrentDigest else{exit(36)}
+    panel.canvasID.stringValue="native-canvas-scratch";panel.canvasVersion.stringValue="1.0.0"
+    panel.canvasTitle.stringValue="Native scratch";panel.canvasText.stringValue="Exact synthetic canvas text"
+    panel.refresh();panel.canvasStage.performClick(nil)
+    guard wait({!panel.busy}),panel.installTemplate.isEnabled,panel.output.string.contains("Exact synthetic canvas text") else{exit(37)}
+    panel.canvasText.stringValue="Edited after review";panel.refresh()
+    guard !panel.installTemplate.isEnabled else{exit(38)}
+    panel.confirmedTemplateInstall();guard !panel.busy else{exit(39)}
+    panel.canvasText.stringValue="Reviewed synthetic replacement";panel.refresh();panel.canvasStage.performClick(nil)
+    guard wait({!panel.busy}),panel.installTemplate.isEnabled else{exit(40)}
+    panel.confirmedTemplateInstall()
+    guard wait({!panel.busy}),panel.last?.installedId=="native-canvas-scratch",panel.last?.placement=="placed" else{exit(41)}
+    panel.canvasRefresh.performClick(nil)
+    guard wait({!panel.busy}),panel.canvasPreviousAvailable,panel.canvasCurrentDigest != oldDigest else{exit(42)}
+    panel.canvasRollbackReview.performClick(nil)
+    guard wait({!panel.busy}),panel.canvasRollback.isEnabled else{exit(43)}
+    panel.confirmedCanvasRollback()
+    guard wait({!panel.busy}),panel.last?.ok==true else{exit(44)}
+    panel.canvasRefresh.performClick(nil)
+    guard wait({!panel.busy}),panel.canvasCurrentDigest==oldDigest else{exit(45)}
+    panel.canvasID.stringValue="native-canvas-kept";panel.canvasText.stringValue="Keep-only synthetic content";panel.refresh();panel.canvasStage.performClick(nil)
+    guard wait({!panel.busy}),panel.installTemplate.isEnabled else{exit(46)}
+    panel.confirmedTemplateInstall(place:false)
+    guard wait({!panel.busy}),panel.last?.installedId=="native-canvas-kept",panel.last?.placement=="kept" else{exit(47)}
+    panel.canvasRefresh.performClick(nil)
+    guard wait({!panel.busy}),panel.canvasCurrentDigest==oldDigest else{exit(48)}
+    print("PASS: actual native canvas scratch stage, edited form invalidation, reviewed promotion, prior projection rollback and keep-only approval.")
     bridge.close();bridge.child.waitUntilExit()
     guard bridge.child.terminationStatus==0 else{exit(12)}
     print("PASS: native catalog import/search, reviewed local publication installation, AVPlayer ready, cache removal and unavailable browser fail-closed.")
  }else{panel.request(["kind":"media-status"]){r in panel.hasVideo=r.ok && r.count==1;panel.request(["kind":"media-copy-status"]){c in
     panel.receivedCopy=c.ok && c.count==1
-    if route == .templates{panel.request(["kind":"theme-status"]){t in
+    if route == .templates || route == .canvas{panel.request(["kind":"theme-status"]){t in
         if t.ok,let saved=t.appearance,["light","dark"].contains(saved){panel.appearances.selectItem(at:saved=="light" ? 1:0);panel.previewTheme();panel.themeState.stringValue="Saved appearance: "+saved}
-        panel.refreshTemplates()
+        panel.loadCanvasStatus(after:{panel.refreshTemplates()})
     }}
 }};app.run()}
 

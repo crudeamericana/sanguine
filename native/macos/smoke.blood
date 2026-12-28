@@ -26,7 +26,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let swap = toolbar.child("reorder")
         let resize = toolbar.child("resize")
         let refresh = toolbar.child("refresh")
-        if !(w.a11y.node(swap) is .Some) || !(w.a11y.node(resize) is .Some) || !(w.a11y.node(refresh) is .Some) { return 5u8 }
+        let shared = toolbar.child("shared")
+        if !(w.a11y.node(swap) is .Some) || !(w.a11y.node(resize) is .Some) || !(w.a11y.node(refresh) is .Some) || !(w.a11y.node(shared) is .Some) { return 5u8 }
         w.input_with(mut state, .Activate { id: swap }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
         w.input_with(mut state, .Activate { id: resize }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
         let updated = w.step_with(state, mut sh, t, sanguine_desktop.draw)
@@ -54,11 +55,24 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let restored = w.step_with(state, mut sh, t, sanguine_desktop.draw)
         let _ = sh.present(mut w, restored, false)
         if state.widget_text != original_widget || !(state.appearance is .Dark) || state.layout != arranged { return 12u8 }
+        // A reviewed shared arrangement never auto-applies during content refresh.
+        std.sys.write_text("shared-arrangement.txt", sanguine_desktop.encode_layout(initial))?
+        w.input_with(mut state, .Activate { id: refresh }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if state.layout != arranged || state.widget_text != original_widget { return 13u8 }
+        w.input_with(mut state, .Activate { id: shared }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if state.layout != initial || state.widget_text != original_widget { return 14u8 }
+        std.sys.write_text("shared-arrangement.txt", "invalid layout")?
+        w.input_with(mut state, .Activate { id: shared }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if state.layout != initial || state.widget_text != original_widget { return 15u8 }
+        std.sys.write_text("shared-arrangement.txt", sanguine_desktop.encode_layout(arranged))?
+        w.input_with(mut state, .Activate { id: shared }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if state.layout != arranged || state.widget_text != original_widget { return 16u8 }
+        std.sys.write_text("shared-arrangement.txt", "")?
         sanguine_desktop.save_layout(state.layout)?
         let loaded = sanguine_desktop.load_layout()?
         let .Some(next) = loaded else { return 8u8 }
         if next != state.layout { return 9u8 }
-        std.sys.Stdio.write_out("PASS: native AppKit/Metal window opened, accessible controls routed, panels reordered/resized, literal and theme refresh preserved last-good/layout, durable layout reloaded.\n")?
+        std.sys.Stdio.write_out("PASS: native AppKit/Metal window opened, accessible controls routed, panels reordered/resized, literal and theme refresh preserved last-good/layout, shared arrangement explicit and invalid rejected, durable layout reloaded.\n")?
         0u8
     }
 }
