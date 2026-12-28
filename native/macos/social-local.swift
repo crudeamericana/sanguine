@@ -672,8 +672,13 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         let registration=apply(first,["command":"register","type":"paradise-human"]),registration["ok"] as? Bool==true,
         let identity=registration["data"] as? [String:Any],let actor=identity["selected"] as? String else{return false}
     let design:[String:Any]=["title":"Synthetic living profile","signature":"Approved local smoke","accent":"#8C1D2C","background":"#FAF2F2","layout":"studio","strokes":[],"reducedMotion":true]
-    let panel=LocalSocialPanel(bridge:first,route:"profile")
-    guard panel.livingPreview.setDesign(design) else{return false}
+    let preview=LivingProfileView(frame:NSRect(x:0,y:0,width:420,height:190))
+    let window=NSWindow(contentRect:preview.frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    window.title="Synthetic living profile smoke";window.isReleasedWhenClosed=false;window.contentView=preview
+    window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+    defer{preview.clear();window.orderOut(nil)}
+    guard window.isVisible,preview.setDesign(design),LivingProfileView.selfTest() else{return false}
+    _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.1))
     func current(_ bridge:LocalSocialBridge)->[String:Any]?{
         guard let r=ask(bridge,["command":"living-profile"]),r["ok"] as? Bool==true,let data=r["data"] as? [String:Any] else{return nil}
         return data.keys.contains("profile") ? data["profile"] as? [String:Any]:data
@@ -690,9 +695,9 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     guard ask(second,["command":"unlock","passphrase":secret,"create":false,"approved":true])?["ok"] as? Bool==true,
         ask(second,["command":"select","actor":actor,"approved":true])?["ok"] as? Bool==true,
         let restored=current(second),restored["id"] as? String==publishedID,
-        let restoredDesign=restored["design"] as? [String:Any],panel.livingPreview.setDesign(restoredDesign),
+        let restoredDesign=restored["design"] as? [String:Any],preview.setDesign(restoredDesign),
         ask(second,["command":"lock"])?["ok"] as? Bool==true else{return false}
-    panel.livingPreview.clear()
+    preview.clear()
     print("PASS: native profile renderer and real signed private/save/publish/reopened vault bridge.")
     return true
 }
@@ -701,7 +706,7 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         let a=Array(CommandLine.arguments.dropFirst())
         let app=NSApplication.shared
         if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
-        if a.first=="--living-profile-smoke"{guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
+        if a.first=="--living-profile-smoke"{app.setActivationPolicy(.regular);guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
         guard (3...5).contains(a.count) else{exit(2)}
         let route=a.count>=4 ? a[3]:"feed"
         guard LocalSocialPanel.routes.contains(route),let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2],appStoreRoot:a.count==5 ? a[4]:nil) else{exit(2)}
