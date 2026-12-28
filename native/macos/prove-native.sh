@@ -46,6 +46,7 @@ PLIST
 codesign --force --sign - "$TMP/Paradise.app"
 codesign --verify --strict "$TMP/Paradise.app"
 cd "$TMP/workspace"
+(umask 077; printf 'sanguine-theme-v1:dark\n' > selected-theme.txt)
 "${OFFLINE[@]}" "$TMP/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
 "${OFFLINE[@]}" "$TMP/native-smoke"

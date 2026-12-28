@@ -113,6 +113,7 @@ PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" list
 "${OFFLINE[@]}" "$R/bin/sanguine-terminal" --self-test
 "$R/bin/sanguine-terminal" --pty-smoke "$STATE/terminal" "$R/bin/paradise"
 cd "$STATE/workspace"
+(umask 077; printf 'sanguine-theme-v1:dark\n' > selected-theme.txt)
 "${OFFLINE[@]}" "$R/bin/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
 "${OFFLINE[@]}" "$R/bin/first-widget" | grep -F 'Sample checklist: 3/4 ready'

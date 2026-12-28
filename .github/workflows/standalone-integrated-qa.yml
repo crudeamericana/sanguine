@@ -1,0 +1,43 @@
+name: Paradise standalone exact portable QA
+on:
+  push:
+    branches: [standalone-integrated-qa]
+    paths: [".github/workflows/standalone-integrated-qa.yml"]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Exact checkout and reviewed fixture encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --version
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+            test -n "$version" && test "$version" != '(none)'
+            sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          fi
+          ffmpeg -version | head -1
+      - name: Full portable QA in loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_HOME="$(mktemp -d)"
+          trap 'rm -rf -- "$TEST_HOME"' EXIT
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            runuser -u "$1" -- env -i PATH="$(dirname "$2"):/usr/local/bin:/usr/bin:/bin" HOME="$3" "$2" --test --test-concurrency=4 --test-timeout=60000 packages/*/*.test.mjs web/*.test.mjs
+          ' bash "$(id -un)" "$(command -v node)" "$TEST_HOME"

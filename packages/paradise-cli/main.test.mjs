@@ -5,7 +5,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {openOperatorHost} from "./main.mjs";
+import {openOperatorHost,runOperator} from "./main.mjs";
+import {PassThrough} from "node:stream";
+import {EventEmitter} from "node:events";
 import {runCLI} from "./cli.mjs";
 import {AppStore} from "../app-framework/store.mjs";
 import {makePackage,inspectPackage} from "../app-framework/protocol.mjs";
@@ -48,4 +50,31 @@ test("reject noncanonical root and symlink children before operator host opens",
  const root=await mkdtemp(join(tmpdir(),"paradise-cli-"));t.after(()=>rm(root,{recursive:true,force:true}));
  const privateTarget=join(root,"private-target");await mkdir(privateTarget,{mode:0o700});await symlink(privateTarget,join(root,"app-store"));
  await assert.rejects(openOperatorHost(root),/Owner-only workspace/);await assert.rejects(openOperatorHost(root+"/.."),/Canonical/);
+});
+
+test("operator interruption, EOF and timeout abandon consent and release the canonical workspace lease",async t=>{
+ const root=await mkdtemp(join(tmpdir(),"paradise-cli-signal-"));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=new AppStore(join(root,"app-store")),a=pkg("1.0.0","Never projected"),p=inspectPackage(a);
+ store.install(a,{digest:p.digest,resources:[]});
+ const args=["project","cli-tool","--digest",p.digest],projection=join(root,"workspace","selected-widget.txt");
+ async function scenario(kind){
+  const stdin=new PassThrough(),stdout=new PassThrough(),stderr=new PassThrough(),signals=new EventEmitter();
+  stdin.isTTY=true;stdin.setRawMode=()=>stdin;stdout.isTTY=true;stdout.columns=80;stderr.resume();
+  let seen="";let readyResolve;const ready=new Promise(resolve=>{readyResolve=resolve});
+  stdout.on("data",chunk=>{seen+=chunk.toString();if(seen.includes("Type the full reviewed"))readyResolve()});
+  const work=runOperator(args,{root,stdin,stdout,stderr,signalSource:signals,confirmationTimeoutMs:kind==="timeout"?30:2000});
+  let timer;try{await Promise.race([ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("confirmation prompt not reached")),1500)})])}finally{clearTimeout(timer)}
+  if(kind==="SIGINT")signals.emit("SIGINT");
+  if(kind==="SIGTERM")signals.emit("SIGTERM");
+  if(kind==="ctrl-c")stdin.write("\x03");
+  if(kind==="eof")stdin.end();
+  const status=await work;
+  assert.equal(status,kind==="SIGTERM"?143:kind==="SIGINT"||kind==="ctrl-c"?130:3);
+  assert.equal(signals.listenerCount("SIGINT"),0);assert.equal(signals.listenerCount("SIGTERM"),0);
+  await assert.rejects(readFile(projection),{code:"ENOENT"});
+  // A clean second canonical host proves the previous lease was released.
+  const h=await openOperatorHost(root);await h.close();
+  stdin.destroy();stdout.destroy();stderr.destroy();
+ }
+ for(const kind of ["SIGINT","SIGTERM","ctrl-c","eof","timeout"])await scenario(kind);
 });

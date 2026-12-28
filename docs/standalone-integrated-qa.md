@@ -1,0 +1,19 @@
+# Standalone integrated QA (Product 5)
+
+Baseline `03ebc1e945ec91a72ec6c2a98351a8a57599ccd8` (standalone terminal/CLI). This is an isolated candidate, not a release.
+
+## Exact local results
+
+- Node 24.24.0, FFmpeg 7.1.6, Linux disposable checkout, 64 test files, 231 actual tests: 230 pass, one blocked at `packages/agent-host/connections.test.mjs:37` by sandbox `listen EPERM` on a private Unix fixture socket. No assertion changed; no alternate path around the local restriction. Previous actual transport test passed on an older source ref; not a substitute for this candidate.
+- Fixed two concrete native terminal review issues: bounded main-thread PTY polling and streaming ANSI/OSC state across chunk boundaries. Native compilation/self-test/PTY still pending.
+- Fixed CLI interruption, EOF and 120s consent timeout to close the actual workspace lease, with no mutation after abort. Actual targeted post-fix Node tests: 8/8 including real owner files, signal/timeout/EOF, lease reopen and subprocess/approved projection.
+- Updated native Blood smoke to exercise reviewed synthetic widget and theme refresh, last-good preservation and exact restoration in the same scene. Native smoke pending, not counted in Node pass.
+- Existing immutable app/store, personal vault, signed social/Publish, separate rights-approved media, local agent provider/MCP protocol, gateway and CLI tests were included in full local suite. Actual browser UI, rusty Freenet network, live provider and native Mac are separate acceptance gates.
+
+## Exact verification route
+
+One standard free public Ubuntu job on this branch's first workflow change verifies exact checked-out SHA, pinned Node, reviewed fixture encoder, and all 64 portable test files in a loopback-only namespace without provider credentials. No artifacts/cache, paid runner, public release or production data. See [GitHub standard runner billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions). No blind retry. Future docs changes don't trigger this one-off path.
+
+The separate workflow `.github/workflows/standalone-native-qa.yml` only triggers on a deliberately chosen `standalone-native-qa` branch, not this candidate. No Mac run initiated: past native jobs canceled before steps, and present Linux environment lacks Mac SDK. Before owner's completed beta handoff: independently confirmed authorized Apple Silicon capacity; exact source native compile, signed mounted DMG, actual account-free first launch, Blood same-scene refresh and terminal/PTY/CLI, Keychain fixture and safe failure, user-controlled local agent draft review/install/reopen, verified core offline/manual, no automatic account or runtime, explicit network start, data retention/reinstall, component and compressed package measurements. No actual provider sign-in or public deployment in tests. Package contains no bundled model weights, Ollama or browser. Release artifact delivery must be private to owner.
+
+No peer adoption gate: owner beta follows completed standalone product and native internal QA; real peer and live-account testing later.
