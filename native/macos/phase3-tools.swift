@@ -51,7 +51,7 @@ final class LocalWebPreview:NSObject,WKNavigationDelegate,WKUIDelegate,NSWindowD
     let home=NSButton(title:"Home",target:nil,action:nil)
     let close=NSButton(title:"Close",target:nil,action:nil)
     var loaded=false,showingDetails=false
-    init(){
+    override init(){
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript=false
