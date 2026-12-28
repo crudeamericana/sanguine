@@ -65,6 +65,76 @@ final class LivingProfileView:NSView {
     private var observers:[NSObjectProtocol]=[]
     private var motionObserver:NSObjectProtocol?
     private var frameIndex=0
+    // Only a private editor opts in. Public previews never have input callbacks.
+    typealias Brush = (color:String,width:Int,pointLimit:Int)
+    private var drawingBrush:(()->Brush?)?
+    private var commitDrawing:(([[String:Int]],Brush)->Void)?
+    private var undoDrawing:(()->Void)?
+    private var activeBrush:Brush?
+    private var activePoints:[[String:Int]]=[]
+    private var activeStrokeColor:NSColor?
+    private var drawingRevision=0
+    private var activeRevision=0
+
+    func enableDrawing(brush:@escaping ()->Brush?,commit:@escaping ([[String:Int]],Brush)->Void,undo:@escaping ()->Void){
+        cancelDrawing()
+        drawingBrush=brush;commitDrawing=commit;undoDrawing=undo
+        setAccessibilityLabel("Private signature drawing area")
+        setAccessibilityHelp("Drag to draw one stroke. Command-Z undoes the last stroke. Use coordinate entry or Add flourish as keyboard alternatives.")
+    }
+    func cancelDrawing(){
+        activeBrush=nil;activePoints=[];activeStrokeColor=nil;needsDisplay=true
+    }
+    override var acceptsFirstResponder:Bool{drawingBrush != nil}
+    override func keyDown(with event:NSEvent){
+        if drawingBrush != nil,event.keyCode==53,activeBrush != nil{cancelDrawing();return}
+        if drawingBrush != nil,event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+            event.charactersIgnoringModifiers?.lowercased()=="z"{
+            cancelDrawing();undoDrawing?();return
+        }
+        super.keyDown(with:event)
+    }
+    private static func normalized(_ p:NSPoint,in rect:NSRect,clamp:Bool)->[String:Int]?{
+        guard rect.width.isFinite,rect.height.isFinite,rect.width>0,rect.height>0,p.x.isFinite,p.y.isFinite else{return nil}
+        if !clamp && (p.x<rect.minX || p.x>rect.maxX || p.y<rect.minY || p.y>rect.maxY){return nil}
+        func coordinate(_ value:CGFloat,_ minimum:CGFloat,_ length:CGFloat)->Int{
+            Int((min(1,max(0,(value-minimum)/length))*1000).rounded())
+        }
+        return ["x":coordinate(p.x,rect.minX,rect.width),"y":coordinate(p.y,rect.minY,rect.height)]
+    }
+    private static func sample(_ point:[String:Int],into points:inout [[String:Int]],limit:Int,final:Bool){
+        guard limit>0,limit<=64 else{return}
+        guard let previous=points.last else{points.append(point);return}
+        if previous==point{return}
+        let distance=abs((point["x"] ?? 0)-(previous["x"] ?? 0))+abs((point["y"] ?? 0)-(previous["y"] ?? 0))
+        if !final && distance<8{return}
+        if points.count<limit{points.append(point)}
+        else if limit>1{points[points.count-1]=point}
+    }
+    override func mouseDown(with event:NSEvent){
+        guard let design=design,let brush=drawingBrush?(),(1...64).contains(brush.pointLimit),
+            (1...24).contains(brush.width),let color=LivingProfileDesign.color(brush.color),
+            let point=Self.normalized(convert(event.locationInWindow,from:nil),in:drawingRect(design),clamp:false) else{
+            super.mouseDown(with:event);return
+        }
+        cancelDrawing();stopTimer();frameIndex=Self.frameLimit
+        activeRevision=drawingRevision;activeBrush=brush;activeStrokeColor=color;activePoints=[point]
+        window?.makeFirstResponder(self);needsDisplay=true
+    }
+    override func mouseDragged(with event:NSEvent){
+        guard let brush=activeBrush,let design=design,activeRevision==drawingRevision else{return}
+        guard let point=Self.normalized(convert(event.locationInWindow,from:nil),in:drawingRect(design),clamp:true) else{return}
+        Self.sample(point,into:&activePoints,limit:brush.pointLimit,final:false);needsDisplay=true
+    }
+    override func mouseUp(with event:NSEvent){
+        guard let brush=activeBrush,let design=design,activeRevision==drawingRevision else{cancelDrawing();return}
+        if let point=Self.normalized(convert(event.locationInWindow,from:nil),in:drawingRect(design),clamp:true){
+            Self.sample(point,into:&activePoints,limit:brush.pointLimit,final:true)
+        }
+        let points=activePoints
+        cancelDrawing()
+        if !points.isEmpty{commitDrawing?(points,brush)}
+    }
     private static let frameLimit=32 // Maximum 1.6 seconds, no unbounded looping.
     override var isFlipped:Bool{true}
     override var intrinsicContentSize:NSSize{NSSize(width:300,height:170)}
@@ -90,16 +160,16 @@ final class LivingProfileView:NSView {
         for observer in observers{NotificationCenter.default.removeObserver(observer)}
         if let observer=motionObserver{NSWorkspace.shared.notificationCenter.removeObserver(observer)}
     }
-    @discardableResult func setDesign(_ value:[String:Any])->Bool{
+    @discardableResult func setDesign(_ value:[String:Any],animate:Bool=true)->Bool{
         // A failed preview is cleared rather than retaining another identity's decoration.
         guard let next=LivingProfileDesign(value) else{clear();return false}
-        stopTimer();design=next
+        cancelDrawing();drawingRevision &+= 1;stopTimer();design=next
         setAccessibilityValue(next.title+" · "+next.signature+" · decorative strokes "+String(next.strokes.count))
-        replay()
+        if animate{replay()}else{frameIndex=Self.frameLimit;needsDisplay=true}
         return true
     }
     func clear(){
-        stopTimer();design=nil;frameIndex=0;needsDisplay=true
+        cancelDrawing();drawingRevision &+= 1;stopTimer();design=nil;frameIndex=0;needsDisplay=true
         setAccessibilityValue("No selected design")
     }
     private var canAnimate:Bool{
@@ -111,7 +181,7 @@ final class LivingProfileView:NSView {
     private func stopTimer(){timer?.invalidate();timer=nil}
     private func refreshMotion(){
         // On hide or reduced motion, complete the same static design and stop all timers.
-        guard canAnimate else{stopTimer();frameIndex=Self.frameLimit;needsDisplay=true;return}
+        guard canAnimate else{cancelDrawing();stopTimer();frameIndex=Self.frameLimit;needsDisplay=true;return}
         if frameIndex<Self.frameLimit,timer==nil{startTimer()}
     }
     func replay(){
@@ -138,9 +208,10 @@ final class LivingProfileView:NSView {
             for name in [NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification]{
                 observers.append(NotificationCenter.default.addObserver(forName:name,object:window,queue:.main){[weak self] _ in self?.refreshMotion()})
             }
-            observers.append(NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main){[weak self] _ in self?.stopTimer()})
+            observers.append(NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:window,queue:.main){[weak self] _ in self?.cancelDrawing()})
+            observers.append(NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main){[weak self] _ in self?.cancelDrawing();self?.stopTimer()})
         }
-        refreshMotion()
+        cancelDrawing();refreshMotion()
     }
     override func viewDidHide(){super.viewDidHide();refreshMotion()}
     override func viewDidUnhide(){super.viewDidUnhide();refreshMotion()}
@@ -159,6 +230,14 @@ final class LivingProfileView:NSView {
         let paragraph=NSMutableParagraphStyle();paragraph.lineBreakMode = .byTruncatingTail
         (value as NSString).draw(in:rect,withAttributes:[.font:font,.foregroundColor:color,.paragraphStyle:paragraph])
     }
+    private func drawingRect(_ d:LivingProfileDesign)->NSRect{
+        let outer=bounds.insetBy(dx:2,dy:2)
+        let inset:CGFloat=d.layout=="compact" ? 9:13
+        let content=outer.insetBy(dx:inset,dy:inset)
+        let titleHeight:CGFloat=d.layout=="compact" ? 22:28
+        let sigHeight:CGFloat=d.layout=="studio" ? 32:22
+        return NSRect(x:content.minX,y:content.minY+titleHeight+5,width:content.width,height:max(1,content.height-titleHeight-sigHeight-10))
+    }
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
         guard bounds.width>=40,bounds.height>=40 else{return}
@@ -175,7 +254,7 @@ final class LivingProfileView:NSView {
         let sigHeight:CGFloat=d.layout=="studio" ? 32:22
         let titleRect=NSRect(x:content.minX,y:content.minY,width:content.width,height:titleHeight)
         let sigRect=NSRect(x:content.minX,y:content.maxY-sigHeight,width:content.width,height:sigHeight)
-        let drawing=NSRect(x:content.minX,y:titleRect.maxY+5,width:content.width,height:max(1,sigRect.minY-titleRect.maxY-10))
+        let drawing=drawingRect(d)
         d.accent.setFill();NSBezierPath(rect:NSRect(x:outer.minX,y:outer.minY,width:4,height:outer.height)).fill()
         let fg=Self.foreground(d.background)
         text(d.title,in:titleRect,color:fg,font:.systemFont(ofSize:d.layout=="compact" ? 14:18,weight:.semibold))
@@ -202,6 +281,21 @@ final class LivingProfileView:NSView {
                 path.stroke()
             }
         }
+        if let brush=activeBrush,let color=activeStrokeColor,!activePoints.isEmpty{
+            func position(_ p:[String:Int])->NSPoint{
+                NSPoint(x:drawing.minX+drawing.width*CGFloat(p["x"] ?? 0)/1000,y:drawing.minY+drawing.height*CGFloat(p["y"] ?? 0)/1000)
+            }
+            color.setStroke();color.setFill()
+            let start=position(activePoints[0]),width=CGFloat(brush.width)
+            if activePoints.count==1{
+                NSBezierPath(ovalIn:NSRect(x:start.x-width/2,y:start.y-width/2,width:width,height:width)).fill()
+            }else{
+                let path=NSBezierPath();path.move(to:start);path.lineWidth=width
+                path.lineCapStyle = .round;path.lineJoinStyle = .round
+                for point in activePoints.dropFirst(){path.line(to:position(point))}
+                path.stroke()
+            }
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
     // Staged native smoke helper: validates the exact data contract and rejects unsafe fields.
@@ -221,6 +315,15 @@ final class LivingProfileView:NSView {
         guard LivingProfileDesign(invalid)==nil else{return false}
         let view=LivingProfileView(frame:NSRect(x:0,y:0,width:300,height:170))
         guard view.setDesign(valid),view.timer==nil,view.frameIndex==Self.frameLimit else{return false}
-        view.clear();return view.design==nil && view.timer==nil
+        let rect=NSRect(x:10,y:20,width:200,height:80)
+        guard normalized(NSPoint(x:110,y:60),in:rect,clamp:false)==["x":500,"y":500],
+            normalized(NSPoint(x:9,y:20),in:rect,clamp:false)==nil,
+            normalized(NSPoint(x:300,y:-1),in:rect,clamp:true)==["x":1000,"y":0] else{return false}
+        var points:[[String:Int]]=[]
+        for x in stride(from:0,through:1000,by:10){sample(["x":x,"y":0],into:&points,limit:64,final:x==1000)}
+        guard points.count==64,points.first==["x":0,"y":0],points.last==["x":1000,"y":0] else{return false}
+        view.enableDrawing(brush:{("#FFFFFF",4,64)},commit:{_,_ in},undo:{})
+        guard view.setDesign(valid,animate:false),view.timer==nil,view.frameIndex==Self.frameLimit else{return false}
+        view.clear();return view.design==nil && view.timer==nil && view.activeBrush==nil && view.activePoints.isEmpty
     }
 }
