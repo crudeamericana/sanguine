@@ -21,6 +21,7 @@ final class Launcher:NSObject,NSWindowDelegate {
     let repos=NSButton(title:"Repositories",target:nil,action:nil)
     let rooms=NSButton(title:"Rooms",target:nil,action:nil)
     let browser=NSButton(title:"Browser",target:nil,action:nil)
+    let terminal=NSButton(title:"Sanguine Terminal",target:nil,action:nil)
     let media=NSButton(title:"Media",target:nil,action:nil)
     let appearance=NSButton(title:"Profile & appearance",target:nil,action:nil)
     let recall=NSButton(title:"Open private recall",target:nil,action:nil)
@@ -43,7 +44,7 @@ final class Launcher:NSObject,NSWindowDelegate {
         brand.layer?.cornerRadius=12
         let explanation=NSTextField(wrappingLabelWithString:"Your personal workspace, built around you and your AI. Start locally with no account, payment, model download or network required.")
         explanation.font = .systemFont(ofSize:14)
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(terminal,#selector(openTerminal)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
         func group(_ title:String,_ buttons:[NSButton])->NSStackView{
             let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:14,weight:.semibold)
             let v=NSStackView(views:([heading as NSView]+buttons.map{$0 as NSView}));v.orientation = .vertical;v.alignment = .leading;v.spacing=8
@@ -60,7 +61,8 @@ final class Launcher:NSObject,NSWindowDelegate {
         gettingStarted.layer?.borderWidth=1;gettingStarted.layer?.borderColor=NSColor.separatorColor.cgColor
         startHint.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
         startRow.widthAnchor.constraint(equalTo:gettingStarted.widthAnchor,constant:-32).isActive=true
-        let primary=group("Workspace",[workspace,localAgent,phase3,browser,media,recall])
+        let primary=group("Workspace",[workspace,localAgent,phase3,browser,media,terminal,recall])
+        terminal.toolTip="Open the local terminal. Nothing starts until you choose it."
         let community=group("Community",[socialLocal,repos,rooms,appearance])
         let support=group("Settings & help",[node,manual])
         let experimental=group("Developer previews — optional",[sample,companion,code,cleanup])
@@ -94,15 +96,44 @@ final class Launcher:NSObject,NSWindowDelegate {
         p.standardInput=FileHandle.nullDevice;p.standardOutput=FileHandle.nullDevice;p.standardError=FileHandle.nullDevice
         return p
     }
-    func child(_ id:String,_ executable:URL,_ args:[String],cwd:URL){
+    func child(_ id:String,_ executable:URL,_ args:[String],cwd:URL,terminalRoot:URL?=nil){
         if let running=children[id],running.isRunning{
             _=NSRunningApplication(processIdentifier:running.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
-            status.stringValue="Already open: "+id+". Use its tabs to switch sections.";return
+            status.stringValue="Already open: "+id+(terminalRoot != nil ? "." : ". Use its tabs to switch sections.");return
         }
-        do{let p=process(executable,args,cwd:cwd);try p.run();children[id]=p;status.stringValue="Opened "+id}
+        do{
+            let p=process(executable,args,cwd:cwd)
+            if let terminalRoot=terminalRoot{
+                var env=p.environment ?? [:]
+                env["HOME"]=terminalRoot.path
+                env["PARADISE_HOME"]=root.resolvingSymlinksInPath().path
+                p.environment=env
+            }
+            try p.run();children[id]=p;status.stringValue="Opened "+id
+        }
         catch{status.stringValue="Unable to open "+id}
     }
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
+    @objc func openTerminal(){
+        // The sole launch route is an explicit local button, with a fixed packaged executable.
+        // The terminal window starts stopped; it is not an agent shell or an OS sandbox.
+        let fm=FileManager.default
+        let d=root.resolvingSymlinksInPath().appendingPathComponent("terminal",isDirectory:true).standardizedFileURL
+        let executable=resources.resolvingSymlinksInPath().appendingPathComponent("bin/sanguine-terminal").standardizedFileURL
+        let cli=resources.resolvingSymlinksInPath().appendingPathComponent("bin/paradise").standardizedFileURL
+        do{
+            guard d.resolvingSymlinksInPath().path==d.path,
+                  [executable,cli].allSatisfy({url in
+                      guard url.resolvingSymlinksInPath().path==url.path,
+                            let attrs=try? fm.attributesOfItem(atPath:url.path) else{return false}
+                      return attrs[.type] as? FileAttributeType == .typeRegular && fm.isExecutableFile(atPath:url.path)
+                  }) else{throw NSError(domain:"Sanguine",code:1)}
+            try privateDir(d)
+            guard d.resolvingSymlinksInPath().path==d.path else{throw NSError(domain:"Sanguine",code:1)}
+            // child() supplies only the existing minimal environment, never inherited account tokens.
+            child("Sanguine Terminal",executable,[d.path,cli.path],cwd:d,terminalRoot:d)
+        }catch{status.stringValue="Sanguine Terminal unavailable"}
+    }
     @objc func installSample(){
         guard !busy,sample.isEnabled else{return};busy=true;lastOK=false;sample.isEnabled=false
         let p=process(bin("node"),[resource("native/macos/prepare-projection.mjs"),root.appendingPathComponent("app-store").path,resource("sample-package"),root.appendingPathComponent("workspace").path],cwd:root)
@@ -197,12 +228,22 @@ l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke{
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
-    guard l.startCanvas.title=="Start with canvas",l.startTemplate.title=="Choose a starter template",l.startAgent.title=="Connect your AI (optional)",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+    guard l.startCanvas.title=="Start with canvas",l.startTemplate.title=="Choose a starter template",l.startAgent.title=="Connect your AI (optional)",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
     let projection=root.appendingPathComponent("workspace/approved-widget.txt")
     if l.sample.isEnabled{
         l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
     }
     guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
     l.workspace.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
-    print("PASS: installed Paradise launcher opened actual Blood canvas, exact approved sample projection, no implicit local-node start.")
+    guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
+    l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
+    let terminalRoot=root.resolvingSymlinksInPath().appendingPathComponent("terminal",isDirectory:true).standardizedFileURL
+    let terminalCLI=resources.resolvingSymlinksInPath().appendingPathComponent("bin/paradise").standardizedFileURL
+    guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalRoot.path,terminalCLI.path],
+          terminalProcess.currentDirectoryURL?.path==terminalRoot.path,
+          terminalProcess.environment?["HOME"]==terminalRoot.path,
+          terminalProcess.environment?["PARADISE_HOME"]==root.resolvingSymlinksInPath().path,
+          Set(terminalProcess.environment?.keys.map{$0} ?? [])==Set(["PATH","HOME","BLOOD_OFFLINE","BLOOD_TOOLCHAIN_AUTO","PYTHONNOUSERSITE","PARADISE_HOME"]),
+          l.children["local node settings"]==nil else{exit(38)}
+    print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, no implicit terminal or local-node start.")
 }else{app.run()}
