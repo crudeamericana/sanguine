@@ -90,6 +90,16 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
     exact(action,['command','request','response']);const {p,composer}=responseFor(a,action.request,action.response);
     return {requestId:p.requestId,reviewer:p.reviewer,reviewId:hash(p.review),composer:withoutBundle(composer),approvalDigest:composer.approvalDigest};
    }
+   case 'living-profile-save':{
+    exact(action,['command','previous','visibility','license','origin','design']);
+    const {command,...payload}=action;return {command,...graph.previewLivingProfile(a,payload)};
+   }
+   case 'living-profile-seed':case 'living-profile-unseed':{
+    const seed=c==='living-profile-seed';exact(action,seed?['command','actor','releaseId','rightsConfirmed','expiresAt']:['command','actor','releaseId']);
+    const p=graph.profileRetention(id(action.releaseId),id(action.actor),a,!seed);check(p,'public profile version unavailable');
+    if(seed)check(action.rightsConfirmed===true&&Number.isSafeInteger(action.expiresAt)&&action.expiresAt>time(),'explicit rights and expiry required');
+    const {bytes,...metadata}=p;return {...action,metadata};
+   }
    case 'profile':exact(action,['command','name','bio']);literal(action.name,80);check(typeof action.bio==='string'&&Buffer.byteLength(action.bio)<=256,'invalid bio');break;
    case 'post':exact(action,['command','text']);literal(action.text,512);break;
    case 'reply':exact(action,['command','target','text']);id(action.target);literal(action.text,512);check(graph.post(action.target,a),'post unavailable');break;
@@ -162,6 +172,11 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
    }
    case 'review-request-approve':return {response:approveReviewRequest({request:x.request,reviewerVault:vault,reviewer:a,approvedDigest:x.approvedDigest,approved:true,now:time()}),manualHandoff:true};
    case 'review-response-import':{const {p}=responseFor(a,x.request,x.response);return graph.submit(p.review)}
+   case 'living-profile-save':{const {command,...payload}=x;return signed('profile.living',payload)}
+   case 'living-profile-seed':case 'living-profile-unseed':{
+    const p=graph.profileRetention(x.releaseId,x.actor,a,c==='living-profile-unseed');check(p,'public profile version unavailable');
+    return c==='living-profile-seed'?signed('seed.opt-in',{release:p.id,digest:p.digest,expiresAt:x.expiresAt,rightsConfirmed:true},{bytes:p.bytes}):signed('seed.stop',{release:p.id,digest:p.digest});
+   }
    case 'profile':return signed('feed.profile',{name:x.name,bio:x.bio});
    case 'post':return signed('feed.post',{text:x.text});
    case 'reply':return signed('feed.reply',{target:x.target,text:x.text});
@@ -204,6 +219,7 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   const a=actor();
   switch(x.command){
    case 'review-request-inspect':{exact(x,['command','request']);const p=reviewRequestFor(a,x.request);return {...p,composer:withoutBundle(p.composer)}}
+   case 'living-profile':exact(x,['command'],['actor']);return graph.livingProfile(x.actor===undefined?a:id(x.actor),a);
    case 'feed':exact(x,['command'],['mode','query','limit','cursor']);return graph.feed(a,opts(x,['mode','query','limit','cursor']));
    case 'post-detail':exact(x,['command','post']);return graph.post(id(x.post),a);
    case 'thread':exact(x,['command','post'],['limit','cursor']);return graph.thread(id(x.post),a,opts(x,['limit','cursor']));

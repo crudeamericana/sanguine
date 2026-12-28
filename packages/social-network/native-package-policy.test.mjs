@@ -51,3 +51,12 @@ test('POSIX path normalization model and staged installed terminal smoke keep st
   assert.equal(dirname(realpathSync.native(cli)),bin);assert.notEqual(dirname(realpathSync.native(wrong)),bin);
  }finally{rmSync(fixture,{recursive:true,force:true})}
 });
+
+test('living profile ships fixed native renderer and reviewed data-only module without optional runtime',()=>{
+ const script=readFileSync(join(root,'native/macos/prove-beta.sh'),'utf8'),check=readFileSync(join(root,'native/macos/check-swift.sh'),'utf8'),launcher=readFileSync(join(root,'native/macos/launcher.swift'),'utf8');
+ assert.match(script,/social-local\.swift" "\$ROOT\/native\/macos\/living-profile-view\.swift"/);
+ assert.match(script,/--living-profile-self-test/);assert.match(check,/living-profile-view\.swift/);
+ assert.match(launcher,/func openAppearance\(\)\{openSocial\("profile"\)\}/);
+ assert.match(launcher,/owner\+"\/local-social",route,owner\+"\/app-store"/);
+ assert.doesNotMatch(script,/install-blood|blood-cages|blood-wasm|blood-factory/);
+});

@@ -39,7 +39,7 @@ final class LocalSocialBridge {
     func close(){worker.async{if !self.closed{self.closed=true;try? self.input.fileHandleForWriting.close()}}}
 }
 final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
-    static let routes=["account","feed","repositories","rooms","appearance","review"]
+    static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
     private var desiredRoute:String
     private var selectedActor:String?
@@ -54,6 +54,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     let profileName=NSTextField(),profileBio=NSTextField()
     let profileTitle=NSTextField(labelWithString:"Local profile")
     let profileGuide=NSTextField(wrappingLabelWithString:"Select an identity to set its display name and short bio.")
+    let livingTitle=NSTextField(),livingSignature=NSTextField(),livingOtherActor=NSTextField()
+    let livingAccent=NSColorWell(frame:.zero),livingBackground=NSColorWell(frame:.zero),livingStrokeColor=NSColorWell(frame:.zero)
+    let livingLayout=NSPopUpButton(),livingLicense=NSPopUpButton(),livingWidth=NSTextField(),livingPoints=NSTextField()
+    let livingReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
+    let livingPreview=LivingProfileView(frame:.zero)
+    let livingIdentity=NSTextField(wrappingLabelWithString:"No local profile selected.")
+    let livingStrokeCount=NSTextField(labelWithString:"0 strokes")
+    private var livingLoaded=false
+    private var livingPrevious:String?,livingOrigin:[String:Any]?,livingPublic:[String:Any]?,livingAttachedLicense:String?
+    private var livingStrokes:[[String:Any]]=[]
+    private var livingActions:[NSButton]=[]
+    private var livingRemix:NSButton?,livingSeed:NSButton?,livingUnseed:NSButton?
     let output=NSTextView()
     let pass=NSSecureTextField()
     let actor=NSComboBox()
@@ -80,6 +92,41 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
         companionPreview.font = .systemFont(ofSize:30,weight:.bold);companionPreview.textColor = .white;companionPreview.wantsLayer=true;companionPreview.layer?.backgroundColor=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1).cgColor;companionPreview.layer?.cornerRadius=24;companionPreview.alignment = .center;companionPreview.widthAnchor.constraint(equalToConstant:80).isActive=true;companionPreview.heightAnchor.constraint(equalToConstant:64).isActive=true
         let home=stack([label("Your feed · local posts and deliberately published creations"),row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),message,button("Post…",#selector(post)),label("Select a post to interact with it."),postID,rowButtons([button("Like…",#selector(like)),button("Unlike…",#selector(unlike)),button("Repost…",#selector(repost)),button("Read replies",#selector(thread))]),replyText,button("Reply…",#selector(replyPost))])
+        livingTitle.placeholderString="Profile canvas title"
+        livingSignature.placeholderString="Short literal signature"
+        livingOtherActor.placeholderString="Public profile key fingerprint"
+        livingWidth.placeholderString="Stroke width 1–24";livingWidth.stringValue="4"
+        livingPoints.placeholderString="Points: 100,500; 400,250; 850,650"
+        livingLayout.addItems(withTitles:["classic","studio","compact"])
+        livingLicense.addItems(withTitles:["CC-BY-4.0","CC0-1.0"])
+        livingAccent.color=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1)
+        livingBackground.color=NSColor(srgbRed:0.98,green:0.95,blue:0.95,alpha:1)
+        livingStrokeColor.color=livingAccent.color;livingReduced.state = .on
+        livingPreview.widthAnchor.constraint(equalToConstant:420).isActive=true
+        livingPreview.heightAnchor.constraint(equalToConstant:190).isActive=true
+        livingPreview.setAccessibilityLabel("Living profile preview")
+        livingIdentity.font = .systemFont(ofSize:12);livingIdentity.textColor = .secondaryLabelColor
+        let previewDraft=button("Preview draft",#selector(previewLiving))
+        let savePrivate=button("Save private…",#selector(saveLivingPrivate))
+        let publishPublic=button("Publish public…",#selector(publishLivingPublic))
+        let importDraft=button("Import agent design…",#selector(importLivingDraft))
+        let addStroke=button("Add stroke",#selector(addLivingStroke))
+        let flourish=button("Add flourish",#selector(addLivingFlourish))
+        let undoStroke=button("Undo stroke",#selector(undoLivingStroke))
+        livingActions=[previewDraft,savePrivate,publishPublic,importDraft,addStroke,flourish,undoStroke]
+        let remix=button("Remix displayed design…",#selector(remixLiving))
+        let seedProfile=button("Keep local copy…",#selector(seedLiving))
+        let stopProfile=button("Stop local retention…",#selector(unseedLiving))
+        livingRemix=remix;livingSeed=seedProfile;livingUnseed=stopProfile
+        var profileViews:[NSView]=[section("Living profile"),label("Design a small personal canvas. Your signed identity and permissions stay separate. Drafts stay private until explicitly published."),livingIdentity,livingPreview]
+        profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
+        let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),livingReduced]
+        profileViews.append(contentsOf:editViews)
+        let strokeViews:[NSView]=[section("Draw a signature"),livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Points use a 0–1000 canvas. Add a flourish for a quick start, or enter your own points."),rowButtons([addStroke,flourish,undoStroke])]
+        profileViews.append(contentsOf:strokeViews)
+        let reviewViews:[NSView]=[importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),section("Explore a public design"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])]
+        profileViews.append(contentsOf:reviewViews)
+        let profile=stack(profileViews)
         let work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease)),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
         let review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Repositories for the selected repository, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
         let rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,button("Open room",#selector(roomView)),roomText,button("Send private message…",#selector(roomSend))])
@@ -93,7 +140,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         profileTitle.font = .systemFont(ofSize:16,weight:.semibold)
         accountGuide.textColor = .secondaryLabelColor;profileGuide.textColor = .secondaryLabelColor
         let account=stack([accountTitle,accountGuide,label("Vault passphrase"),pass,rowButtons([create,open,close]),section("Identity"),button("Refresh identities",#selector(accountStatus),false),createIdentity,label("Choose an active local key"),actor,rowButtons([select,registerKey]),profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile)),section("Recovery"),label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
-        for (route,name,content) in [("account","Account",account),("feed","Feed",home),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
+        for (route,name,content) in [("account","Account",account),("feed","Feed",home),("profile","Profile",profile),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
         tabs.delegate=self
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true
@@ -116,6 +163,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         actor.isEnabled=unlocked && !busy
         let active=unlocked && selectedActor != nil
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
+        let canEdit=active && livingLoaded && !busy
+        for b in livingActions{b.isEnabled=canEdit}
+        let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced]
+        for control in editor{control.isEnabled=canEdit}
+        livingLicense.isEnabled=canEdit && livingAttachedLicense==nil
+        livingOtherActor.isEnabled=active && !busy
+        livingRemix?.isEnabled=canEdit && livingPrevious==nil && livingPublic != nil
+        livingSeed?.isEnabled=active && !busy && livingPublic != nil
+        livingUnseed?.isEnabled=active && !busy && livingPublic != nil
         if !unlocked{
             accountTitle.stringValue="Unlock your workspace"
             accountGuide.stringValue="First visit? Create an encrypted local vault. Returning? Unlock with your existing passphrase. No online account required."
@@ -151,6 +207,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         guard unlocked,selectedActor != nil,!busy else{return}
         switch route {
         case "feed":feed()
+        case "profile":if !livingLoaded{readLiving()}else{status.stringValue="Your editable local design is ready."}
         case "repositories":reposRead()
         case "rooms":roomsRead()
         case "appearance":recognition()
@@ -172,6 +229,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
         outgoingReviewDigest=nil;encryptedReviewDigest=nil;identityRoutePending=true
+        clearLivingState()
         companionPreview.isHidden=true
         for control in [palette,banner,badge,pet,accessory,animation]{control.selectItem(at:0)}
         reduced.state = .on;hide.state = .off;hideCosmetics.state = .off;publicProfile.state = .off
@@ -356,6 +414,200 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     @objc func roomSend(){mutate(["command":"room-message","room":roomID.stringValue,"text":roomText.stringValue])}
     @objc func recognition(){call(["command":"recognition"])}
     @objc func saveAppearance(){let choices:[String:Any]=["palette":palette.titleOfSelectedItem ?? "sanguine","banner":banner.titleOfSelectedItem ?? "plain","badge":badge.titleOfSelectedItem ?? "none","petColor":pet.titleOfSelectedItem ?? "sanguine","accessory":accessory.titleOfSelectedItem ?? "none","animation":animation.titleOfSelectedItem ?? "still","reducedMotion":reduced.state == .on,"hidePet":hide.state == .on,"hideCosmetics":hideCosmetics.state == .on,"publicProfile":publicProfile.state == .on];mutate(["command":"cosmetics-select","choices":choices])}
+    private func livingColor(_ value:String)->NSColor?{
+        guard value.count==7,value.first=="#",value==value.uppercased(),value.dropFirst().allSatisfy({$0.isHexDigit}),let n=Int(value.dropFirst(),radix:16) else{return nil}
+        return NSColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
+    }
+    private func colorLiteral(_ color:NSColor)->String?{
+        guard let rgb=color.usingColorSpace(.sRGB) else{return nil}
+        let red=Int((rgb.redComponent*255).rounded()),green=Int((rgb.greenComponent*255).rounded()),blue=Int((rgb.blueComponent*255).rounded())
+        guard [red,green,blue].allSatisfy({(0...255).contains($0)}) else{return nil}
+        return String(format:"#%02X%02X%02X",red,green,blue)
+    }
+    private func strokeCount(){livingStrokeCount.stringValue="\(livingStrokes.count) / 16 strokes"}
+    private func defaultLivingEditor(){
+        livingTitle.stringValue="My Paradise";livingSignature.stringValue=""
+        livingAccent.color=livingColor("#8C1D2C")!;livingBackground.color=livingColor("#FAF2F2")!
+        livingStrokeColor.color=livingAccent.color;livingLayout.selectItem(withTitle:"classic")
+        livingLicense.selectItem(withTitle:"CC-BY-4.0");livingReduced.state = .on
+        livingWidth.stringValue="4";livingPoints.stringValue="";livingStrokes=[];strokeCount()
+    }
+    private func clearLivingState(){
+        livingPrevious=nil;livingOrigin=nil;livingPublic=nil;livingAttachedLicense=nil;livingLoaded=false
+        defaultLivingEditor();livingTitle.stringValue="";livingOtherActor.stringValue=""
+        livingPreview.clear();livingIdentity.stringValue="No local profile selected."
+    }
+    private func loadLivingEditor(_ design:[String:Any])->Bool{
+        guard Set(design.keys)==Set(["title","signature","accent","background","layout","strokes","reducedMotion"]),
+            let title=design["title"] as? String,!title.isEmpty,title.utf8.count<=80,
+            let signature=design["signature"] as? String,signature.utf8.count<=160,
+            let accent=design["accent"] as? String,let a=livingColor(accent),
+            let background=design["background"] as? String,let b=livingColor(background),
+            let layout=design["layout"] as? String,["classic","studio","compact"].contains(layout),
+            let strokes=design["strokes"] as? [[String:Any]],strokes.count<=16,
+            let reduced=design["reducedMotion"] as? Bool else{return false}
+        var total=0
+        for stroke in strokes{
+            guard Set(stroke.keys)==Set(["color","width","points"]),
+                let color=stroke["color"] as? String,livingColor(color) != nil,
+                let width=stroke["width"] as? Int,(1...24).contains(width),
+                let points=stroke["points"] as? [[String:Any]],(1...64).contains(points.count) else{return false}
+            total+=points.count;guard total<=256 else{return false}
+            for point in points{
+                guard Set(point.keys)==Set(["x","y"]),let x=point["x"] as? Int,let y=point["y"] as? Int,
+                    (0...1000).contains(x),(0...1000).contains(y) else{return false}
+            }
+        }
+        livingTitle.stringValue=title;livingSignature.stringValue=signature;livingAccent.color=a;livingBackground.color=b
+        livingStrokeColor.color=a;livingLayout.selectItem(withTitle:layout);livingReduced.state=reduced ? .on:.off
+        livingStrokes=strokes;strokeCount();return true
+    }
+    private func livingDesign()->[String:Any]?{
+        let title=livingTitle.stringValue,signature=livingSignature.stringValue
+        guard title.utf8.allSatisfy({(32...126).contains($0)}),signature.utf8.allSatisfy({(32...126).contains($0)}),!title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=80,
+            signature.utf8.count<=160,let accent=colorLiteral(livingAccent.color),let background=colorLiteral(livingBackground.color),
+            let layout=livingLayout.titleOfSelectedItem else{status.stringValue="Enter a title, short signature and two opaque colors.";return nil}
+        return ["title":title,"signature":signature,"accent":accent,"background":background,"layout":layout,"strokes":livingStrokes,"reducedMotion":livingReduced.state == .on]
+    }
+    private func profileRecord(_ r:[String:Any])->[String:Any]?{
+        guard let data=r["data"] as? [String:Any] else{return nil}
+        if data.keys.contains("profile"){return data["profile"] as? [String:Any]}
+        return data
+    }
+    private func showLivingAvailability(_ r:[String:Any]){
+        let data=r["data"] as? [String:Any]
+        let availability=(data?["availability"] as? [String:Any]) ?? (r["availability"] as? [String:Any])
+        if let n=availability?["localRetentions"] as? Int{output.string="Verified local copies: \(n). No live peer count or availability guarantee."}
+    }
+    private func readLiving(){
+        guard let owner=selectedActor else{return}
+        call(["command":"living-profile"]){r in
+            guard r["ok"] as? Bool == true,self.selectedActor==owner else{self.show(r);return}
+            self.livingPublic=nil;self.livingPrevious=nil;self.livingOrigin=nil;self.livingAttachedLicense=nil;self.livingLoaded=false
+            self.livingPreview.clear();self.defaultLivingEditor()
+            if let record=self.profileRecord(r){
+                guard record["actor"] as? String==owner,let id=record["id"] as? String,
+                    let design=record["design"] as? [String:Any],self.loadLivingEditor(design),
+                    self.livingPreview.setDesign(design) else{self.clearLivingState();self.status.stringValue="Invalid stored profile; editor held.";return}
+                self.livingPrevious=id;self.livingOrigin=record["origin"] as? [String:Any]
+                if let license=record["license"] as? String,license != "private"{self.livingAttachedLicense=license;self.livingLicense.selectItem(withTitle:license)}
+                let visibility=record["visibility"] as? String ?? "private"
+                self.livingIdentity.stringValue="Your local key: \(owner) · Saved \(visibility) design"
+                if visibility=="public"{self.livingPublic=record;self.showLivingAvailability(r)}
+                self.status.stringValue="Saved design loaded."
+            }else{
+                guard r["data"] is NSNull || (r["data"] as? [String:Any])?["profile"] is NSNull else{self.clearLivingState();self.status.stringValue="Profile response unavailable; editor held.";return}
+                self.livingIdentity.stringValue="Your local key: \(owner) · No saved design"
+                self.status.stringValue="Start with a private design; nothing is published."
+            }
+            self.livingLoaded=true;self.refreshButtons()
+        }
+    }
+    @objc func reloadLiving(){guard confirm("Reload saved living profile?","Unsaved editor changes will be discarded; the saved profile is unchanged.") else{return};readLiving()}
+    @objc func replayLiving(){livingPreview.replay()}
+    private func appendStroke(_ points:[[String:Int]]){
+        let total=livingStrokes.reduce(0){sum,item in sum+((item["points"] as? [[String:Any]])?.count ?? 0)}
+        guard livingStrokes.count<16,(1...64).contains(points.count),total+points.count<=256,
+            let width=Int(livingWidth.stringValue),(1...24).contains(width),
+            let color=colorLiteral(livingStrokeColor.color) else{status.stringValue="Stroke limits: 16 strokes, 256 points total, width 1–24.";return}
+        livingStrokes.append(["color":color,"width":width,"points":points]);strokeCount();status.stringValue="Stroke added to private editor. Preview to review it."
+    }
+    @objc func addLivingStroke(){
+        var points:[[String:Int]]=[]
+        for part in livingPoints.stringValue.split(separator:";"){
+            let pair=part.split(separator:",")
+            guard pair.count==2,let x=Int(String(pair[0]).trimmingCharacters(in:.whitespaces)),
+                let y=Int(String(pair[1]).trimmingCharacters(in:.whitespaces)),(0...1000).contains(x),(0...1000).contains(y) else{status.stringValue="Use x,y pairs between 0 and 1000, separated by semicolons.";return}
+            points.append(["x":x,"y":y])
+            if points.count>64{status.stringValue="A stroke supports at most 64 points.";return}
+        }
+        appendStroke(points)
+    }
+    @objc func addLivingFlourish(){appendStroke([["x":90,"y":670],["x":230,"y":280],["x":390,"y":580],["x":560,"y":360],["x":740,"y":570],["x":910,"y":260]])}
+    @objc func undoLivingStroke(){if !livingStrokes.isEmpty{livingStrokes.removeLast();strokeCount();status.stringValue="Last private editor stroke removed."}}
+    @objc func importLivingDraft(){
+        guard livingLoaded,let draft=readPublicJSON("Select a declarative design-only JSON draft"),loadLivingEditor(draft) else{status.stringValue="Draft refused: expected bounded design-only JSON. No identity or commands accepted.";return}
+        livingPreview.clear();livingIdentity.stringValue="Imported editable design · Not saved or published"
+        livingPublic=nil;refreshButtons();status.stringValue="Draft loaded into editor. Preview or explicitly save after review."
+    }
+    private func cancelLiving(_ text:String){call(["command":"cancel"]){_ in self.status.stringValue=text}}
+    private func confirmLiving(_ title:String,_ exact:String)->Bool{
+        let a=NSAlert();a.messageText=title;a.informativeText="Review the exact declarative design, visibility, license and digest. No executable code or permissions are included."
+        let pane=NSScrollView(frame:NSRect(x:0,y:0,width:480,height:220))
+        let details=NSTextView(frame:pane.bounds);details.isEditable=false;details.isSelectable=true
+        details.isVerticallyResizable=true;details.autoresizingMask=[.width];details.textContainer?.widthTracksTextView=true
+        details.font = .monospacedSystemFont(ofSize:11,weight:.regular);details.string=exact
+        pane.hasVerticalScroller=true;pane.documentView=details;a.accessoryView=pane
+        a.addButton(withTitle:"Approve exact design");a.addButton(withTitle:"Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+    private func prepareLiving(visibility:String,commit:Bool){
+        guard livingLoaded,let owner=selectedActor,let design=livingDesign() else{return}
+        let publicLicense=livingLicense.titleOfSelectedItem ?? "CC-BY-4.0"
+        // A remix's source license remains selected. The backend enforces origin
+        // and version continuity; the editor never invents a source actor.
+        let license=livingAttachedLicense ?? (visibility=="private" ? "private":publicLicense)
+        let previous:Any=livingPrevious.map{$0 as Any} ?? NSNull()
+        let origin:Any=livingOrigin.map{$0 as Any} ?? NSNull()
+        let action:[String:Any]=["command":"living-profile-save","previous":previous,"visibility":visibility,"design":design,"origin":origin,"license":license]
+        call(["command":"prepare","action":action]){r in
+            guard r["ok"] as? Bool == true,let token=r["token"] as? String,let digest=r["digest"] as? String,
+                let data=r["data"] as? [String:Any],let validated=data["design"] as? [String:Any],
+                self.selectedActor==owner,self.livingPreview.setDesign(validated),
+                let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),
+                bytes.count<=32768,let exact=String(data:bytes,encoding:.utf8) else{
+                self.show(r)
+                if r["token"] is String{self.cancelLiving("Invalid reviewed design; no changes applied.")}
+                return
+            }
+            self.livingPublic=nil;self.livingIdentity.stringValue="Your local key: \(owner) · Exact \(visibility) preview"
+            self.output.string=exact
+            if !commit{self.cancelLiving("Preview ready. Nothing saved or published.");return}
+            let heading=visibility=="public" ? "Publish this public profile?" : "Save this private profile?"
+            guard self.confirmLiving(heading,exact+"\nDigest: "+digest) else{self.cancelLiving("Cancelled; no changes applied.");return}
+            self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
+                guard result["ok"] as? Bool == true else{self.show(result);return}
+                self.readLiving()
+            }
+        }
+    }
+    @objc func previewLiving(){prepareLiving(visibility:"private",commit:false)}
+    @objc func saveLivingPrivate(){prepareLiving(visibility:"private",commit:true)}
+    @objc func publishLivingPublic(){prepareLiving(visibility:"public",commit:true)}
+    @objc func viewLivingPublic(){
+        let target=livingOtherActor.stringValue
+        guard target.count==64,target.allSatisfy({$0.isHexDigit}),target==target.lowercased() else{status.stringValue="Enter the exact 64-character public key fingerprint.";return}
+        call(["command":"living-profile","actor":target]){r in
+            self.livingPublic=nil;self.livingPreview.clear()
+            guard r["ok"] as? Bool == true else{self.show(r);return}
+            guard let record=self.profileRecord(r),record["actor"] as? String==target,
+                record["visibility"] as? String=="public",let design=record["design"] as? [String:Any],
+                self.livingPreview.setDesign(design) else{self.status.stringValue="No visible public profile for that key.";self.refreshButtons();return}
+            self.livingPublic=record;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
+            self.status.stringValue="Public design viewed. Your editor is unchanged.";self.output.string="Public design · "+(record["license"] as? String ?? "License unavailable")
+            self.showLivingAvailability(r);self.refreshButtons()
+        }
+    }
+    @objc func remixLiving(){
+        guard livingLoaded,livingPrevious==nil,let record=livingPublic,let owner=selectedActor,
+            let actor=record["actor"] as? String,actor != owner,let id=record["id"] as? String,
+            let license=record["license"] as? String,["CC0-1.0","CC-BY-4.0"].contains(license),
+            let design=record["design"] as? [String:Any],
+            confirm("Start an attributed remix?","Source key: \(actor)\nExact version: \(id)\nLicense: \(license). Nothing is saved by starting this editor.") else{return}
+        guard loadLivingEditor(design) else{status.stringValue="Source design cannot be edited.";return}
+        livingOrigin=["actor":actor,"id":id];livingAttachedLicense=license;livingLicense.selectItem(withTitle:license)
+        livingPublic=nil;livingPreview.clear();livingIdentity.stringValue="Private remix editor · Source \(actor)"
+        refreshButtons();status.stringValue="Remix staged, with attribution. Review before publishing."
+    }
+    @objc func seedLiving(){
+        guard let r=livingPublic,let actor=r["actor"] as? String,let id=r["id"] as? String,
+            confirm("Keep this public design locally?","Retain the exact version for one hour. Confirm your retention rights. This is not peer-wide seeding.") else{return}
+        mutate(["command":"living-profile-seed","actor":actor,"releaseId":id,"rightsConfirmed":true,"expiresAt":Int(Date().timeIntervalSince1970*1000)+3600000])
+    }
+    @objc func unseedLiving(){
+        guard let r=livingPublic,let actor=r["actor"] as? String,let id=r["id"] as? String else{return}
+        mutate(["command":"living-profile-unseed","actor":actor,"releaseId":id])
+    }
     func readPublicJSON(_ title:String)->[String:Any]?{
         let p=NSOpenPanel();p.title=title;p.canChooseDirectories=false;p.allowsMultipleSelection=false
         guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return nil}
@@ -398,8 +650,68 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url,let file=try? FileHandle(forReadingFrom:url) else{return};defer{try? file.close()};guard let bytes=try? file.read(upToCount:256*1024+1),bytes.count<=256*1024,let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
     func windowWillClose(_ notification:Notification){bridge.close();NSApp.terminate(nil)}
 }
-let a=Array(CommandLine.arguments.dropFirst())
-guard (3...5).contains(a.count) else{exit(2)}
-let route=a.count>=4 ? a[3]:"feed"
-guard LocalSocialPanel.routes.contains(route),let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2],appStoreRoot:a.count==5 ? a[4]:nil) else{exit(2)}
-let app=NSApplication.shared;app.setActivationPolicy(.regular);let panel=LocalSocialPanel(bridge:bridge,route:route);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
+private func nativeLivingSmoke(_ args:[String])->Bool{
+    // Only called by package QA with a new synthetic owner-only root.
+    guard (3...4).contains(args.count),
+        let first=try? LocalSocialBridge(node:args[0],script:args[1],root:args[2],appStoreRoot:args.count==4 ? args[3]:nil) else{return false}
+    let secret="synthetic-living-profile-smoke-only"
+    func ask(_ bridge:LocalSocialBridge,_ request:[String:Any])->[String:Any]?{
+        var result:[String:Any]?
+        bridge.send(request){result=$0}
+        let end=Date().addingTimeInterval(12)
+        while result==nil && Date()<end{_ = RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.02))}
+        return result
+    }
+    func apply(_ bridge:LocalSocialBridge,_ action:[String:Any])->[String:Any]?{
+        guard let review=ask(bridge,["command":"prepare","action":action]),review["ok"] as? Bool==true,
+            let token=review["token"] as? String,let digest=review["digest"] as? String else{return nil}
+        return ask(bridge,["command":"confirm","token":token,"digest":digest,"approved":true])
+    }
+    defer{first.close()}
+    guard ask(first,["command":"unlock","passphrase":secret,"create":true,"approved":true])?["ok"] as? Bool==true,
+        let registration=apply(first,["command":"register","type":"paradise-human"]),registration["ok"] as? Bool==true,
+        let identity=registration["data"] as? [String:Any],let actor=identity["selected"] as? String else{return false}
+    let design:[String:Any]=["title":"Synthetic living profile","signature":"Approved local smoke","accent":"#8C1D2C","background":"#FAF2F2","layout":"studio","strokes":[["color":"#8C1D2C","width":4,"points":[["x":100,"y":200],["x":900,"y":800]]]],"reducedMotion":true]
+    let preview=LivingProfileView(frame:NSRect(x:0,y:0,width:420,height:190))
+    let window=NSWindow(contentRect:preview.frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    window.title="Synthetic living profile smoke";window.isReleasedWhenClosed=false;window.contentView=preview
+    window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+    defer{preview.clear();window.orderOut(nil)}
+    guard window.isVisible,preview.setDesign(design),LivingProfileView.selfTest() else{return false}
+    _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.1))
+    func current(_ bridge:LocalSocialBridge)->[String:Any]?{
+        guard let r=ask(bridge,["command":"living-profile"]),r["ok"] as? Bool==true,let data=r["data"] as? [String:Any] else{return nil}
+        return data.keys.contains("profile") ? data["profile"] as? [String:Any]:data
+    }
+    let privateAction:[String:Any]=["command":"living-profile-save","previous":NSNull(),"visibility":"private","license":"private","origin":NSNull(),"design":design]
+    guard apply(first,privateAction)?["ok"] as? Bool==true,
+        let privateProfile=current(first),privateProfile["visibility"] as? String=="private",let prior=privateProfile["id"] as? String else{return false}
+    let publicAction:[String:Any]=["command":"living-profile-save","previous":prior,"visibility":"public","license":"CC-BY-4.0","origin":NSNull(),"design":design]
+    guard apply(first,publicAction)?["ok"] as? Bool==true,let published=current(first),published["visibility"] as? String=="public",
+        let publishedID=published["id"] as? String,publishedID != prior,
+        ask(first,["command":"lock"])?["ok"] as? Bool==true,
+        let second=try? LocalSocialBridge(node:args[0],script:args[1],root:args[2],appStoreRoot:args.count==4 ? args[3]:nil) else{return false}
+    defer{second.close()}
+    guard ask(second,["command":"unlock","passphrase":secret,"create":false,"approved":true])?["ok"] as? Bool==true,
+        ask(second,["command":"select","actor":actor,"approved":true])?["ok"] as? Bool==true,
+        let restored=current(second),restored["id"] as? String==publishedID,
+        let restoredDesign=restored["design"] as? [String:Any],preview.setDesign(restoredDesign),
+        ask(second,["command":"lock"])?["ok"] as? Bool==true else{return false}
+    preview.clear()
+    print("PASS: native profile renderer and real signed private/save/publish/reopened vault bridge.")
+    return true
+}
+@main struct LocalSocialEntry {
+    static func main(){
+        let a=Array(CommandLine.arguments.dropFirst())
+        let app=NSApplication.shared
+        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
+        if a.first=="--living-profile-smoke"{app.setActivationPolicy(.regular);guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
+        guard (3...5).contains(a.count) else{exit(2)}
+        let route=a.count>=4 ? a[3]:"feed"
+        guard LocalSocialPanel.routes.contains(route),let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2],appStoreRoot:a.count==5 ? a[4]:nil) else{exit(2)}
+        app.setActivationPolicy(.regular)
+        let panel=LocalSocialPanel(bridge:bridge,route:route)
+        panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
+    }
+}

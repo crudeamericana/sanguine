@@ -104,3 +104,45 @@ test('separate owner/reviewer vaults: pin registrations, review exact signed loc
   assert.equal((await b.host.perform({command:'feed'})).data.items.length,0); // no public replication or private request leakage
  }finally{await a?.close();await b?.close();await rm(ownerDir,{recursive:true,force:true});await rm(reviewerDir,{recursive:true,force:true})}
 });
+
+test('living profile exact approval, private/public visibility, licensed remix and retained bytes survive restart',async()=>{
+ const dir=await root();let f;const now=()=>1700000000000;
+ const design={title:'My world',accent:'#8C1D2C',background:'#151215',signature:'<PARADISE>',layout:'studio',strokes:[{color:'#FFFFFF',width:4,points:[{x:100,y:200},{x:900,y:800}]}],reducedMotion:false};
+ const cmd=(previous,visibility,license,origin=null,d=design)=>({command:'living-profile-save',previous,visibility,license,origin,design:d});
+ const read=(actor)=>f.host.perform({command:'living-profile',...(actor?{actor}:{})});
+ const select=(actor)=>f.host.perform({command:'select',actor,approved:true});
+ try{
+  f=await fixture(dir,true,now);
+  const a=(await apply(f.host,{command:'register',type:'paradise-human'})).selected;
+  const b=(await apply(f.host,{command:'register',type:'external-human'})).selected;
+  await select(a);
+  let p=await f.host.perform({command:'prepare',action:cmd(null,'private','private')});
+  assert.ok(p.ok); assert.deepEqual(p.data.design,design);assert.equal((await read()).data,null);
+  await f.host.perform({command:'cancel'});assert.equal((await f.host.perform({command:'confirm',token:p.token,digest:p.digest,approved:true})).ok,false);
+  const first=await apply(f.host,cmd(null,'private','private'));
+  assert.equal((await read()).data.id,first.id);
+  assert.equal((await f.host.perform({command:'prepare',action:cmd(null,'public','CC-BY-4.0')})).ok,false);
+  assert.equal((await f.host.perform({command:'prepare',action:cmd(first.id,'private','private',null,{...design,script:'evil'} )})).ok,false);
+  await select(b);assert.equal((await read(a)).data,null);
+  assert.equal((await f.host.perform({command:'prepare',action:cmd(null,'private','CC-BY-4.0',{actor:a,id:first.id})})).ok,false);
+  await select(a);
+  const published=await apply(f.host,cmd(first.id,'public','CC-BY-4.0'));
+  assert.equal((await f.host.perform({command:'feed'})).data.items.length,0);
+  await select(b);
+  const visible=(await read(a)).data;assert.equal(visible.id,published.id);
+  const fork=await apply(f.host,cmd(null,'private','CC-BY-4.0',{actor:a,id:published.id},{...design,title:'My remix'}));
+  assert.equal((await read()).data.origin.id,published.id);
+  await apply(f.host,{command:'living-profile-seed',actor:a,releaseId:published.id,rightsConfirmed:true,expiresAt:now()+60000});
+  assert.equal((await read(a)).data.availability.localRetentions,1);
+  await f.close();f=await fixture(dir,false,now);await select(b);
+  assert.equal((await read()).data.id,fork.id);assert.equal((await read(a)).data.availability.retainedByViewer,true);
+  await apply(f.host,{command:'block',target:a,enabled:true});assert.equal((await read(a)).data,null);
+  await apply(f.host,{command:'living-profile-unseed',actor:a,releaseId:published.id});
+  await apply(f.host,{command:'block',target:a,enabled:false});assert.equal((await read(a)).data.availability.localRetentions,0);
+  await apply(f.host,{command:'living-profile-seed',actor:a,releaseId:published.id,rightsConfirmed:true,expiresAt:now()+60000});
+  await select(a);await apply(f.host,cmd(published.id,'private','CC-BY-4.0'));
+  await select(b);assert.equal((await read(a)).data,null);
+  assert.equal((await f.host.perform({command:'prepare',action:{command:'living-profile-seed',actor:a,releaseId:published.id,rightsConfirmed:true,expiresAt:now()+60000}})).ok,false);
+  assert.equal(f.privateState.read().collaboration.retention.length,0);
+ }finally{await f?.close();await rm(dir,{recursive:true,force:true})}
+});

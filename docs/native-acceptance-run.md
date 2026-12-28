@@ -1,3 +1,3 @@
-# Terminal canonical path correction native gate
+# Native acceptance — Living Profiles
 
-Exact source `dd1592e9648ac468cb964cc92c322a8217ae3605` apart from this evidence note. Native 52216493202 built signed DMG 235,304,940 bytes; redesigned canvas + installed launcher, native tools/agent and CLI passed; terminal PTY guard exit 2. Foundation NSURL prefix removal documented; consistent raw POSIX canonical checks, fixed stage diagnostics, actual stopped window handshake and staged adversarial refusals. Local 12/12 focused + shell syntax pass, no Swift or native runtime claim for correction. One standard free Mac job only, no public artifacts or release.
+Product source cfb5a3d5b07d73345930e00e4b2fb20a9a41b700 (standalone-living-profiles). Prior baseline fully passed run 52218033140. Distinct current product test: all seven Swift wrappers, exact native package, fixed data-only profile renderer self-test and real installed native window / private child bridge save-public-reopen synthetic proof. No upload/release, no provider account. Actual portable 121/121 prior social regression, final 15/15 focused. Only evidence note differs from exact product tree.

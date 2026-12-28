@@ -223,10 +223,23 @@ final class Launcher:NSObject,NSWindowDelegate {
     @objc func openSocialLocal(){openSocial("feed")}
     @objc func openRepos(){openSocial("repositories")}
     @objc func openRooms(){openSocial("rooms")}
-    @objc func openAppearance(){openSocial("appearance")}
+    @objc func openAppearance(){openSocial("profile")}
     func openSocial(_ route:String){
         let d=root.appendingPathComponent("local-social")
-        do{try privateDir(d);let shared=root.appendingPathComponent("app-store");try privateDir(shared);child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),d.resolvingSymlinksInPath().path,route,shared.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="Local social workspace unavailable"}
+        do{
+            let shared=root.appendingPathComponent("app-store")
+            guard let owner=canonicalPath(root.path) else{throw NSError(domain:"Sanguine",code:1)}
+            for (url,name) in [(d,"local-social"),(shared,"app-store")]{
+                let exact=owner+"/"+name
+                var info=stat()
+                if lstat(exact,&info)==0{
+                    guard canonicalPath(exact)==exact,(info.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{throw NSError(domain:"Sanguine",code:1)}
+                }else if errno != ENOENT{throw NSError(domain:"Sanguine",code:1)}
+                try privateDir(url)
+                guard canonicalPath(url.path)==exact else{throw NSError(domain:"Sanguine",code:1)}
+            }
+            child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),owner+"/local-social",route,owner+"/app-store"],cwd:root)
+        }catch{status.stringValue="Local social workspace unavailable"}
     }
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
