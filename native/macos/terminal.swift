@@ -76,10 +76,14 @@ private func spawnTerminal(cwd:URL,root:URL,cli:URL,master:inout Int32)->pid_t? 
           posix_spawnattr_setflags(&attrs,Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))==0,
           posix_spawnattr_setpgroup(&attrs,0)==0 else{return nil}
     let program="/usr/bin/sandbox-exec"
-    var argv=[program,"-p",offlinePolicy,"/usr/bin/script","-q","/dev/null","/bin/zsh","-f","-i"].map{strdup($0)}
-    var env=["PATH="+cli.deletingLastPathComponent().path+":/usr/bin:/bin:/usr/sbin:/sbin",
+    let arguments: [String] = [program,"-p",offlinePolicy,"/usr/bin/script","-q","/dev/null","/bin/zsh","-f","-i"]
+    let environment: [String] = ["PATH="+cli.deletingLastPathComponent().path+":/usr/bin:/bin:/usr/sbin:/sbin",
              "HOME="+root.path,"ZDOTDIR="+root.path,"PARADISE_HOME="+root.deletingLastPathComponent().path,
-             "TERM=dumb","LANG=en_US.UTF-8","SHELL=/bin/zsh"].map{strdup($0)}
+             "TERM=dumb","LANG=en_US.UTF-8","SHELL=/bin/zsh"]
+    // Keep owned C strings valid for the whole posix_spawn call; withCString
+    // only borrows the Swift UTF-8 pointer long enough for strdup to copy it.
+    var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { value in value.withCString { strdup($0) } }
+    var env: [UnsafeMutablePointer<CChar>?] = environment.map { value in value.withCString { strdup($0) } }
     defer{for p in argv{free(p)};for p in env{free(p)}}
     guard argv.allSatisfy({$0 != nil}),env.allSatisfy({$0 != nil}) else{return nil}
     argv.append(nil);env.append(nil)

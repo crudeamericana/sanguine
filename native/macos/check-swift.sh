@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Report every Swift wrapper's typecheck result rather than stopping at first failure.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)" || exit 2
+test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || exit 2
+swiftc --version || exit 2
+status=0
+check() {
+  local file="$1"; shift
+  printf '\nTypechecking %s\n' "$file"
+  swiftc -swift-version 5 -typecheck "$@" "$ROOT/native/macos/$file" || status=1
+}
+check launcher.swift -framework AppKit
+check terminal.swift -framework AppKit
+check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit
+check node-control.swift -framework AppKit
+check social-local.swift -framework AppKit
+check companion.swift -framework AppKit
+check chatgpt-credential.swift -framework Security
+exit "$status"

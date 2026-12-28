@@ -1,3 +1,3 @@
-# Native acceptance corrected source
+# Native acceptance corrected terminal typecheck
 
-Source exactly matches integrated corrected candidate `6e0364cc8b1aae000618928b0704ebe09207b3a8` except this evidence note. First native run 52202100778 failed Blood refresh check on missing propagation. Actual pinned Linux check, lint zero and 2/2 VM test passed after fix. One corrected standard free native job; no public artifacts or repeat of canceled runs.
+Actual Mac native canvas/refresh and pinned Freenet passed in run 52206603813, package terminal Swift compilation stopped at strdup type inference. Source exactly matches integrated candidate `f7d057b6e6b70b1fc12421d5c879ffc38d4effeb` except this evidence note. All Swift wrappers preflight before full native acceptance. One corrected standard public free run only; no artifacts or release.
