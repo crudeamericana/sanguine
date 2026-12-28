@@ -65,12 +65,14 @@ function exactReview(r,expected){
  check(r.reviewDigest===expected,'Digest changed. Preview again before approving.');
  return r;
 }
-export async function runCLI(argv,{host,stdout=s=>process.stdout.write(s),stderr=s=>process.stderr.write(s),confirm=null}={}){
+export async function runCLI(argv,{host,stdout=process.stdout,stderr=process.stderr,confirm=null}={}){
+ const write=(sink,value)=>typeof sink==='function'?sink(value):sink.write(value);
+ const error=value=>write(stderr,value);
  let command;
- try{command=parseCLI(argv)}catch(e){stderr(sanitize(e.message)+'\n');return 2}
- const print=s=>stdout(sanitize(s)+'\n');
+ try{command=parseCLI(argv)}catch(e){error(sanitize(e.message)+'\n');return 2}
+ const print=s=>write(stdout,sanitize(s)+'\n');
  if(command.kind==='help'){print(HELP);return 0}
- if(!host||typeof host.perform!=='function'){stderr('Local workspace host unavailable.\n');return 1}
+ if(!host||typeof host.perform!=='function'){error('Local workspace host unavailable.\n');return 1}
  const call=async m=>{const r=await host.perform({...m,approved:true});check(r?.ok===true,'Local workspace request was rejected.');return r};
  async function consent(expected){
   check(typeof confirm==='function','Interactive terminal confirmation is required.');
@@ -80,8 +82,9 @@ export async function runCLI(argv,{host,stdout=s=>process.stdout.write(s),stderr
  try{
   switch(command.kind){
    case 'status':{
-    const theme=await call({kind:'theme-status'}),apps=await call({kind:'publication-list'});
-    print('PARADISE · local workspace');print(theme.text);print(apps.text+' ('+apps.items.length+')');return 0;
+    const r=await call({kind:'workspace-status'});
+    check(Array.isArray(r.items)&&r.items.length<=16,'Invalid local workspace status.');
+    print('PARADISE · local workspace');print(r.text);return 0;
    }
    case 'list':{
     const r=await call({kind:'publication-list'});
@@ -123,7 +126,7 @@ export async function runCLI(argv,{host,stdout=s=>process.stdout.write(s),stderr
  }catch(e){
   // Never echo potentially sensitive raw host/agent/path errors. The only
   // diagnostic is this fixed local action message.
-  stderr('Local command failed or was held. Check the current preview and consent.\n');return 1;
+  error('Local command failed or was held. Check the current preview and consent.\n');return 1;
  }
  return 2;
 }
