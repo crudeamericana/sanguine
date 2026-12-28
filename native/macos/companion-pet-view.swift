@@ -230,7 +230,7 @@ final class CompanionPetView:NSView {
         guard v.setDecorativeAppearance(cosmetics:good),v.decorative,v.timer==nil,v.petAppearance.fill=="#C75B79",!v.canAnimate else{return false}
         guard !v.setDecorativeAppearance(cosmetics:["status":"working"]),v.decorative,v.timer==nil else{return false}
         let free=freeRecipe(color:Int.max,accessory:-1,animation:2)
-        guard Appearance.parse(free) == .initial else{return false}
+        guard Appearance.parse(free) == Appearance.initial else{return false}
         guard v.setState("working",cosmetics:free,reducedMotion:false),!v.decorative,!v.canAnimate else{return false}
         v.clear();return !v.decorative && v.state == .disconnected && v.petAppearance == .initial && v.timer==nil
     }
