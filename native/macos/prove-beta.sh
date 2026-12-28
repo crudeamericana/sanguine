@@ -111,6 +111,25 @@ OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
 PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" status
 PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" list
 "${OFFLINE[@]}" "$R/bin/sanguine-terminal" --self-test
+# Adversarial preflight: every invalid path must refuse before shell spawn.
+expect_terminal_refusal(){
+  local stage="$1" owner="$2" cli="$3" out status
+  if out="$("$R/bin/sanguine-terminal" --pty-smoke "$owner" "$cli" 2>&1)"; then
+    echo "Terminal unexpectedly accepted an invalid preflight fixture" >&2; return 1
+  else status=$?; fi
+  test "$status" = 2
+  printf '%s\n' "$out" | grep -Fx "Terminal preflight refused: $stage"
+}
+BAD="$(mktemp -d "$TMP/terminal-preflight.XXXXXXXX")";BAD="$(cd "$BAD" && pwd -P)"
+mkdir -m 700 "$BAD/bad-mode" "$BAD/alias" "$BAD/wrong-bin"
+mkdir -m 755 "$BAD/bad-mode/terminal"
+ln -s "$STATE/terminal" "$BAD/alias/terminal"
+ln -s "$R/bin/paradise" "$BAD/wrong-bin/paradise"
+expect_terminal_refusal owner-terminal-directory "$BAD/bad-mode/terminal" "$R/bin/paradise"
+expect_terminal_refusal owner-terminal-directory "$BAD/alias/terminal" "$R/bin/paradise"
+expect_terminal_refusal cli-path-canonical "$STATE/terminal" "$BAD/wrong-bin/paradise"
+rm "$BAD/wrong-bin/paradise";cp "$R/bin/paradise" "$BAD/wrong-bin/paradise";chmod 755 "$BAD/wrong-bin/paradise"
+expect_terminal_refusal cli-sibling "$STATE/terminal" "$BAD/wrong-bin/paradise"
 echo "Native terminal PTY smoke (canonical owner and installed resource paths)"
 "$R/bin/sanguine-terminal" --pty-smoke "$STATE/terminal" "$R/bin/paradise"
 cd "$STATE/workspace"

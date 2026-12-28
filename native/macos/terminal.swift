@@ -7,14 +7,29 @@ import Darwin
 private let outputLimit=128*1024
 private let inputLimit=1024
 private let offlinePolicy="(version 1) (allow default) (deny network*)"
-private func canonicalDirectory(_ path:String,ownerOnly:Bool)->URL? {
+// POSIX canonical paths match pwd -P and lstat. Do not mix Foundation's
+// alternate /var spellings with the strict owner/sibling comparisons.
+private func canonicalPath(_ path:String)->String? {
     guard path.hasPrefix("/") else{return nil}
-    let url=URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL.resolvingSymlinksInPath()
-    guard url.path==path else{return nil}
+    return path.withCString { value in
+        guard let resolved=realpath(value,nil) else{return nil}
+        defer{free(resolved)}
+        return String(cString:resolved)
+    }
+}
+private func canonicalDirectory(_ path:String,ownerOnly:Bool)->URL? {
+    guard canonicalPath(path)==path else{return nil}
     var st=stat()
-    guard lstat(url.path,&st)==0,(st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{return nil}
+    guard lstat(path,&st)==0,(st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{return nil}
     if ownerOnly && (st.st_uid != getuid() || (st.st_mode & 0o777) != 0o700){return nil}
+    let url=URL(fileURLWithPath:path,isDirectory:true)
+    guard canonicalPath(url.path)==path else{return nil}
     return url
+}
+private func refusePreflight(_ stage:String)->Never {
+    // Only fixed stage identifiers, never raw paths, argv, or environment.
+    ("Terminal preflight refused: "+stage+"\n").withCString { _=fputs($0,stderr) }
+    exit(2)
 }
 private func executable(_ url:URL)->Bool {
     var st=stat()
@@ -75,10 +90,11 @@ private func spawnTerminal(cwd:URL,root:URL,cli:URL,master:inout Int32)->pid_t? 
           cwd.path.withCString({posix_spawn_file_actions_addchdir_np(&actions,$0)})==0,
           posix_spawnattr_setflags(&attrs,Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))==0,
           posix_spawnattr_setpgroup(&attrs,0)==0 else{return nil}
+    guard let terminalPath=canonicalPath(root.path),let cliPath=canonicalPath(cli.path) else{return nil}
     let program="/usr/bin/sandbox-exec"
     let arguments: [String] = [program,"-p",offlinePolicy,"/usr/bin/script","-q","/dev/null","/bin/zsh","-f","-i"]
-    let environment: [String] = ["PATH="+cli.deletingLastPathComponent().path+":/usr/bin:/bin:/usr/sbin:/sbin",
-             "HOME="+root.path,"ZDOTDIR="+root.path,"PARADISE_HOME="+root.deletingLastPathComponent().path,
+    let environment: [String] = ["PATH="+(cliPath as NSString).deletingLastPathComponent+":/usr/bin:/bin:/usr/sbin:/sbin",
+             "HOME="+terminalPath,"ZDOTDIR="+terminalPath,"PARADISE_HOME="+(terminalPath as NSString).deletingLastPathComponent,
              "TERM=dumb","LANG=en_US.UTF-8","SHELL=/bin/zsh"]
     // Keep owned C strings valid for the whole posix_spawn call; withCString
     // only borrows the Swift UTF-8 pointer long enough for strdup to copy it.
@@ -100,6 +116,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     let root:URL,cli:URL
     private var cwd:URL
     private var pid:pid_t=0,master:Int32 = -1
+    var shellStopped:Bool { pid==0 && master<0 }
     private var timer:Timer?
     private var outputFilter=EscapeFilter()
     private var terminationSignal:DispatchSourceSignal?
@@ -154,8 +171,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         guard pid==0,master<0 else{return}
         let p=NSOpenPanel();p.title="Choose working folder";p.canChooseFiles=false;p.canChooseDirectories=true;p.allowsMultipleSelection=false;p.directoryURL=cwd
         guard p.runModal() == .OK,let u=p.url else{return}
-        let resolved=u.resolvingSymlinksInPath().standardizedFileURL.path
-        guard let dir=canonicalDirectory(resolved,ownerOnly:false) else{status.stringValue="Invalid directory.";return}
+        guard let resolved=canonicalPath(u.path),let dir=canonicalDirectory(resolved,ownerOnly:false) else{status.stringValue="Invalid directory.";return}
         cwd=dir;refreshControls()
     }
     @objc private func start(){
@@ -298,16 +314,31 @@ if args==["--self-test"]{
     exit(0)
 }
 let smoke=args.first=="--pty-smoke"
-if smoke{args.removeFirst()}
-guard args.count==2,let root=canonicalDirectory(args[0],ownerOnly:true),root.lastPathComponent=="terminal",
-      canonicalDirectory(root.deletingLastPathComponent().path,ownerOnly:true) != nil else{exit(2)}
-let cli=URL(fileURLWithPath:args[1]).standardizedFileURL
-let bin=URL(fileURLWithPath:CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-guard args[1]==cli.path,cli.lastPathComponent=="paradise",cli.deletingLastPathComponent().path==bin.path,executable(cli) else{exit(2)}
+let windowSmoke=args.first=="--window-smoke"
+if smoke || windowSmoke{args.removeFirst()}
+guard args.count==2 else{refusePreflight("argument-count")}
+guard let root=canonicalDirectory(args[0],ownerOnly:true) else{refusePreflight("owner-terminal-directory")}
+guard (args[0] as NSString).lastPathComponent=="terminal" else{refusePreflight("terminal-directory-name")}
+let ownerPath=(args[0] as NSString).deletingLastPathComponent
+guard canonicalDirectory(ownerPath,ownerOnly:true) != nil else{refusePreflight("owner-parent-directory")}
+guard let cliPath=canonicalPath(args[1]),cliPath==args[1] else{refusePreflight("cli-path-canonical")}
+let cli=URL(fileURLWithPath:cliPath)
+guard canonicalPath(cli.path)==cliPath,(cliPath as NSString).lastPathComponent=="paradise" else{refusePreflight("cli-name")}
+guard let programPath=canonicalPath(CommandLine.arguments[0]) else{refusePreflight("program-path-canonical")}
+let binPath=(programPath as NSString).deletingLastPathComponent
+guard (cliPath as NSString).deletingLastPathComponent==binPath else{refusePreflight("cli-sibling")}
+guard executable(cli) else{refusePreflight("cli-regular-executable")}
 if smoke{
+    print("PASS: terminal canonical owner and packaged CLI preflight.")
     guard ptySmoke(root:root,cli:cli) else{exit(4)}
     print("PASS: fixed command traversed real local PTY and child was reaped.")
     exit(0)
 }
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
-let panel=TerminalPanel(root:root,cli:cli);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
+let panel=TerminalPanel(root:root,cli:cli);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
+if windowSmoke{
+    guard panel.window.isVisible,panel.shellStopped else{exit(5)}
+    print("PASS: actual installed terminal window opened stopped; no shell started.")
+    exit(0)
+}
+app.run()
