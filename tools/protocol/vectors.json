@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "canonical": [
+    {
+      "name": "ordered object",
+      "value": {
+        "z": [
+          1,
+          true
+        ],
+        "a": "x"
+      },
+      "canonical": "{\"a\":\"x\",\"z\":[1,true]}",
+      "sha256": "5f6cfd1d4fa0dc64b422c70f7d90a43f7c945955feba0efebacc75f37f2c1754"
+    },
+    {
+      "name": "unicode property order",
+      "value": {
+        "": "private-use",
+        "😀": "emoji",
+        "a": "line\n\t "
+      },
+      "canonical": "{\"a\":\"line\\n\\t \",\"😀\":\"emoji\",\"\":\"private-use\"}",
+      "sha256": "cf9878f90cf6293b3834a90e0d9981916a079b0d914d38f563b073191870ae27"
+    },
+    {
+      "name": "safe integers",
+      "value": [
+        0,
+        -9007199254740991,
+        9007199254740991,
+        null,
+        false
+      ],
+      "canonical": "[0,-9007199254740991,9007199254740991,null,false]",
+      "sha256": "122807b1fe7f9f11a71ab5485c6def960cd3e5e9589d54b811270d5fe5f4dceb"
+    },
+    {
+      "name": "literal control escapes",
+      "value": {
+        "a": "quote\" slash/ backslash\\ CR\r\n"
+      },
+      "canonical": "{\"a\":\"quote\\\" slash/ backslash\\\\ CR\\r\\n\"}",
+      "sha256": "adc1d38463173e6612d6c0ee14aab8e753e397acab645bba6de204777200278f"
+    }
+  ]
+}
