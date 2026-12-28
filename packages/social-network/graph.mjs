@@ -7,10 +7,13 @@ import {createAchievementState} from './achievements.mjs';
 import {createCosmetics} from './cosmetics.mjs';
 import {createLivingProfiles} from './living-profile.mjs';
 import {createRecapState} from './recap.mjs';
+import {validateCreationDescriptor} from './creation-artifact.mjs';
+const H=/^[0-9a-f]{64}$/;
+const fields=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 
 const MAX_EVENTS=768, MAX_BYTES=4*1024*1024;
 const scopeFor=kind=>{
- if(kind.startsWith('repo.')||kind==='publish.release')return 'publish';
+ if(kind.startsWith('repo.')||(kind==='publish.release'||kind==='publish.creation'))return 'publish';
  if(kind.startsWith('room.'))return 'room';
  if(kind.startsWith('seed.'))return 'seed';
  return ({'feed.reply':'comment','feed.repost':'repost','feed.follow':'follow','feed.like':'like'})[kind]??'post';
@@ -34,12 +37,18 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   const identity=createIdentityState({verifyPersonhood});
   const publication=createPublicationState({hasIdentity:id=>identity.has(id)});
   const publicRelease=id=>{const r=publication.publicRelease(id);return r&&r.share===true?{id:r.id,author:r.actor,projectId:r.repo,title:r.title,description:r.description,version:r.version,visibility:'public',share:true}:null};
-  const feed=createFeedState({hasIdentity:id=>identity.has(id),publicRelease,publicProject:id=>publication.publicProject?.(id)??null});
+  const creations=new Map(),profileMedia=new Map();
+  const publicCreation=id=>{const c=creations.get(id);if(!c||!identity.has(c.actor))return null;const {title,description,version,kind,digest,size,license,previous}=c.descriptor;return {id,actor:c.actor,title,description,version,kind,digest,size,license,previous,visibility:'public',postType:c.postType}};
+  const feed=createFeedState({hasIdentity:id=>identity.has(id),publicRelease,publicProject:id=>publication.publicProject?.(id)??null,publicCreation});
+  function creationInput(actor,p){if(!fields(p,['postType','descriptor'])||!['publish','photo','video'].includes(p.postType))throw Error('invalid creation');const d=validateCreationDescriptor(p.descriptor);if(p.postType==='photo'&&d.kind!=='image'||p.postType==='video'&&d.kind!=='video')throw Error('media mismatch');if(d.previous!==null){const parent=creations.get(d.previous);if(!parent||!feed.profile(parent.actor,actor)||parent.descriptor.license!==d.license||parent.actor===actor&&parent.descriptor.version===d.version)throw Error('prior creation unavailable or version unchanged');}return {postType:p.postType,descriptor:d}}
+  function creationView(id,viewer){const c=creations.get(id);return c&&feed.post(hash({domain:'paradise.feed.creation.v1',creationId:id}),viewer)?{...publicCreation(id),descriptor:structuredClone(c.descriptor)}:null}
   const living=createLivingProfiles({hasIdentity:id=>identity.has(id)});
   function profilePreview(actor,payload){if(payload.origin&&!living.view(actor,actor)?.origin&&!feed.profile(payload.origin.actor,actor))throw Error('remix source unavailable');return living.preview(actor,payload)}
   function dispatch(e){
    if(e.kind.startsWith('identity.'))return identity.apply(e);
    if(!identity.has(e.actor)||!identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
+   if(e.kind==='publish.creation'){const p=creationInput(e.actor,e.payload),id=recordId(e);if(creations.size>=128)throw Error('creation bound');creations.set(id,{...p,actor:e.actor});feed.addCreation(id);return id}
+   if(e.kind==='profile.media'){const p=e.payload;if(!fields(p,['slot','creationId'])||!['avatar','banner','audio'].includes(p.slot)||p.creationId!==null&&(!H.test(p.creationId)||creations.get(p.creationId)?.actor!==e.actor||creations.get(p.creationId)?.descriptor.kind!==(p.slot==='audio'?'audio':'image')))throw Error('invalid profile media');const m=profileMedia.get(e.actor)??{};profileMedia.set(e.actor,{...m,[p.slot]:p.creationId});return recordId(e)}
    if(e.kind==='profile.living'){profilePreview(e.actor,e.payload);return living.apply(e)}
    if(e.kind.startsWith('feed.'))return feed.apply(e);
    if(e.kind.startsWith('repo.')||e.kind==='publish.release'){
@@ -50,11 +59,11 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
    throw Error('unknown event');
   }
   for(const e of records)dispatch(e);
-  return {identity,publication,feed,living,profilePreview,dispatch};
+  return {identity,publication,feed,living,profilePreview,dispatch,publicCreation,creationView,creationInput,profileMedia};
  }
  let state=build(history);
  function retainedProfile(s,id){const e=s.living.publicRecord(id);if(!e||!s.feed.profile(e.actor,null))return null;const bytes=Buffer.from(canonical(e),'utf8');return {actor:e.actor,id,digest:hash(e),size:bytes.length,bytes};}
- const collabFor=(s,checkpoint)=>createCollaborationState({hasIdentity:id=>(privateState?s:state).identity.has(id),publicRelease:id=>{const current=privateState?s:state;return current.publication.publicRelease(id)??retainedProfile(current,id)},now,...(checkpoint?{checkpoint}:{})});
+ const collabFor=(s,checkpoint)=>createCollaborationState({hasIdentity:id=>(privateState?s:state).identity.has(id),publicRelease:id=>{const current=privateState?s:state;return current.publication.publicRelease(id)??current.publicCreation(id)??retainedProfile(current,id)},now,...(checkpoint?{checkpoint}:{})});
  let collaboration=collabFor(state);
  function prepare(input,options){
   const e=verifyEnvelope(input),id=recordId(e),nonce=e.actor+':'+e.nonce,prev=seen.get(nonce);
@@ -65,7 +74,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   let result,candidate,collabCandidate,persistable=true;
   if(e.kind.startsWith('room.')||e.kind.startsWith('seed.')){
    if(!state.identity.has(e.actor)||!state.identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
-   if(e.kind==='seed.opt-in'){const profile=retainedProfile(state,e.payload.release);if(profile&&!state.feed.profile(profile.actor,e.actor))throw Error('profile unavailable')}
+   if(e.kind==='seed.opt-in'){const creation=state.publicCreation(e.payload.release);if(creation&&!state.creationView(e.payload.release,e.actor))throw Error('creation unavailable');const profile=retainedProfile(state,e.payload.release);if(profile&&!state.feed.profile(profile.actor,e.actor))throw Error('profile unavailable')}
    // Room membership/retained bytes are intentionally ephemeral in durable mode until lifecycle replay is defined.
    collabCandidate=privateState?collabFor(state,collaboration.checkpoint()):collaboration;
    result=collabCandidate.apply(e,options);persistable=false;
@@ -125,7 +134,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
  return Object.freeze({submit,refreshPrivate,registrationEvidence,reviewEvidence,publicDisclosure,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,recapAction,recapView,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
-  thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
+  thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),portfolio:(id,v=null,opts)=>({profile:state.feed.profile(id,viewer(v)),portfolio:state.feed.portfolio(id,viewer(v),opts)}),creation:(id,v=null)=>state.creationView(id,viewer(v)),creationRetention:(id,v,stop=false)=>{v=viewer(v);const c=state.creationView(id,v);if(c)return {id,digest:c.digest,size:c.size};if(stop&&collaboration.readRetained(id,v)){const m=state.publicCreation(id);return m?{id,digest:m.digest,size:m.size}:null}return null},previewCreation:(id,p)=>{viewer(id);if(!state.identity.authorize(id,'publish'))throw Error('scope denied');return state.creationInput(id,p)},profileMedia:(id,v=null)=>state.feed.profile(id,viewer(v))?structuredClone(state.profileMedia.get(id)??{}):null,relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   livingProfile:(id,v=null)=>{v=viewer(v);if(!state.feed.profile(id,v))return null;const p=state.living.view(id,v);return p?{...p,availability:p.visibility==='public'?collaboration.availability(p.id,v):null,cosmetics:awards.c.profile(id,v),achievements:awards.a.profile(id,v)}:null},
   previewLivingProfile:(id,payload)=>{viewer(id);if(!state.identity.authorize(id,'post'))throw Error('scope denied');return state.profilePreview(id,payload)},
   profileRetention:(id,owner,v,stop=false)=>{v=viewer(v);const p=retainedProfile(state,id);return p&&p.actor===owner&&(state.feed.profile(owner,v)||stop===true&&collaboration.readRetained(id,v))?p:null},

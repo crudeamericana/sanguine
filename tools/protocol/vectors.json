@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "canonical": [
+    {
+      "name": "ordered object",
+      "value": {
+        "z": [
+          1,
+          true
+        ],
+        "a": "x"
+      },
+      "canonical": "{\"a\":\"x\",\"z\":[1,true]}",
+      "sha256": "5f6cfd1d4fa0dc64b422c70f7d90a43f7c945955feba0efebacc75f37f2c1754"
+    },
+    {
+      "name": "unicode property order",
+      "value": {
+        "": "private-use",
+        "😀": "emoji",
+        "a": "line\n\t "
+      },
+      "canonical": "{\"a\":\"line\\n\\t \",\"😀\":\"emoji\",\"\":\"private-use\"}",
+      "sha256": "cf9878f90cf6293b3834a90e0d9981916a079b0d914d38f563b073191870ae27"
+    },
+    {
+      "name": "safe integers",
+      "value": [
+        0,
+        -9007199254740991,
+        9007199254740991,
+        null,
+        false
+      ],
+      "canonical": "[0,-9007199254740991,9007199254740991,null,false]",
+      "sha256": "122807b1fe7f9f11a71ab5485c6def960cd3e5e9589d54b811270d5fe5f4dceb"
+    },
+    {
+      "name": "literal control escapes",
+      "value": {
+        "a": "quote\" slash/ backslash\\ CR\r\n"
+      },
+      "canonical": "{\"a\":\"quote\\\" slash/ backslash\\\\ CR\\r\\n\"}",
+      "sha256": "adc1d38463173e6612d6c0ee14aab8e753e397acab645bba6de204777200278f"
+    }
+  ],
+  "signed": {
+    "envelope": {
+      "actor": "682d381059b83e1fcc85d5e09196ef590caee2b03a75167abfe5797769a5bca9",
+      "kind": "feed.post",
+      "nonce": "12121212121212121212121212121212",
+      "payload": {
+        "text": "reference fixture"
+      },
+      "publicKey": "ef62517246e8afe69177d8dee83e8d3e5c945a77588aff561e1cd927d692d776",
+      "signature": "d3a41318937f494a9c9679ed2033478e5a19be2d8796a7158953039a579a119cdf19d6c8a9ce5b24034a92780309ed674aac4b11952ca7e6723b58d0560e2c07",
+      "version": 1
+    },
+    "preimageHex": "70617261646973652d736f6369616c2d656e76656c6f70652d7631007b226163746f72223a2236383264333831303539623833653166636338356435653039313936656635393063616565326230336137353136376162666535373937373639613562636139222c226b696e64223a22666565642e706f7374222c226e6f6e6365223a223132313231323132313231323132313231323132313231323132313231323132222c227061796c6f6164223a7b2274657874223a227265666572656e63652066697874757265227d2c227075626c69634b6579223a2265663632353137323436653861666536393137376438646565383365386433653563393435613737353838616666353631653163643932376436393264373736222c2276657273696f6e223a317d",
+    "recordId": "f9a03729fefe770c79b1a950fbd62f6bb6796bc12c7d2272b5192cd90af9d780"
+  }
+}

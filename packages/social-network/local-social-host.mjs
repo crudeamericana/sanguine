@@ -2,6 +2,11 @@
 // public HTTP listener, remote agent, or untrusted IPC. The caller authenticates
 // the owner by opening the vault and presents exact consent itself.
 import {randomBytes} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {inspectCreation,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
+import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
+import {createArtifactDescriptor} from './artifact-descriptor.mjs';
 import {canonical,hash,verifyEnvelope,actorId} from './core.mjs';
 import {createSocialGraph} from './graph.mjs';
 import {createArtifactWorkflow} from './artifact-workflow.mjs';
@@ -19,10 +24,15 @@ const viewRelease=r=>r?{id:r.id,actor:r.actor,repo:r.repo,title:r.title,descript
 function withoutBundle(obj){if(!obj)return null;const {bundle,...safe}=obj;return safe}
 function viewRepository(r){if(!r)return null;return {...r,drafts:r.drafts.map(withoutBundle)}}
 
-export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}={}){
+export function createLocalSocialHost({vault,privateState,appStore,creationStore=null,exportRoot=null,now=Date.now}={}){
  check(vault&&['list','createIdentity','sign','close'].every(k=>typeof vault[k]==='function')&&privateState&&['read','replace','close'].every(k=>typeof privateState[k]==='function'),'unlocked local vault and private state required');
  check(typeof now==='function','trusted clock required');
  const graph=createSocialGraph({privateState,now});
+ const releaseFiles=createArtifactDescriptor({getRelease:(id,v)=>graph.release(id,v)});
+ const selectedBytes=p=>{check(typeof p==='string'&&path.isAbsolute(p)&&p.length<=4096,'explicit local selection required');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const s=fs.fstatSync(fd);check(s.isFile()&&s.size>0&&s.size<=4*1024*1024,'selected file bound');const b=Buffer.alloc(s.size);let n=0;while(n<b.length){const k=fs.readSync(fd,b,n,b.length-n,n);check(k>0,'selected file changed');n+=k}const a=fs.fstatSync(fd);check(a.size===s.size&&a.mtimeMs===s.mtimeMs&&a.ino===s.ino&&a.dev===s.dev,'selected file changed');return b}finally{fs.closeSync(fd)}};
+ function exportBytes(bytes,filename){check(exportRoot&&fs.realpathSync(exportRoot)===exportRoot,'private export area required');const s=fs.lstatSync(exportRoot);check(s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700,'private export area required');const names=fs.readdirSync(exportRoot);check(names.length<128,'export area cap');let used=0;for(const n of names){const f=fs.lstatSync(path.join(exportRoot,n));check(f.isFile()&&!f.isSymbolicLink()&&f.nlink===1&&f.uid===process.getuid()&&(f.mode&0o077)===0,'unsafe export item');used+=f.size}check(used+bytes.length<=64*1024*1024,'export quota');const destination=path.join(exportRoot,randomBytes(8).toString('hex')+'-'+filename);const temp=path.join(exportRoot,'.tmp-'+randomBytes(16).toString('hex'));try{const fd=fs.openSync(temp,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}fs.linkSync(temp,destination);fs.unlinkSync(temp);const dir=fs.openSync(exportRoot,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);try{fs.fsyncSync(dir)}finally{fs.closeSync(dir)}return destination}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}}
+ function creationDetails(id,a){const card=graph.creation(id,a);check(card,'public creation unavailable');let available=false,preview=card.descriptor.preview;try{if(creationStore){const b=creationStore.read({descriptor:card.descriptor});available=true;if(card.kind==='layout'){const p=inspectPortableLayout(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,provenance:p.recipe.provenance,text:p.recipe.widget?inspectPackage(p.recipe.widget).widget.blocks.map(x=>x.text).join('\n'):null}}}}catch{available=false}return {...card,available,preview,availability:graph.availability(id,a),seedEligible:card.size<=32768};}
+ function creationInput(a,x){check(creationStore,'local creation store unavailable');const {command,path:p,postType,...metadata}=x;const bytes=selectedBytes(p);const descriptor=inspectCreation({...metadata,bytes});if(descriptor.kind==='layout'&&descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);const recipe=inspectPortableLayout(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance.parents.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}return {bytes,review:graph.previewCreation(a,{postType,descriptor})}};
  const artifact=appStore?createArtifactWorkflow({getRelease:(id,v)=>graph.release(id,v),store:appStore,resolveSigner:()=>null,now}):null;
  let selected=null,pending=null,closing=false,closed=false,tail=Promise.resolve(),closePromise,queued=0;
  const owned=actor=>vault.list().some(x=>x.id===actor);
@@ -60,6 +70,14 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
   check(a!==null,'active local identity required');
   switch(c){
+   case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed']);const {review}=creationInput(a,action);return {...review,noIndependentReviewClaim:true,localOnly:true};}
+   case 'creation-download':case 'creation-use':case 'creation-remix':{
+    exact(action,['command','creationId','licenseReviewed']);check(action.licenseReviewed===true&&creationStore&&exportRoot,'explicit rights review required');const r=creationDetails(id(action.creationId),a);check(r.available&&(c==='creation-download'||r.kind==='layout'),'creation unavailable or unsupported operation');return {creationId:r.id,descriptor:r.descriptor,preview:r.preview,localOnly:true,noAutomaticExecution:true,installWidget:c==='creation-use'&&r.preview.widgetTitle!==null,seeded:false};}
+   case 'creation-seed':case 'creation-unseed':{
+    exact(action,c==='creation-seed'?['command','creationId','rightsConfirmed','expiresAt']:['command','creationId']);if(c==='creation-unseed'){const r=graph.creationRetention(id(action.creationId),a,true);check(r,'local retention unavailable');return {...action,metadata:r}}const r=creationDetails(id(action.creationId),a);check(r.available&&r.seedEligible,'local retention bound');check(action.rightsConfirmed===true&&Number.isSafeInteger(action.expiresAt)&&action.expiresAt>time()&&action.expiresAt<=time()+7*86400000,'explicit retention rights and expiry required');return {...action,descriptor:r.descriptor};}
+   case 'profile-media-set':{exact(action,['command','slot','creationId']);check(['avatar','banner','audio'].includes(action.slot),'invalid profile slot');if(action.creationId!==null){const r=creationDetails(id(action.creationId),a);check(r.actor===a&&r.kind===(action.slot==='audio'?'audio':'image')&&r.available,'own selected media required');const bytes=creationStore.read({descriptor:r.descriptor});if(action.slot==='audio')previewCreationAudio({descriptor:r.descriptor,bytes});else previewCreationImage({descriptor:r.descriptor,bytes})}return action;}
+   case 'profile-audio-play':{exact(action,['command','actor']);const m=graph.profileMedia(id(action.actor),a);check(m?.audio,'profile audio unavailable');const r=creationDetails(m.audio,a);check(r.available&&r.kind==='audio','profile audio unavailable');previewCreationAudio({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})});return {actor:action.actor,creationId:r.id,descriptor:r.descriptor,visitorControlled:true,noAutoplay:true};}
+   case 'release-download':{exact(action,['command','releaseId','licenseReviewed']);check(action.licenseReviewed===true&&exportRoot,'explicit license review required');return releaseFiles.describe({releaseId:id(action.releaseId),viewer:a})}
    case 'registration-export':exact(action,['command']);return {actor:a,registration:graph.registrationEvidence(a),assurance:'key-only'};
    case 'registration-import':{
     exact(action,['command','registration','expectedActor']);const e=contactEvidence(action.registration,action.expectedActor);
@@ -148,7 +166,7 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   }
   return action;
  }
- async function commit(a,x){
+ async function commit(a,x,approvedReview){
   const c=x.command;
   if(c==='register'){
    const key=await vault.createIdentity(x.type);check(owned(key.id),'new local identity unavailable');
@@ -158,6 +176,13 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   check(actor()===a,'local actor changed');
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
+   case 'creation-publish':{const {bytes,review}=creationInput(a,x);check(canonical({...review,noIndependentReviewClaim:true,localOnly:true})===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}
+   case 'creation-download':case 'creation-use':case 'creation-remix':{const r=creationDetails(x.creationId,a);check(r.available,'creation unavailable');const bytes=creationStore.download({descriptor:r.descriptor,approved:true,licenseReviewed:true});const exportPath=exportBytes(bytes,r.descriptor.filename);let installed=false,installationHeld=false;if(c==='creation-use'){const p=inspectPortableLayout(bytes);if(p.recipe.widget){try{check(appStore,'local app store unavailable');const widget=inspectPackage(p.recipe.widget);appStore.install(widget.bytes,{digest:widget.digest,resources:[]});installed=true}catch{installationHeld=true}}}return {exportPath,installed,installationHeld,seeded:false,executed:false,creationId:r.id,parent:r.id};}
+   case 'creation-seed':{const r=creationDetails(x.creationId,a);return signed('seed.opt-in',{release:r.id,digest:r.digest,expiresAt:x.expiresAt,rightsConfirmed:true},{bytes:creationStore.read({descriptor:r.descriptor})});}
+   case 'creation-unseed':{const r=graph.creationRetention(x.creationId,a,true);check(r,'local retention unavailable');return signed('seed.stop',{release:r.id,digest:r.digest});}
+   case 'profile-media-set':return signed('profile.media',{slot:x.slot,creationId:x.creationId});
+   case 'profile-audio-play':{const m=graph.profileMedia(x.actor,a);check(m?.audio===approvedReview.creationId,'profile audio changed');const r=creationDetails(m.audio,a);const bytes=previewCreationAudio({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})});return {exportPath:exportBytes(bytes,'profile-audio.wav'),digest:r.digest,size:r.size,visitorControlled:true}}
+   case 'release-download':{const d=releaseFiles.describe({releaseId:x.releaseId,viewer:a}),r=releaseFiles.download({releaseId:x.releaseId,viewer:a,digest:d.digest,approved:true,licenseReviewed:true});return {exportPath:exportBytes(r.bytes,'reviewed-release.json'),seeded:false,executed:false}}
    case 'registration-export':return {registration:graph.registrationEvidence(a),actor:a};
    case 'registration-import':return graph.submit(contactEvidence(x.registration,x.expectedActor));
    case 'repo-draft-local':{
@@ -220,6 +245,10 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
   switch(x.command){
    case 'review-request-inspect':{exact(x,['command','request']);const p=reviewRequestFor(a,x.request);return {...p,composer:withoutBundle(p.composer)}}
    case 'living-profile':exact(x,['command'],['actor']);return graph.livingProfile(x.actor===undefined?a:id(x.actor),a);
+   case 'community-creator':exact(x,['command','actor'],['limit','cursor']);return graph.portfolio(id(x.actor),a,opts(x,['limit','cursor']));
+   case 'community-creation':exact(x,['command','creationId']);return creationDetails(id(x.creationId),a);
+   case 'community-image-preview':{exact(x,['command','creationId']);const r=creationDetails(id(x.creationId),a);check(r.kind==='image'&&r.available,'image unavailable');return previewCreationImage({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})})}
+   case 'community-profile-media':{exact(x,['command','actor']);const m=graph.profileMedia(id(x.actor),a);if(m===null)return null;return Object.fromEntries(Object.entries(m).map(([slot,creationId])=>{if(!creationId)return [slot,null];try{const r=creationDetails(creationId,a);return [slot,r.available?(slot==='audio'?{creationId,title:r.title}:{creationId,...previewCreationImage({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})})}):null]}catch{return [slot,null]}}))}
    case 'feed':exact(x,['command'],['mode','query','limit','cursor']);return graph.feed(a,opts(x,['mode','query','limit','cursor']));
    case 'post-detail':exact(x,['command','post']);return graph.post(id(x.post),a);
    case 'thread':exact(x,['command','post'],['limit','cursor']);return graph.thread(id(x.post),a,opts(x,['limit','cursor']));
@@ -255,7 +284,7 @@ export function createLocalSocialHost({vault,privateState,appStore,now=Date.now}
    check(p.a===null||actor()===p.a,'local actor changed');
    const current=preview(p.a,p.input);
    check(previewDigest(p.a,p.input,current)===p.digest,'review changed; prepare again');
-   return {ok:true,text:'Local action completed.',data:await commit(p.a,p.input)};
+   return {ok:true,text:'Local action completed.',data:await commit(p.a,p.input,current)};
   }
   if(x.command!=='status')await graph.refreshPrivate();
   return {ok:true,text:'Local view.',data:read(x)};

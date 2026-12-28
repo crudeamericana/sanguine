@@ -15,7 +15,7 @@ swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
+swiftc -swift-version 5 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
 "$RES/bin/social-local" --living-profile-self-test
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 # QA-only proof executables stay outside the installed application.
@@ -43,7 +43,7 @@ mkdir -p "$RES/packages/agent-host"
 cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,heartbeat,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
-cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
+cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,artifact-descriptor,creation-artifact,protocol-endpoint,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
 if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete
