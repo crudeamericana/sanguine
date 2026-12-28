@@ -56,7 +56,7 @@ Publish and repository history preserve existing exact immutable release/ancestr
 
 ## Independent reference and conformance
 
-`tools/protocol/reference-client.py` implements the reader in Python's standard library; no native UI framework or JS client wrapper. `vectors.json` contains canonical byte and SHA-256 fixtures including non-BMP ordering, integer limits and escaping. `test_reference.py` checks those vectors, invalid framing and capability/response binding, then exercises the actual bounded JS synthetic fixture through a separate process. Run:
+`tools/protocol/reference-client.py` implements the reader in Python's standard library; no native UI framework or JS client wrapper. `vectors.json` contains canonical byte and SHA-256 fixtures including non-BMP ordering, integer limits and escaping, plus a synthetic public Ed25519 signature and exact domain-separated preimage. `test_reference.py` checks those vectors, invalid framing and capability/response binding, verifies the signature independently using OpenSSL (required for the test, not the reference reader), then exercises the actual bounded JS synthetic fixture through a separate process. Run:
 
 ```sh
 python3 tools/protocol/test_reference.py
