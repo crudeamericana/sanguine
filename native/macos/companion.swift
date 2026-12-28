@@ -222,46 +222,53 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     private var heartbeatTimer:Timer?
     private var transportLost=false
     var petLifecycleState:String{closed ? "disconnected" : heartbeatTransient ?? heartbeatState}
-    let scanSpecs=NSButton(title:"Check this Mac & recommend models",target:nil,action:nil)
-    let recommendations=NSPopUpButton(),reviewDownload=NSButton(title:"Review optional download",target:nil,action:nil)
+    let scanSpecs=NSButton(title:"Find models for this Mac",target:nil,action:nil)
+    let recommendations=NSPopUpButton(),reviewDownload=NSButton(title:"Review download…",target:nil,action:nil)
     let downloadStatus=NSButton(title:"Download progress",target:nil,action:nil),cancelDownload=NSButton(title:"Cancel download request",target:nil,action:nil)
     let externalSetup=NSButton(title:"Connect an external agent (MCP setup)",target:nil,action:nil)
     let planAccounts=NSPopUpButton(),planModels=NSPopUpButton()
-    let planStatus=NSButton(title:"ChatGPT plan accounts",target:nil,action:nil),planSignIn=NSButton(title:"Continue with ChatGPT",target:nil,action:nil),planCancel=NSButton(title:"Cancel sign-in",target:nil,action:nil),planLoad=NSButton(title:"Load plan models",target:nil,action:nil),planUse=NSButton(title:"Use selected ChatGPT model",target:nil,action:nil),planSignOut=NSButton(title:"Sign out selected account",target:nil,action:nil),planUsage=NSButton(title:"Manage ChatGPT usage",target:nil,action:nil)
+    let planStatus=NSButton(title:"Find ChatGPT accounts",target:nil,action:nil),planSignIn=NSButton(title:"Continue with ChatGPT",target:nil,action:nil),planCancel=NSButton(title:"Cancel sign-in",target:nil,action:nil),planLoad=NSButton(title:"Load plan models",target:nil,action:nil),planUse=NSButton(title:"Use selected ChatGPT model",target:nil,action:nil),planSignOut=NSButton(title:"Sign out selected account",target:nil,action:nil),planUsage=NSButton(title:"Manage ChatGPT usage",target:nil,action:nil)
     let providerAgentInfo=NSButton(title:"Gemini / Grok existing agent options",target:nil,action:nil)
     var planMode=false,planWaiting=false,planReady=false,planPoll:Timer?
     let provider=NSPopUpButton(),providerInfo=NSButton(title:"Provider & subscription options",target:nil,action:nil)
     let mcpPort=NSTextField(),mcpProtocol=NSPopUpButton(),mcpConnect=NSButton(title:"Connect local MCP",target:nil,action:nil)
     let mcpList=NSButton(title:"List available tools",target:nil,action:nil),mcpName=NSTextField(),mcpArgs=NSTextField(),mcpReview=NSButton(title:"Review tool call",target:nil,action:nil),mcpClose=NSButton(title:"Disconnect MCP",target:nil,action:nil)
     var mcpConnected=false,downloadActive=false
-    let discover=NSButton(title:"List installed local models",target:nil,action:nil)
+    let discover=NSButton(title:"Find installed models",target:nil,action:nil)
     let models=NSPopUpButton()
     let compatiblePort=NSTextField(),compatibleModel=NSTextField()
-    let compatible=NSButton(title:"Connect existing loopback API",target:nil,action:nil)
+    let compatible=NSButton(title:"Connect local service…",target:nil,action:nil)
     let acpSocket=NSTextField(),acpDirectory=NSTextField()
-    let acp=NSButton(title:"Connect existing private ACP service",target:nil,action:nil)
+    let acp=NSButton(title:"Connect existing agent…",target:nil,action:nil)
     let cloudModel=NSTextField(),cloudKey=NSSecureTextField()
-    let cloud=NSButton(title:"Choose API-key provider (optional)",target:nil,action:nil)
-    let connect=NSButton(title:"Connect selected model",target:nil,action:nil)
-    let prompt=NSTextField(),send=NSButton(title:"Send message",target:nil,action:nil)
+    let cloud=NSButton(title:"Choose provider…",target:nil,action:nil)
+    let connect=NSButton(title:"Connect model",target:nil,action:nil)
+    let prompt=NSTextField(),send=NSButton(title:"Send",target:nil,action:nil)
     let grant=NSButton(checkboxWithTitle:"Allow synthetic workspace summary",target:nil,action:nil)
-    let stop=NSButton(title:"Stop and disconnect",target:nil,action:nil)
-    let response=NSTextField(wrappingLabelWithString:"Not connected. If you already run an AI locally, connect it below. You can use Paradise without AI.")
+    let stop=NSButton(title:"Disconnect",target:nil,action:nil)
+    let response=NSTextField(wrappingLabelWithString:"Choose an AI to start chatting. You can use Paradise without one.")
+    fileprivate let advancedToggle=NSButton(checkboxWithTitle:"Advanced connections",target:nil,action:nil)
+    fileprivate let advancedConnections=NSStackView()
     let bridge:DemoBridge
     var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · AI chat";window.isReleasedWhenClosed=false;window.delegate=self
+        window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self
         for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion)),(scanSpecs,#selector(scanHardware)),(reviewDownload,#selector(reviewModelDownload)),(downloadStatus,#selector(checkDownload)),(cancelDownload,#selector(cancelModelDownload)),(providerInfo,#selector(showProviderOptions)),(mcpConnect,#selector(connectMCP)),(mcpList,#selector(listMCP)),(mcpReview,#selector(reviewMCP)),(mcpClose,#selector(disconnectMCP)),(externalSetup,#selector(showExternalSetup)),(planStatus,#selector(readPlanStatus)),(planSignIn,#selector(beginPlan)),(planCancel,#selector(cancelPlan)),(planLoad,#selector(loadPlanModels)),(planUse,#selector(usePlanModel)),(planSignOut,#selector(signOutPlan)),(planUsage,#selector(openPlanUsage)),(providerAgentInfo,#selector(showProviderAgents))]{b.target=self;b.action=a}
-        prompt.placeholderString="Message to selected agent/model"
+        prompt.placeholderString="Message your agent";prompt.target=self;prompt.action=#selector(turn);prompt.setAccessibilityLabel("Message your agent")
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
         provider.addItems(withTitles:["OpenAI","Anthropic","Google Gemini","OpenRouter"]);provider.selectItem(at:0)
         cloudModel.placeholderString="Provider model ID";mcpPort.placeholderString="Local MCP port";mcpProtocol.addItems(withTitles:["2026-07-28","2025-11-25"]);mcpName.placeholderString="Exact tool name from list";mcpArgs.placeholderString="JSON object arguments";mcpArgs.stringValue="{}";cloudKey.placeholderString="API key for this turn (not saved)"
-        let heading=NSTextField(labelWithString:"Your AI, your choice");heading.font = .systemFont(ofSize:20,weight:.semibold)
-        let hint=NSTextField(wrappingLabelWithString:"Connect a model or agent you already use. No model downloads, account creation, or payment is required. Metered cloud calls require separate consent.");hint.textColor = .secondaryLabelColor;hint.font = .systemFont(ofSize:14)
-        let stack=NSStackView(views:[heading,hint,showPet,NSTextField(labelWithString:"LOCAL MODELS · NO ACCOUNT REQUIRED"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload,NSTextField(labelWithString:"OTHER EXISTING LOCAL SERVICE"),compatiblePort,compatibleModel,compatible,NSTextField(labelWithString:"EXISTING AGENT · ACP"),acpSocket,acpDirectory,acp,NSTextField(labelWithString:"OPTIONAL METERED CLOUD · BYOK"),provider,providerInfo,cloudModel,cloud,cloudKey,NSTextField(labelWithString:"OPTIONAL CHATGPT PLUS / PRO PLAN"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage,providerAgentInfo,NSTextField(labelWithString:"LOCAL MCP · REVIEW EACH TOOL CALL"),mcpPort,mcpProtocol,mcpConnect,mcpList,mcpName,mcpArgs,mcpReview,mcpClose,externalSetup,grant,prompt,send,stop,response])
+        let heading=NSTextField(labelWithString:"Agent");heading.font = .systemFont(ofSize:20,weight:.semibold)
+        let hint=NSTextField(wrappingLabelWithString:"Use an AI you already have, or choose a local model. You approve any paid requests.");hint.textColor = .secondaryLabelColor;hint.font = .systemFont(ofSize:14)
+        func section(_ title:String)->NSTextField{let label=NSTextField(labelWithString:title);label.font = .systemFont(ofSize:15,weight:.semibold);return label}
+        advancedConnections.orientation = .vertical;advancedConnections.alignment = .leading;advancedConnections.spacing=8
+        for view in [section("Existing local service"),compatiblePort,compatibleModel,compatible,section("Existing agent (ACP)"),acpSocket,acpDirectory,acp,section("Local tools (MCP)"),mcpPort,mcpProtocol,mcpConnect,mcpList,mcpName,mcpArgs,mcpReview,mcpClose,externalSetup,providerAgentInfo] as [NSView]{advancedConnections.addArrangedSubview(view)}
+        advancedToggle.target=self;advancedToggle.action=#selector(toggleAdvancedConnections);advancedToggle.setAccessibilityLabel("Advanced connections");advancedConnections.isHidden=true
+        let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=8
+        let stack=NSStackView(views:[heading,hint,prompt,grant,cloudKey,chatActions,response,section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload,section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage,section("Use an API key"),provider,providerInfo,cloudModel,cloud,advancedToggle,advancedConnections])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
         stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
@@ -270,6 +277,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
         hint.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
         response.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        prompt.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        cloudKey.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        cloudKey.setAccessibilityLabel("API key for this message")
         for b in [discover,connect,compatible,acp,cloud,send,stop,showPet,scanSpecs,reviewDownload,downloadStatus,cancelDownload,providerInfo,mcpConnect,mcpList,mcpReview,mcpClose,externalSetup,planStatus,planSignIn,planCancel,planLoad,planUse,planSignOut,planUsage,providerAgentInfo]{b.setAccessibilityLabel(b.title)}
         window.contentView=scroll;window.center()
         pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.hidesOnDeactivate=false;pet.level = .normal
@@ -291,7 +301,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         refresh()
         if !bridge.child.isRunning{agentTransportLost()}
     }
+    @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on}
     func refresh(){
+        cloudKey.isHidden = !cloudMode || !connected
+        cloudKey.toolTip = "Required for the next message only; never saved."
         discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
         connect.isEnabled = !busy && !closed && models.numberOfItems>0
         compatible.isEnabled = !busy && !closed;compatiblePort.isEnabled=compatible.isEnabled;compatibleModel.isEnabled=compatible.isEnabled
@@ -370,6 +383,12 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
                 done(r)
             }
             self.refresh()
+            if self.connected && ["select","compatible","acp","cloud","plan-model-select"].contains(kind){
+                self.window.contentView?.layoutSubtreeIfNeeded()
+                let nextField: NSView = self.cloudMode ? self.cloudKey : self.prompt
+                nextField.scrollToVisible(nextField.bounds)
+                self.window.makeFirstResponder(nextField)
+            }
         }
     }
     @objc func list(){
@@ -448,7 +467,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         request(["kind":"cloud","provider":ids[index],"model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
     }
     @objc func turn(){
-        guard connected,!prompt.stringValue.isEmpty,prompt.stringValue.utf8.count<=8192 else{return}
+        guard connected,!busy,!closed else{return}
+        guard !prompt.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{response.stringValue="Write a message first.";return}
+        guard prompt.stringValue.utf8.count<=8192 else{response.stringValue="That message is too long. Shorten it and try again.";return}
         if planMode {guard confirm("Use your ChatGPT plan for this message?","The selected ChatGPT account allowance is shared with your existing usage. Only this typed prompt is sent. No API-key fallback or tool permissions.",heartbeatApproval:true) else{return};request(["kind":"prompt","text":prompt.stringValue,"grants":[],"planApproved":true,"approved":true]){_ in};return}
         if cloudMode {
             guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and API key are sent to the selected provider. No workspace, recall, tools or previous history. Provider charges may apply.",heartbeatApproval:true) else{return}
@@ -625,6 +646,9 @@ if agentSmoke {
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal,p.provider.numberOfItems==4,!p.mcpList.isEnabled,!p.reviewDownload.isEnabled else{exit(52)}
+    guard p.advancedConnections.isHidden,p.cloudKey.isHidden else{exit(64)}
+    p.advancedToggle.performClick(nil);guard !p.advancedConnections.isHidden else{exit(65)}
+    p.advancedToggle.performClick(nil);guard p.advancedConnections.isHidden else{exit(66)}
     p.scanSpecs.performClick(nil);guard p.petLifecycleState != "working",wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
     p.providerInfo.performClick(nil);guard wait({!p.busy}),p.last?.text.contains("ChatGPT plan sign-in")==true else{exit(63)}
     p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
@@ -637,7 +661,7 @@ if agentSmoke {
     guard p.petLifecycleState=="working",wait({!p.busy}),p.last?.text=="native loopback fixture",p.petLifecycleState=="done",p.petStatus.stringValue=="Last request completed" else{exit(54)}
     p.cloudMode=true;p.connected=false
     p.request(["kind":"cloud","model":"fixture","approved":true]){r in p.connected=r.ok}
-    guard wait({!p.busy}),p.connected,p.cloudKey.isEnabled,!p.grant.isEnabled else{exit(55)}
+    guard wait({!p.busy}),p.connected,p.cloudKey.isEnabled,!p.cloudKey.isHidden,!p.grant.isEnabled else{exit(55)}
     p.cloudKey.stringValue="";p.send.performClick(nil);guard !p.busy else{exit(56)}
     p.disconnect();guard p.closed,!p.send.isEnabled,p.petLifecycleState=="disconnected" else{exit(57)}
     print("PASS: actual native user-owned local service, typed prompt through owned bridge, bounded heartbeat reflects dispatch/completion, optional BYOK no key/no call, stop.")
