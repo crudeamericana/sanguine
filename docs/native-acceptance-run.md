@@ -1,3 +1,3 @@
-# Native acceptance — Living Profiles
+# Native acceptance — Agent Companion
 
-Product source cfb5a3d5b07d73345930e00e4b2fb20a9a41b700 (standalone-living-profiles). Prior baseline fully passed run 52218033140. Distinct current product test: all seven Swift wrappers, exact native package, fixed data-only profile renderer self-test and real installed native window / private child bridge save-public-reopen synthetic proof. No upload/release, no provider account. Actual portable 121/121 prior social regression, final 15/15 focused. Only evidence note differs from exact product tree.
+Product 24888f819147804dd1fba875ab5f083ebc6760e8 (standalone-agent-companion). Baseline Living Profiles native run 52245465554 passed. Distinct new gate: native companion vector self-test, installed local service dispatch/completion/disconnect heartbeat, signed local profile appearance/reopen; all existing native flows and measured package. Actual portable 127/127 passed. No upload/release/real provider auth. Only evidence note differs from product tree.

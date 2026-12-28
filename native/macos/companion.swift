@@ -1,7 +1,8 @@
 import AppKit
 import Foundation
 
-struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int; let details: String? }
+struct AgentHeartbeat: Decodable,Equatable { let state:String;let activity:String;let sequence:Int;let connected:Bool }
+struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int; let details: String?;let heartbeat:AgentHeartbeat? }
 final class DemoBridge {
     let child = Process(), input = Pipe(), output = Pipe()
     let queue = DispatchQueue(label:"sanguine.local-demo")
@@ -193,11 +194,20 @@ final class CleanupPanel:NSObject {
 
 final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let window=NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
-    let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:220,height:130),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
+    let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:300,height:340),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
     let showPet=NSButton(title:"Show companion",target:nil,action:nil)
     let petChat=NSButton(title:"Talk to your agent",target:nil,action:nil)
     let petPin=NSButton(checkboxWithTitle:"Keep above windows",target:nil,action:nil)
     let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
+    let petView=CompanionPetView(frame:.zero)
+    let petReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
+    let petColor=NSPopUpButton(),petAccessory=NSPopUpButton()
+    let petHide=NSButton(title:"Hide companion",target:nil,action:nil)
+    private var lastHeartbeat:AgentHeartbeat?
+    private var heartbeatState="disconnected",heartbeatTransient:String?
+    private var heartbeatTimer:Timer?
+    private var transportLost=false
+    var petLifecycleState:String{closed ? "disconnected" : heartbeatTransient ?? heartbeatState}
     let scanSpecs=NSButton(title:"Check this Mac & recommend models",target:nil,action:nil)
     let recommendations=NSPopUpButton(),reviewDownload=NSButton(title:"Review optional download",target:nil,action:nil)
     let downloadStatus=NSButton(title:"Download progress",target:nil,action:nil),cancelDownload=NSButton(title:"Cancel download request",target:nil,action:nil)
@@ -248,9 +258,24 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         response.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
         for b in [discover,connect,compatible,acp,cloud,send,stop,showPet,scanSpecs,reviewDownload,downloadStatus,cancelDownload,providerInfo,mcpConnect,mcpList,mcpReview,mcpClose,externalSetup,planStatus,planSignIn,planCancel,planLoad,planUse,planSignOut,planUsage,providerAgentInfo]{b.setAccessibilityLabel(b.title)}
         window.contentView=scroll;window.center()
-        pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.level = .normal
-        let ps=NSStackView(views:[petStatus,petChat,petPin]);ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=6;ps.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8);pet.contentView=ps
-        petChat.setAccessibilityLabel("Talk to your agent");refresh()
+        pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.hidesOnDeactivate=false;pet.level = .normal
+        petView.widthAnchor.constraint(equalToConstant:260).isActive=true
+        petView.heightAnchor.constraint(equalToConstant:126).isActive=true
+        petStatus.font = .systemFont(ofSize:13,weight:.semibold);petStatus.setAccessibilityLabel("Agent activity status")
+        petStatus.widthAnchor.constraint(equalToConstant:260).isActive=true
+        petReduced.state = .on;petReduced.target=self;petReduced.action=#selector(updatePetAppearance)
+        petColor.addItems(withTitles:["Sanguine","Rose","Ink"]);petColor.target=self;petColor.action=#selector(updatePetAppearance)
+        petAccessory.addItems(withTitles:["None","Bow","Cap"]);petAccessory.target=self;petAccessory.action=#selector(updatePetAppearance)
+        petColor.setAccessibilityLabel("Companion color");petAccessory.setAccessibilityLabel("Companion accessory")
+        petHide.target=self;petHide.action=#selector(hidePet)
+        let colors=NSStackView(views:[NSTextField(labelWithString:"Color"),petColor,NSTextField(labelWithString:"Accessory"),petAccessory])
+        colors.orientation = .horizontal;colors.spacing=6
+        let ps=NSStackView(views:[petView,petStatus,petChat,colors,petReduced,petPin,petHide])
+        ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=7;ps.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);pet.contentView=ps
+        petChat.setAccessibilityLabel("Talk to your agent")
+        bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.agentTransportLost()}}
+        refresh()
+        if !bridge.child.isRunning{agentTransportLost()}
     }
     func refresh(){
         discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
@@ -266,15 +291,69 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         planStatus.isEnabled = !busy && !closed;planAccounts.isEnabled = !busy && !closed && !planWaiting;planSignIn.isEnabled = planAccounts.isEnabled && planReady
         planCancel.isEnabled = !busy && !closed && planWaiting;planLoad.isEnabled = planAccounts.isEnabled && planReady && planAccounts.indexOfSelectedItem>0;planModels.isEnabled = !busy && !closed && !planWaiting;planUse.isEnabled = planModels.isEnabled && planModels.numberOfItems>0;planSignOut.isEnabled = planLoad.isEnabled
         stop.isEnabled = !closed
-        petStatus.stringValue = closed ? "Disconnected" : busy ? "Working…" : connected ? "Agent connected" : "No agent connected"
+        refreshHeartbeatAppearance()
+    }
+    private func refreshHeartbeatAppearance(){
+        let state=petLifecycleState
+        let labels:[String:String]=["disconnected":closed ? (transportLost ? "Connection lost · reopen AI chat" : "Disconnected") : "No agent connected",
+            "idle":"Agent selected · idle","working":"Request sent · awaiting reply","waiting-approval":"Waiting for your approval",
+            "done":"Last request completed","failed":"Last request failed","unknown":"Status unknown · no progress reported"]
+        petStatus.stringValue=labels[state] ?? labels["unknown"]!
+        let colors=["#8C1D2C","#C75B79","#365F86"],shapes=["none","bow","cap"]
+        let color=colors[max(0,min(colors.count-1,petColor.indexOfSelectedItem))]
+        let shape=shapes[max(0,min(shapes.count-1,petAccessory.indexOfSelectedItem))]
+        let cosmetics:[String:Any]=["petColor":["fill":color],"accessory":["shape":shape],"animation":["kind":petReduced.state == .on ? "still":"blink"]]
+        _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
+    }
+    @objc func updatePetAppearance(){refreshHeartbeatAppearance()}
+    @objc func hidePet(){pet.orderOut(nil)}
+    private func stopHeartbeatTimer(){heartbeatTimer?.invalidate();heartbeatTimer=nil}
+    private func agentTransportLost(){
+        guard !closed else{return}
+        stopHeartbeatTimer();transportLost=true;closed=true;connected=false;busy=false
+        heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil;planMode=false
+        planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
+        response.stringValue="Local agent connection lost. Reopen AI chat to reconnect."
+        if bridge.child.isRunning{bridge.child.terminate()}
+        refresh()
+    }
+    private func observeHeartbeat(_ beat:AgentHeartbeat?,kind:String){
+        let states:Set<String>=["disconnected","idle","done","failed","waiting-approval","working"]
+        let activities:Set<String>=["none","connect","prompt","tool-review","tool-call","disconnect"]
+        let relevant:Set<String>=["select","compatible","acp","cloud","plan-model-select","plan-select","plan-signout","prompt","mcp-connect","mcp-list","mcp-prepare","mcp-call","mcp-close","mcp-cancel-review"]
+        guard let beat=beat,beat.sequence>=0,states.contains(beat.state),activities.contains(beat.activity) else{
+            if relevant.contains(kind){heartbeatState="unknown"};return
+        }
+        if let last=lastHeartbeat{
+            if beat.sequence<last.sequence || (beat.sequence==last.sequence && beat != last){
+                if relevant.contains(kind){heartbeatState="unknown"};return
+            }
+        }
+        lastHeartbeat=beat;heartbeatState=beat.state
+        if beat.state=="idle" && !beat.connected{heartbeatState="unknown"}
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
-        guard !busy && !closed else{return};busy=true;last=nil;refresh()
+        guard !busy && !closed else{return}
+        let kind=m["kind"] as? String ?? ""
+        let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
+        busy=true;last=nil;stopHeartbeatTimer()
+        if dispatched{
+            heartbeatTransient="working"
+            // One-shot stale status only. No request polling or invented progress.
+            heartbeatTimer=Timer.scheduledTimer(withTimeInterval:30,repeats:false){[weak self] _ in
+                guard let self=self,self.busy,!self.closed,self.heartbeatTransient=="working" else{return}
+                self.heartbeatTransient="unknown";self.refreshHeartbeatAppearance()
+            }
+        }
+        refresh()
         bridge.call(m){r in
-            self.busy=false
+            self.stopHeartbeatTimer();self.busy=false
             if !self.closed {
-                self.last=r;self.response.stringValue=r?.text ?? "Local agent unavailable"
-                if let r=r{done(r)}
+                self.heartbeatTransient=nil
+                guard let r=r else{self.agentTransportLost();return}
+                self.last=r;self.response.stringValue=r.text
+                self.observeHeartbeat(r.heartbeat,kind:kind)
+                done(r)
             }
             self.refresh()
         }
@@ -290,14 +369,18 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         connected=false;planMode=false;cloudMode=false;acpMode=false;cloudKey.stringValue=""
         request(["kind":"select","name":model,"approved":true]){r in self.connected=r.ok}
     }
-    func confirm(_ message:String,_ detail:String)->Bool{
+    func confirm(_ message:String,_ detail:String,heartbeatApproval:Bool=false)->Bool{
+        let before=heartbeatTransient
+        if heartbeatApproval{heartbeatTransient="waiting-approval";refreshHeartbeatAppearance()}
         let a=NSAlert();a.messageText=message;a.informativeText=detail;a.addButton(withTitle:"Continue");a.addButton(withTitle:"Cancel")
-        return a.runModal() == .alertFirstButtonReturn
+        let accepted=a.runModal() == .alertFirstButtonReturn
+        if heartbeatApproval{heartbeatTransient=before;refreshHeartbeatAppearance()}
+        return accepted && !closed
     }
     @objc func selectCompatible(){
         guard let port=Int(compatiblePort.stringValue),(1024...65535).contains(port),!compatibleModel.stringValue.isEmpty,
               confirm("Connect your existing local API?","The service is controlled by you and may forward prompts. Paradise does not promise it is offline.") else{return}
-        connected=false;cloudMode=false;acpMode=false;cloudKey.stringValue="";grant.state = .off
+        connected=false;planMode=false;cloudMode=false;acpMode=false;cloudKey.stringValue="";grant.state = .off
         request(["kind":"compatible","port":port,"model":compatibleModel.stringValue,"serviceControlled":true,"approved":true]){r in self.connected=r.ok}
     }
     @objc func selectACP(){
@@ -329,7 +412,20 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     @objc func showProviderOptions(){request(["kind":"provider-options","approved":true]){_ in}}
     @objc func connectMCP(){guard let port=Int(mcpPort.stringValue),(1024...65535).contains(port),let version=mcpProtocol.titleOfSelectedItem,confirm("Connect your local MCP service?","Only 127.0.0.1 /mcp. You control this service; it might have external side effects. Each call needs exact review; nothing sends its results to an AI automatically.") else{return};mcpConnected=false;request(["kind":"mcp-connect","port":port,"protocol":version,"serviceControlled":true,"approved":true]){r in self.mcpConnected=r.ok}}
     @objc func listMCP(){request(["kind":"mcp-list","approved":true]){_ in}}
-    @objc func reviewMCP(){guard let bytes=mcpArgs.stringValue.data(using:.utf8),bytes.count<=8192,let args=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],!mcpName.stringValue.isEmpty else{return};request(["kind":"mcp-prepare","name":mcpName.stringValue,"args":args,"approved":true]){r in guard r.ok,let d=self.details(r),let ticket=d["ticket"] as? String,let digest=d["digest"] as? String,let exact=r.details,exact.utf8.count<=12000,self.confirm("Approve this exact MCP tool call?",exact+"\n\nThis may have side effects in the service you control. Result is untrusted and will not be sent to AI.") else{return};self.request(["kind":"mcp-call","ticket":ticket,"digest":digest,"approved":true]){_ in}}}
+    @objc func reviewMCP(){
+        guard let bytes=mcpArgs.stringValue.data(using:.utf8),bytes.count<=8192,
+              let args=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
+              !mcpName.stringValue.isEmpty else{return}
+        request(["kind":"mcp-prepare","name":mcpName.stringValue,"args":args,"approved":true]){r in
+            guard r.ok else{return}
+            guard let d=self.details(r),let ticket=d["ticket"] as? String,let digest=d["digest"] as? String,
+                  let exact=r.details,exact.utf8.count<=12000,
+                  self.confirm("Approve this exact MCP tool call?",exact+"\n\nThis may have side effects in the service you control. Result is untrusted and will not be sent to AI.",heartbeatApproval:true) else{
+                self.request(["kind":"mcp-cancel-review","approved":true]){_ in};return
+            }
+            self.request(["kind":"mcp-call","ticket":ticket,"digest":digest,"approved":true]){_ in}
+        }
+    }
     @objc func disconnectMCP(){request(["kind":"mcp-close","approved":true]){r in if r.ok{self.mcpConnected=false}}}
     @objc func selectCloud(){
         let ids=["openai","anthropic","gemini","openrouter"];let index=provider.indexOfSelectedItem
@@ -339,9 +435,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     @objc func turn(){
         guard connected,!prompt.stringValue.isEmpty,prompt.stringValue.utf8.count<=8192 else{return}
-        if planMode {guard confirm("Use your ChatGPT plan for this message?","The selected ChatGPT account allowance is shared with your existing usage. Only this typed prompt is sent. No API-key fallback or tool permissions.") else{return};request(["kind":"prompt","text":prompt.stringValue,"grants":[],"planApproved":true,"approved":true]){_ in};return}
+        if planMode {guard confirm("Use your ChatGPT plan for this message?","The selected ChatGPT account allowance is shared with your existing usage. Only this typed prompt is sent. No API-key fallback or tool permissions.",heartbeatApproval:true) else{return};request(["kind":"prompt","text":prompt.stringValue,"grants":[],"planApproved":true,"approved":true]){_ in};return}
         if cloudMode {
-            guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and API key are sent to the selected provider. No workspace, recall, tools or previous history. Provider charges may apply.") else{return}
+            guard !cloudKey.stringValue.isEmpty,confirm("Send this metered request?","Only this typed prompt and API key are sent to the selected provider. No workspace, recall, tools or previous history. Provider charges may apply.",heartbeatApproval:true) else{return}
             let key=cloudKey.stringValue;cloudKey.stringValue=""
             request(["kind":"prompt","text":prompt.stringValue,"grants":[],"key":key,"meteredApproved":true,"approved":true]){_ in}
         }else{
@@ -350,12 +446,14 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
         }
     }
-    @objc func showCompanion(){pet.makeKeyAndOrderFront(nil)}
+    @objc func showCompanion(){refreshHeartbeatAppearance();pet.makeKeyAndOrderFront(nil)}
     @objc func showChat(){window.makeKeyAndOrderFront(nil)}
     @objc func pinCompanion(){let pinned=petPin.state == .on;pet.isFloatingPanel=pinned;pet.level=pinned ? .floating : .normal}
     func windowWillClose(_ notification:Notification){pet.orderOut(nil);disconnect()}
+    @objc func quitAgent(){disconnect();NSApp.terminate(nil)}
     @objc func disconnect(){
         closed=true;connected=false;planMode=false;planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
+        stopHeartbeatTimer();heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil
         if bridge.child.isRunning{bridge.child.terminate()}
         response.stringValue="Disconnected. Your existing service was not modified."
         refresh()
@@ -469,9 +567,15 @@ final class Companion: NSObject {
     @objc func quit() { NSApp.terminate(nil) }
 }
 
+final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
+}
+@main struct CompanionEntry {
+static func main(){
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let args=Array(CommandLine.arguments.dropFirst())
+if args==["--companion-pet-self-test"]{guard CompanionPetView.selfTest() else{exit(70)};print("PASS: native companion bounded renderer state self-test");exit(0)}
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let demoNormal = args.count == 3 && args[0] == "--local-demo"
 let agentNormal = (args.count == 3 || args.count == 5) && args[0] == "--local-agent"
@@ -492,14 +596,12 @@ let root = NSMenuItem()
 let actions = NSMenu(title: "Paradise")
 actions.addItem(withTitle: "Show companion", action: #selector(Companion.showCompanion), keyEquivalent: "").target = companion
 actions.addItem(withTitle: "Quit", action: #selector(Companion.quit), keyEquivalent: "q").target = companion
+if !demoNormal && !demoMode && !agentNormal && !agentSmoke, let item=actions.item(withTitle:"Show companion"){actions.removeItem(item)}
 root.submenu = actions
 menu.addItem(root)
 app.mainMenu = menu
 if !recallNormal && !codingNormal && !cleanupNormal && !agentNormal && !agentSmoke { companion.showCompanion() }
 app.activate(ignoringOtherApps: true)
-final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
-}
 let panelDelegate=PanelApplicationDelegate()
 if recallNormal || codingNormal || cleanupNormal || agentNormal { app.delegate=panelDelegate }
 if agentSmoke {
@@ -509,26 +611,29 @@ if agentSmoke {
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal,p.provider.numberOfItems==4,!p.mcpList.isEnabled,!p.reviewDownload.isEnabled else{exit(52)}
-    p.scanSpecs.performClick(nil);guard wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
+    p.scanSpecs.performClick(nil);guard p.petLifecycleState != "working",wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
     p.providerInfo.performClick(nil);guard wait({!p.busy}),p.last?.text.contains("ChatGPT plan sign-in")==true else{exit(63)}
     p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
     p.petChat.performClick(nil);guard p.window.isVisible else{exit(59)}
     p.petPin.state = .on;p.pinCompanion();guard p.pet.level == .floating else{exit(60)}
     p.petPin.state = .off;p.pinCompanion();guard p.pet.level == .normal else{exit(61)}
     p.request(["kind":"compatible","port":port,"model":"fixture","serviceControlled":true,"approved":true]){r in p.connected=r.ok}
-    guard wait({!p.busy}),p.connected,p.send.isEnabled,p.petStatus.stringValue=="Agent connected" else{exit(53)}
+    guard wait({!p.busy}),p.connected,p.send.isEnabled,p.petLifecycleState=="idle",p.petStatus.stringValue=="Agent selected · idle" else{exit(53)}
     p.prompt.stringValue="synthetic native agent";p.send.performClick(nil)
-    guard wait({!p.busy}),p.last?.text=="native loopback fixture" else{exit(54)}
+    guard p.petLifecycleState=="working",wait({!p.busy}),p.last?.text=="native loopback fixture",p.petLifecycleState=="done",p.petStatus.stringValue=="Last request completed" else{exit(54)}
     p.cloudMode=true;p.connected=false
     p.request(["kind":"cloud","model":"fixture","approved":true]){r in p.connected=r.ok}
     guard wait({!p.busy}),p.connected,p.cloudKey.isEnabled,!p.grant.isEnabled else{exit(55)}
     p.cloudKey.stringValue="";p.send.performClick(nil);guard !p.busy else{exit(56)}
-    p.disconnect();guard p.closed,!p.send.isEnabled else{exit(57)}
-    print("PASS: actual native user-owned local service connection, typed prompt through owned bridge, optional BYOK no key/no call, stop.")
+    p.disconnect();guard p.closed,!p.send.isEnabled,p.petLifecycleState=="disconnected" else{exit(57)}
+    print("PASS: actual native user-owned local service, typed prompt through owned bridge, bounded heartbeat reflects dispatch/completion, optional BYOK no key/no call, stop.")
 } else if agentNormal {
     let b:DemoBridge
     do{b=try DemoBridge(executable:args[1],script:args[2],extra:args.count==5 ? ["11434",args[3],args[4]]:[])}catch{exit(2)}
-    let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil);app.run()
+    let p=LocalAgentPanel(bridge:b)
+    if let item=actions.item(withTitle:"Show companion"){item.target=p;item.action=#selector(LocalAgentPanel.showCompanion)}
+    if let item=actions.item(withTitle:"Quit"){item.target=p;item.action=#selector(LocalAgentPanel.quitAgent)}
+    p.window.makeKeyAndOrderFront(nil);app.run()
 } else if cleanupNormal {
     let b:DemoBridge
     do{b=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(2)}
@@ -626,3 +731,6 @@ if agentSmoke {
         print("PASS: actual companion connected two explicit demo adapters, denied ungranted read, allowed scoped synthetic read, and retained host transcript across switch.")
     }
 } else { app.run() }
+
+}
+}

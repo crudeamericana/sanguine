@@ -101,6 +101,24 @@ test('separate owner/reviewer vaults: pin registrations, review exact signed loc
   assert.ok(release.releaseId);
   const items=(await a.host.perform({command:'feed'})).data.items;
   assert.equal(items.length,1);assert.equal(items[0].type,'publish');assert.equal(items[0].release.title,'Local widget');
+  const earned=(await a.host.perform({command:'recognition'})).data;
+  assert.ok(earned.earned.includes('first-publish'));
+  const choices={...earned.catalog.defaults,banner:'release-star',badge:'maker',petColor:'rose',accessory:'bow',animation:'celebrate',reducedMotion:true,publicProfile:false};
+  const invalid={...choices,badge:'keeper'};const denied=await a.host.perform({command:'prepare',action:{command:'cosmetics-select',choices:invalid}});assert.ok(denied.ok);assert.equal((await a.host.perform({command:'confirm',token:denied.token,digest:denied.digest,approved:true})).ok,false);
+  await apply(a.host,{command:'cosmetics-select',choices});
+  const design={title:'Evidence from signed release',signature:'<LOCAL>',accent:'#8C1D2C',background:'#151215',layout:'classic',strokes:[],reducedMotion:true};
+  await apply(a.host,{command:'living-profile-save',previous:null,visibility:'public',license:'CC-BY-4.0',origin:null,design});
+  let own=(await a.host.perform({command:'living-profile'})).data;assert.equal(own.cosmetics.assets.banner.pattern,'stars');assert.equal(own.cosmetics.assets.animation.kind,'still');assert.equal(own.achievements[0].kind,'first-publish');
+  const viewer=(await apply(a.host,{command:'register',type:'external-human'})).selected;
+  const other=()=>a.host.perform({command:'living-profile',actor:owner});
+  let view=(await other()).data;assert.equal(view.cosmetics,null);assert.deepEqual(view.achievements,[]);
+  await a.host.perform({command:'select',actor:owner,approved:true});
+  await apply(a.host,{command:'cosmetics-select',choices:{...choices,publicProfile:true}});
+  await apply(a.host,{command:'recognition-display',enabled:true});
+  await a.host.perform({command:'select',actor:viewer,approved:true});
+  view=(await other()).data;assert.equal(view.cosmetics.assets.badge.shape,'star');assert.equal(view.cosmetics.selected,undefined);assert.equal(view.cosmetics.available,undefined);assert.equal(view.achievements[0].scope,'local-synthetic');assert.equal(view.achievements[0].eventId,undefined);
+  await a.host.perform({command:'select',actor:owner,approved:true});await apply(a.host,{command:'recognition-display',enabled:false});await apply(a.host,{command:'cosmetics-select',choices});
+  await a.host.perform({command:'select',actor:viewer,approved:true});view=(await other()).data;assert.equal(view.cosmetics,null);assert.deepEqual(view.achievements,[]);
   assert.equal((await b.host.perform({command:'feed'})).data.items.length,0); // no public replication or private request leakage
  }finally{await a?.close();await b?.close();await rm(ownerDir,{recursive:true,force:true});await rm(reviewerDir,{recursive:true,force:true})}
 });
