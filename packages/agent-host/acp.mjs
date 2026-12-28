@@ -1,6 +1,6 @@
 // ACP v1 narrow text-only client over a trusted host-provided private stream.
 // No process launch, no file/terminal/MCP grants, no authentication support.
-export function acpAdapter({input,output,cwd}) {
+export function acpAdapter({input,output,cwd,allowAdvertisedAuth=false}) {
  if(typeof cwd!=="string"||!cwd.startsWith("/"))throw new Error("absolute session directory required");
  let buf="",nextId=1,dead=false,active=null,session=null,init=false;
  const pending=new Map();
@@ -51,7 +51,7 @@ export function acpAdapter({input,output,cwd}) {
   if(toolResult||active)throw new Error("ACP turn not allowed");
   if(!init){
    const result=await rpc("initialize",{protocolVersion:1,clientCapabilities:{},clientInfo:{name:"sanguine",version:"0.1.0"}});
-   if(result?.protocolVersion!==1||result.authMethods?.length)throw new Error("ACP version or authentication unavailable");
+   if(result?.protocolVersion!==1||(!allowAdvertisedAuth&&result.authMethods?.length))throw new Error("ACP version or authentication unavailable");
    const create=await rpc("session/new",{cwd,mcpServers:[]});
    if(typeof create?.sessionId!=="string"||create.sessionId.length>256)throw new Error("invalid ACP session");
    session=create.sessionId;init=true;

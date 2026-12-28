@@ -119,7 +119,7 @@ final class Launcher:NSObject,NSWindowDelegate {
         }catch{status.stringValue="Bundled manual unavailable"}
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
-    @objc func openLocalAgent(){child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs")],cwd:root)}
+    @objc func openLocalAgent(){let d=root.appendingPathComponent("agent-plan");do{try privateDir(d);child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs"),bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="AI connections unavailable"}}
     @objc func openPhase3(){openTools("catalog")}
     @objc func openTemplates(){openTools("templates")}
     @objc func openBrowser(){openTools("browser")}

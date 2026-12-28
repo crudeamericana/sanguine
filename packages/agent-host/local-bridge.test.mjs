@@ -38,3 +38,15 @@ test("hardware, optional provider choices and MCP exact call over real private p
   assert.equal((await send({kind:"disconnect"})).ok,true);
  }finally{const ended=once(child,"exit");child.stdin.end();await ended;lines.close();await new Promise(r=>server.close(r))}
 });
+
+test("native subscription controls fail closed without a protected helper and never silently use a plan",async()=>{
+ const child=spawn(process.execPath,[new URL("./local-bridge.mjs",import.meta.url).pathname],{stdio:["pipe","pipe","pipe"],env:{PATH:"/usr/bin:/bin"}}),lines=readline.createInterface({input:child.stdout});
+ const send=async m=>{const pending=once(lines,"line");child.stdin.write(JSON.stringify({...m,approved:true})+"\n");return JSON.parse((await pending)[0])};
+ try{
+  const p=await send({kind:"provider-agent-options"});assert.equal(p.ok,true);assert.deepEqual(JSON.parse(p.details).map(x=>x.id),["antigravity","grok"]);
+  assert.equal((await send({kind:"plan-status"})).ok,false);
+  assert.equal((await send({kind:"plan-start",eligibleLocal:true})).ok,false);
+  assert.equal((await send({kind:"plan-model-select",model:"fixture"})).ok,false);
+  assert.equal((await send({kind:"prompt",text:"no selected plan",planApproved:true})).ok,false);
+ }finally{const ended=once(child,"exit");child.stdin.end();await ended;lines.close()}
+});

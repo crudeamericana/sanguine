@@ -52,8 +52,8 @@ export function createChatGPTPlanAttempt({hostId,redirectUri,issuedClientId,expe
   const challengeVerifier=verifier;verifier=null;
   ck(limit(callback,8192),'invalid callback');const u=new URL(callback);
   ck(u.protocol===redirect.protocol&&u.host===redirect.host&&u.pathname===redirect.pathname&&!u.username&&!u.password&&!u.hash,'callback URI mismatch');
-  const q=u.searchParams;for(const k of new Set(q.keys()))ck(q.getAll(k).length===1&&['code','state','client_id','scope','error','error_description'].includes(k),'ambiguous callback parameters');
-  ck(equal(q.get('state'),state),'callback state mismatch');ck(!q.has('error'),'authorization declined');
+  const q=u.searchParams;for(const k of new Set(q.keys()))ck(q.getAll(k).length===1&&['code','state','client_id','scope','error','error_description','iss'].includes(k),'ambiguous callback parameters');
+  ck(equal(q.get('state'),state),'callback state mismatch');ck(!q.has('iss')||q.get('iss')===CHATGPT_PLAN.issuer,'callback issuer mismatch');ck(!q.has('error'),'authorization declined');
   const code=q.get('code'),provided=q.get('client_id');ck(clean(code,2048),'authorization code missing');
   const id=issuedClientId??provided;ck(client(id)&&(!issuedClientId||provided===null||provided===issuedClientId),'callback client ID mismatch');
   let consumed=false;

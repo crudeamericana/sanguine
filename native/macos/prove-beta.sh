@@ -18,6 +18,8 @@ cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 cp "$SANGUINE_NATIVE_OUTPUT/"{native-smoke,first-widget} "$RES/bin/"
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" -o "$RES/bin/companion"
+swiftc -swift-version 5 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
+"$RES/bin/chatgpt-credential" --synthetic-test
 cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
 BLOOD_HOME="$(cd "$(dirname "$BLOOD_BIN")" && pwd)"
 # The upstream compiler distribution needs its adjacent standard store and share tree.
@@ -32,7 +34,7 @@ cp -R "$ROOT/vendor/blood" "$RES/vendor/"
 cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
 cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
 mkdir -p "$RES/packages/agent-host"
-cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,local-bridge,draft-mcp,demo-bridge}.mjs "$RES/packages/agent-host/"
+cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
 cp "$ROOT/packages/social-network/"{core,identity,feed,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
