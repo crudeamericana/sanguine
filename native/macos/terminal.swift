@@ -1,0 +1,286 @@
+import AppKit
+import Foundation
+import Darwin
+
+// Human-operated, local-only terminal. No listener, agent MCP endpoint, inherited
+// credentials, persistent transcript, downloaded shell, or automatic command.
+private let outputLimit=128*1024
+private let inputLimit=1024
+private let offlinePolicy="(version 1) (allow default) (deny network*)"
+private func canonicalDirectory(_ path:String,ownerOnly:Bool)->URL? {
+    guard path.hasPrefix("/") else{return nil}
+    let url=URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL.resolvingSymlinksInPath()
+    guard url.path==path else{return nil}
+    var st=stat()
+    guard lstat(url.path,&st)==0,(st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{return nil}
+    if ownerOnly && (st.st_uid != getuid() || (st.st_mode & 0o777) != 0o700){return nil}
+    return url
+}
+private func executable(_ url:URL)->Bool {
+    var st=stat()
+    return lstat(url.path,&st)==0 && (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG) && access(url.path,X_OK)==0
+}
+// Plain text presentation, not a VT emulator. Strip ANSI CSI/OSC and C0/C1
+// controls rather than interpreting OSC URLs, clipboard, device or window effects.
+private func displayText(_ bytes:Data)->String {
+    var clean=Data(),mode=0
+    for b in bytes {
+        switch mode {
+        case 1:
+            if b==91{mode=2}else if b==93 || b==80 || b==94 || b==95{mode=3}else{mode=0}
+        case 2:
+            if (64...126).contains(b){mode=0}
+        case 3:
+            if b==7{mode=0}else if b==27{mode=4}
+        case 4:
+            mode=b==92 ? 0:3
+        default:
+            if b==27{mode=1}else if b==10 || b==9 || b==13 || b>=32 && b != 127{clean.append(b)}
+        }
+    }
+    var result=""
+    for scalar in String(decoding:clean,as:UTF8.self).unicodeScalars where scalar.value==9 || scalar.value==10 || scalar.value==13 || (scalar.properties.generalCategory != .control && scalar.properties.generalCategory != .format){result.unicodeScalars.append(scalar)}
+    return result.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+}
+private func spawnTerminal(cwd:URL,root:URL,cli:URL,master:inout Int32)->pid_t? {
+    var slave:Int32 = -1
+    var size=winsize(ws_row:28,ws_col:100,ws_xpixel:0,ws_ypixel:0)
+    guard openpty(&master,&slave,nil,nil,&size)==0 else{return nil}
+    var keep=false
+    defer{Darwin.close(slave);if !keep{Darwin.close(master);master = -1}}
+    guard fcntl(master,F_SETFD,FD_CLOEXEC) != -1,fcntl(slave,F_SETFD,FD_CLOEXEC) != -1,
+          fcntl(master,F_SETFL,O_NONBLOCK) != -1 else{return nil}
+    var actions:posix_spawn_file_actions_t?=nil
+    var attrs:posix_spawnattr_t?=nil
+    guard posix_spawn_file_actions_init(&actions)==0 else{return nil}
+    defer{posix_spawn_file_actions_destroy(&actions)}
+    guard posix_spawnattr_init(&attrs)==0 else{return nil}
+    defer{posix_spawnattr_destroy(&attrs)}
+    // Helper catches SIGTERM; restore default child signal dispositions.
+    var defaults=sigset_t();sigemptyset(&defaults);sigaddset(&defaults,SIGTERM);sigaddset(&defaults,SIGHUP);sigaddset(&defaults,SIGINT)
+    guard posix_spawnattr_setsigdefault(&attrs,&defaults)==0 else{return nil}
+    for fd in [STDIN_FILENO,STDOUT_FILENO,STDERR_FILENO]{
+        guard posix_spawn_file_actions_adddup2(&actions,slave,fd)==0 else{return nil}
+    }
+    guard posix_spawn_file_actions_addclose(&actions,master)==0,
+          posix_spawn_file_actions_addclose(&actions,slave)==0,
+          cwd.path.withCString({posix_spawn_file_actions_addchdir_np(&actions,$0)})==0,
+          posix_spawnattr_setflags(&attrs,Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))==0,
+          posix_spawnattr_setpgroup(&attrs,0)==0 else{return nil}
+    let program="/usr/bin/sandbox-exec"
+    var argv=[program,"-p",offlinePolicy,"/usr/bin/script","-q","/dev/null","/bin/zsh","-f","-i"].map{strdup($0)}
+    var env=["PATH="+cli.deletingLastPathComponent().path+":/usr/bin:/bin:/usr/sbin:/sbin",
+             "HOME="+root.path,"ZDOTDIR="+root.path,"PARADISE_HOME="+root.deletingLastPathComponent().path,
+             "TERM=dumb","LANG=en_US.UTF-8","SHELL=/bin/zsh"].map{strdup($0)}
+    defer{for p in argv{free(p)};for p in env{free(p)}}
+    guard argv.allSatisfy({$0 != nil}),env.allSatisfy({$0 != nil}) else{return nil}
+    argv.append(nil);env.append(nil)
+    var child:pid_t=0
+    let result=argv.withUnsafeMutableBufferPointer{a in env.withUnsafeMutableBufferPointer{e in
+        program.withCString{posix_spawn(&child,$0,&actions,&attrs,a.baseAddress!,e.baseAddress!)}
+    }}
+    guard result==0,child>0 else{return nil}
+    keep=true
+    return child
+}
+final class TerminalPanel:NSObject,NSWindowDelegate {
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:620),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    let root:URL,cli:URL
+    private var cwd:URL
+    private var pid:pid_t=0,master:Int32 = -1
+    private var source:DispatchSourceRead?,timer:Timer?
+    private var terminationSignal:DispatchSourceSignal?
+    private var terminateWhenStopped=false
+    private var stopAt:Date?,dirty=false
+    private var buffer=Data()
+    private let output=NSTextView(),input=NSTextField()
+    private let status=NSTextField(wrappingLabelWithString:"Stopped. Start only when you want a local shell.")
+    private let directory=NSTextField(wrappingLabelWithString:"")
+    private let startButton=NSButton(title:"Start shell",target:nil,action:nil)
+    private let stopButton=NSButton(title:"Stop shell",target:nil,action:nil)
+    private let folderButton=NSButton(title:"Choose folder…",target:nil,action:nil)
+    private let sendButton=NSButton(title:"Run command",target:nil,action:nil)
+    private let interruptButton=NSButton(title:"Interrupt (Ctrl-C)",target:nil,action:nil)
+    init(root:URL,cli:URL){
+        self.root=root;self.cli=cli;self.cwd=root;super.init()
+        window.title="Sanguine Terminal";window.delegate=self;window.minSize=NSSize(width:680,height:440)
+        let heading=NSTextField(labelWithString:"SANGUINE TERMINAL");heading.font = .systemFont(ofSize:22,weight:.semibold)
+        let info=NSTextField(wrappingLabelWithString:"Human commands only. Networking is blocked by the system sandbox. Commands may still modify files your account can access or start detached processes. No transcript is saved. Plain-text PTY view; full-screen terminal apps and password entry are not supported.")
+        info.textColor = .secondaryLabelColor
+        let clear=NSButton(title:"Clear output",target:self,action:#selector(clearOutput))
+        for (button,action) in [(startButton,#selector(start)),(stopButton,#selector(stop)),(folderButton,#selector(chooseFolder)),(sendButton,#selector(sendLine)),(interruptButton,#selector(interrupt)),(clear,#selector(clearOutput))]{
+            button.target=self;button.action=action;button.setAccessibilityLabel(button.title)
+        }
+        input.placeholderString="Type a command and press Return";input.target=self;input.action=#selector(sendLine);input.setAccessibilityLabel("Terminal command")
+        output.isEditable=false;output.isSelectable=true;output.font = .monospacedSystemFont(ofSize:13,weight:.regular)
+        output.textColor=NSColor(srgbRed:0.94,green:0.92,blue:0.93,alpha:1)
+        output.backgroundColor=NSColor(srgbRed:0.083,green:0.071,blue:0.083,alpha:1)
+        output.textContainerInset=NSSize(width:14,height:12);output.isVerticallyResizable=true;output.isHorizontallyResizable=false
+        output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.setAccessibilityLabel("Terminal output")
+        let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder
+        let actions=NSStackView(views:[startButton,stopButton,folderButton,interruptButton,clear]);actions.orientation = .horizontal;actions.spacing=8
+        let commands=NSStackView(views:[input,sendButton]);commands.orientation = .horizontal;commands.spacing=8
+        let stack=NSStackView(views:[heading,info,directory,actions,scroll,commands,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12;stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
+        let view=NSView();stack.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stack)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:view.leadingAnchor),stack.trailingAnchor.constraint(equalTo:view.trailingAnchor),stack.topAnchor.constraint(equalTo:view.topAnchor),stack.bottomAnchor.constraint(equalTo:view.bottomAnchor),scroll.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40),scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160),commands.widthAnchor.constraint(equalTo:scroll.widthAnchor),info.widthAnchor.constraint(equalTo:scroll.widthAnchor),directory.widthAnchor.constraint(equalTo:scroll.widthAnchor),status.widthAnchor.constraint(equalTo:scroll.widthAnchor)])
+        window.contentView=view;window.center();refreshControls()
+        timer=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
+        _=signal(SIGTERM,SIG_IGN)
+        let sig=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main)
+        sig.setEventHandler{[weak self] in self?.terminateGracefully()}
+        terminationSignal=sig;sig.resume()
+    }
+    private func refreshControls(){
+        let running=pid>0 && stopAt==nil && master>=0
+        startButton.isEnabled=pid==0 && !terminateWhenStopped;folderButton.isEnabled=pid==0 && !terminateWhenStopped
+        stopButton.isEnabled=pid>0 && stopAt==nil
+        sendButton.isEnabled=running;input.isEnabled=running;interruptButton.isEnabled=running
+        directory.stringValue="Working folder: "+cwd.path
+    }
+    @objc private func chooseFolder(){
+        guard pid==0 else{return}
+        let p=NSOpenPanel();p.title="Choose working folder";p.canChooseFiles=false;p.canChooseDirectories=true;p.allowsMultipleSelection=false;p.directoryURL=cwd
+        guard p.runModal() == .OK,let u=p.url else{return}
+        let resolved=u.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let dir=canonicalDirectory(resolved,ownerOnly:false) else{status.stringValue="Invalid directory.";return}
+        cwd=dir;refreshControls()
+    }
+    @objc private func start(){
+        guard pid==0,!terminateWhenStopped else{return}
+        let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Only your typed commands will run. The shell uses the selected working folder and your OS file permissions. Never run untrusted commands.";a.addButton(withTitle:"Start");a.addButton(withTitle:"Cancel")
+        guard a.runModal() == .alertFirstButtonReturn,!terminateWhenStopped else{return}
+        guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Unable to start the system PTY shell. No unrestricted fallback.";return}
+        pid=child;stopAt=nil;buffer.removeAll();dirty=true
+        let fd=master
+        let readSource=DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
+        readSource.setEventHandler{[weak self] in self?.readOutput(fd)}
+        readSource.setCancelHandler{_=Darwin.close(fd)}
+        source=readSource;readSource.resume()
+        status.stringValue="Running locally. Networking blocked; use typed commands only."
+        refreshControls();window.makeFirstResponder(input)
+    }
+    private func readOutput(_ fd:Int32){
+        guard master==fd else{return}
+        var chunk=[UInt8](repeating:0,count:8192)
+        let n=chunk.withUnsafeMutableBytes{Darwin.read(fd,$0.baseAddress!,8192)}
+        if n>0{
+            buffer.append(contentsOf:chunk.prefix(n))
+            if buffer.count>outputLimit{buffer.removeFirst(buffer.count-outputLimit)}
+            dirty=true
+        }else if n==0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR){closePTY()}
+    }
+    private func closePTY(){
+        master = -1;source?.cancel();source=nil;refreshControls()
+    }
+    private func writeBytes(_ data:Data){
+        guard master>=0,pid>0,stopAt==nil else{return}
+        let n=data.withUnsafeBytes{Darwin.write(master,$0.baseAddress!,data.count)}
+        if n != data.count{
+            status.stringValue="PTY could not accept all input. Stopping to avoid an ambiguous command."
+            stop()
+        }
+    }
+    @objc private func sendLine(){
+        let line=input.stringValue
+        guard !line.isEmpty,line.utf8.count<=inputLimit,!line.unicodeScalars.contains(where:{$0.properties.generalCategory == .control || $0.properties.generalCategory == .format}) else{status.stringValue="Enter one command, at most 1024 UTF-8 bytes, without control characters.";return}
+        input.stringValue="";writeBytes(Data((line+"\n").utf8))
+    }
+    @objc private func interrupt(){writeBytes(Data([3]))}
+    @objc private func clearOutput(){buffer.removeAll();dirty=true;output.string=""}
+    @objc private func stop(){
+        guard pid>0,stopAt==nil else{return}
+        stopAt=Date();input.stringValue="";closePTY()
+        // The directly spawned process is the leader of an explicitly created
+        // group. Do not signal inherited groups, or reuse a reaped PID.
+        _=Darwin.kill(-pid,SIGHUP)
+        status.stringValue="Stopping shell…";refreshControls()
+    }
+    private func tick(){
+        if dirty{dirty=false;output.string=displayText(buffer);output.scrollToEndOfDocument(nil)}
+        guard pid>0 else{return}
+        var state:Int32=0
+        let result=waitpid(pid,&state,WNOHANG)
+        if result==pid || result == -1 && errno==ECHILD{
+            if master>=0{readOutput(master)}
+            pid=0;stopAt=nil;closePTY();status.stringValue="Shell stopped.";refreshControls()
+            if terminateWhenStopped{finishTermination()}
+        }else if let began=stopAt{
+            let age=Date().timeIntervalSince(began)
+            if age>2{_=Darwin.kill(-pid,SIGKILL)}else if age>0.6{_=Darwin.kill(-pid,SIGTERM)}
+        }
+    }
+    func windowShouldClose(_ sender:NSWindow)->Bool{
+        if pid>0{stop();status.stringValue="Stopping shell. Close again when stopped.";return false}
+        return true
+    }
+    private func terminateGracefully(){
+        terminateWhenStopped=true;refreshControls()
+        if pid>0{stop();return}
+        finishTermination()
+    }
+    private func finishTermination(){
+        guard pid==0 else{return}
+        timer?.invalidate();timer=nil;terminationSignal?.cancel();terminationSignal=nil;closePTY();NSApp.terminate(nil)
+    }
+    func windowWillClose(_ notification:Notification){terminateGracefully()}
+}
+// Opt-in native proof only: supplied scratch owner root, fixed harmless command,
+// bounded capture and timeout. Never performed in the ordinary UI entry point.
+private func ptySmoke(root:URL,cli:URL)->Bool {
+    var fd:Int32 = -1
+    guard let child=spawnTerminal(cwd:root,root:root,cli:cli,master:&fd) else{return false}
+    defer{Darwin.close(fd)}
+    var bytes=Data(),sent=false,state:Int32=0
+    let deadline=Date().addingTimeInterval(8)
+    let input=Data("printf 'PARADISE_PTY_SMOKE_%s\\n' OK; exit\n".utf8)
+    func drain(){
+        var chunk=[UInt8](repeating:0,count:4096)
+        let count=chunk.withUnsafeMutableBytes{Darwin.read(fd,$0.baseAddress!,4096)}
+        if count>0{bytes.append(contentsOf:chunk.prefix(count));if bytes.count>outputLimit{bytes.removeFirst(bytes.count-outputLimit)}}
+    }
+    while Date()<deadline{
+        drain()
+        if !sent,!bytes.isEmpty{
+            let n=input.withUnsafeBytes{Darwin.write(fd,$0.baseAddress!,input.count)}
+            if n==input.count{sent=true}else if n>=0{break}
+        }
+        let result=waitpid(child,&state,WNOHANG)
+        if result==child{
+            drain()
+            let lines=displayText(bytes).split(separator:"\n")
+            return sent && state==0 && lines.contains("PARADISE_PTY_SMOKE_OK")
+        }
+        if result == -1 && errno==ECHILD{return false}
+        usleep(20000)
+    }
+    // Group belongs to our unreaped child only; never signal after reaping.
+    _=Darwin.kill(-child,SIGKILL)
+    let stopDeadline=Date().addingTimeInterval(2)
+    while Date()<stopDeadline{
+        let result=waitpid(child,&state,WNOHANG)
+        if result==child || result == -1 && errno==ECHILD{break}
+        usleep(20000)
+    }
+    return false
+}
+var args=Array(CommandLine.arguments.dropFirst())
+if args==["--self-test"]{
+    let raw=Data("hello\u{1b}[31mworld\u{1b}[0m\u{1b}]52;c;secret\u{7}\r\nnext".utf8)
+    guard displayText(raw)=="helloworld\nnext" else{exit(3)}
+    print("PASS: terminal output strips control and clipboard escape sequences; no process started.")
+    exit(0)
+}
+let smoke=args.first=="--pty-smoke"
+if smoke{args.removeFirst()}
+guard args.count==2,let root=canonicalDirectory(args[0],ownerOnly:true),root.lastPathComponent=="terminal",
+      canonicalDirectory(root.deletingLastPathComponent().path,ownerOnly:true) != nil else{exit(2)}
+let cli=URL(fileURLWithPath:args[1]).standardizedFileURL
+let bin=URL(fileURLWithPath:CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+guard args[1]==cli.path,cli.lastPathComponent=="paradise",cli.deletingLastPathComponent().path==bin.path,executable(cli) else{exit(2)}
+if smoke{
+    guard ptySmoke(root:root,cli:cli) else{exit(4)}
+    print("PASS: fixed command traversed real local PTY and child was reaped.")
+    exit(0)
+}
+let app=NSApplication.shared;app.setActivationPolicy(.regular)
+let panel=TerminalPanel(root:root,cli:cli);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()

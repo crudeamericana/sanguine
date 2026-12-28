@@ -133,9 +133,16 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
      await writeFile(path,JSON.stringify({draft:v.draft,parentBundle:v.parentBundle}),{flag:"wx",mode:0o600});return result("Reviewed unsigned remix draft saved (not installed or published): "+path);
     }
     case "publication-list":{const items=store.list().filter(x=>x.enabled).map(x=>({id:x.id,version:x.version}));return {...result(items.length?"Installed local declarations":"No installed declaration",items.length),items}}
+    case "workspace-status":return {...result("Local Paradise workspace; no agent or network session started by this CLI.",store.list().length),items:store.list(),projectionSelected:workspace?await existingProjection():false,appearance:workspace?await themeAppearance():null,agentSession:"not-attached",roomSession:room?room.status().state:"not-attached"};
+    case "publication-preview":{
+     if(typeof m.id!=="string")throw Error("approved installed declaration required");
+     const selected=store.projection(m.id);return {...result(selected.text),selectedId:selected.id,selectedVersion:selected.version,selectedDigest:selected.digest};
+    }
+    case "publication-project-reviewed":
     case "publication-project":{
      if(!projection||typeof m.id!=="string")throw Error("approved installed declaration required");
      const selected=store.projection(m.id);
+     if(m.kind==="publication-project-reviewed"&&m.expectedDigest!==selected.digest)throw Error("reviewed projection digest changed");
      await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
      try{
       const file=await open(temp,"wx",0o600);try{await file.writeFile(selected.text);await file.sync()}finally{await file.close()}

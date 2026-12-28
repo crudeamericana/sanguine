@@ -11,6 +11,8 @@ trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
+cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" -o "$RES/bin/social-local"
@@ -33,6 +35,8 @@ cp -R "$ROOT/vendor/blood" "$RES/vendor/"
 # Small trusted web controller assets; the optional board CLI/WASM is not bundled by default.
 cp "$ROOT/web/"{room-host.mjs,room-config.mjs,room-preview.mjs,server.mjs,command-adapter.mjs,index.html,app.js,identity.js,style.css} "$RES/web/"
 cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,browser-host,media-local,community-index,phase3-host} "$RES/packages/"
+mkdir -p "$RES/packages/paradise-cli"
+cp "$ROOT/packages/paradise-cli/"{cli,main}.mjs "$RES/packages/paradise-cli/"
 mkdir -p "$RES/packages/agent-host"
 cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
@@ -46,7 +50,7 @@ if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "olla
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
 cp -R "$ROOT/examples/first-blood-widget" "$RES/examples/"
 mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
-cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md} "$RES/docs/"
+cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md,standalone-terminal-cli.md} "$RES/docs/"
 cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
 cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
 cp "$ROOT/AGENTS.md" "$RES/"
@@ -104,6 +108,10 @@ fi
 STATE="$TMP/user-state";mkdir -m 700 "$STATE";STATE="$(cd "$STATE" && pwd -P)"
 OFFLINE=(sandbox-exec -p '(version 1) (allow default) (deny network*)')
 "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"
+PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" status
+PARADISE_HOME="$STATE" "${OFFLINE[@]}" "$R/bin/paradise" list
+"${OFFLINE[@]}" "$R/bin/sanguine-terminal" --self-test
+"$R/bin/sanguine-terminal" --pty-smoke "$STATE/terminal" "$R/bin/paradise"
 cd "$STATE/workspace"
 "${OFFLINE[@]}" "$R/bin/native-smoke"
 test "$(cat layout.txt)" = "sanguine-layout-v1:11"
