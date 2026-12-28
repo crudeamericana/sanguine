@@ -39,3 +39,17 @@ test('companion replaces per-byte native read with bounded chunk framing',()=>{
  assert.match(companion,/guard self\.pending\.isEmpty else/);
  assert.match(companion,/self\.failed=true;self\.pending\.removeAll\(\)/);
 });
+
+test('native workspace tool bridge bounds both pipe directions and closes serially',()=>{
+ const source=read('phase3-tools.swift');
+ assert.match(source,/requestLimit=12000,responseLimit=50000/);
+ assert.match(source,/timeoutSeconds:UInt64=45/);
+ assert.match(source,/Darwin\.poll\(&p,1,millis\)/);
+ assert.match(source,/F_SETNOSIGPIPE/);
+ assert.match(source,/Darwin\.write\(writeFD/);
+ assert.match(source,/Darwin\.read\(readFD/);
+ assert.match(source,/frame\.firstIndex\(of:10\)==frame\.count-1/);
+ assert.match(source,/self\.failClosed\(\)/);
+ assert.match(source,/func close\(\)\{queue\.async/);
+ assert.match(source,/stalled native workspace tool transport times out/);
+});

@@ -19,30 +19,82 @@ struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let revie
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
-    init(node:String,script:String,root:String,appStore:String,workspace:String,diagnostic:Bool=false)throws{
+    private static let requestLimit=12000,responseLimit=50000
+    private let timeoutSeconds:UInt64
+    private var closed=false
+    init(node:String,script:String,root:String,appStore:String,workspace:String,diagnostic:Bool=false,timeoutSeconds:UInt64=45)throws{
+        self.timeoutSeconds=max(1,min(120,timeoutSeconds))
         child.executableURL=URL(fileURLWithPath:node)
         child.arguments=[script,root,appStore,workspace];child.environment=["PATH":"/usr/bin:/bin"]
         child.standardInput=input;child.standardOutput=output;child.standardError=diagnostic ? FileHandle.standardError : FileHandle.nullDevice
         try child.run()
+        let writeFD=input.fileHandleForWriting.fileDescriptor,readFD=output.fileHandleForReading.fileDescriptor
+        guard fcntl(writeFD,F_SETFL,O_NONBLOCK) != -1,fcntl(readFD,F_SETFL,O_NONBLOCK) != -1,
+            fcntl(writeFD,F_SETNOSIGPIPE,1) != -1 else{if child.isRunning{child.terminate()};throw NSError(domain:"Paradise",code:6)}
     }
-    func request(_ m:[String:Any],done:@escaping(ToolReply?)->Void){
-        queue.async {
-            let r:ToolReply?=try? {
-                let data=try JSONSerialization.data(withJSONObject:m)
-                guard data.count<=12000,self.child.isRunning else{throw NSError(domain:"Paradise",code:1)}
-                try self.input.fileHandleForWriting.write(contentsOf:data+Data([10]))
-                var b=Data()
-                while b.count<50000{
-                    guard let x=try self.output.fileHandleForReading.read(upToCount:1),!x.isEmpty else{throw NSError(domain:"Paradise",code:2)}
-                    if x.first==10{return try JSONDecoder().decode(ToolReply.self,from:b)};b.append(x)
-                }
-                throw NSError(domain:"Paradise",code:3)
-            }()
-            DispatchQueue.main.async{done(r)}
+    private func ready(_ fd:Int32,_ events:Int16,deadline:UInt64)throws{
+        while true{
+            let now=DispatchTime.now().uptimeNanoseconds
+            guard now<deadline else{throw NSError(domain:"Paradise",code:7)}
+            let millis=Int32(min(1000,(deadline-now+999_999)/1_000_000))
+            var p=pollfd(fd:fd,events:events,revents:0)
+            let n=Darwin.poll(&p,1,millis)
+            if n==0 || (n<0 && errno==EINTR){continue}
+            guard n>0,(p.revents & events) != 0 else{throw NSError(domain:"Paradise",code:8)}
+            return
         }
     }
-    func close(){try? input.fileHandleForWriting.close()}
-    deinit{close()}
+    private func failClosed(){
+        guard !closed else{return}
+        closed=true
+        try? input.fileHandleForWriting.close();try? output.fileHandleForReading.close()
+        if child.isRunning{child.terminate()}
+    }
+    func request(_ m:[String:Any],done:@escaping(ToolReply?)->Void){
+        queue.async{
+            let response:ToolReply?
+            do{
+                var data=try JSONSerialization.data(withJSONObject:m)
+                defer{data.resetBytes(in:0..<data.count)}
+                guard !self.closed,data.count<=Self.requestLimit,self.child.isRunning else{throw NSError(domain:"Paradise",code:1)}
+                let deadline=DispatchTime.now().uptimeNanoseconds+self.timeoutSeconds*1_000_000_000
+                let writeFD=self.input.fileHandleForWriting.fileDescriptor,readFD=self.output.fileHandleForReading.fileDescriptor
+                data.append(10)
+                var offset=0
+                while offset<data.count{
+                    try self.ready(writeFD,Int16(POLLOUT),deadline:deadline)
+                    let n=data.withUnsafeBytes{raw in Darwin.write(writeFD,raw.baseAddress!.advanced(by:offset),raw.count-offset)}
+                    if n<0 && (errno==EINTR || errno==EAGAIN){continue}
+                    guard n>0 else{throw NSError(domain:"Paradise",code:2)}
+                    offset+=n
+                }
+                var frame=Data()
+                while !frame.contains(10){
+                    try self.ready(readFD,Int16(POLLIN),deadline:deadline)
+                    var chunk=[UInt8](repeating:0,count:4096)
+                    let n=chunk.withUnsafeMutableBytes{raw in Darwin.read(readFD,raw.baseAddress!,raw.count)}
+                    if n<0 && (errno==EINTR || errno==EAGAIN){continue}
+                    guard n>0,frame.count+n<=Self.responseLimit else{throw NSError(domain:"Paradise",code:3)}
+                    frame.append(contentsOf:chunk.prefix(n))
+                }
+                // Exactly one response per approved request. Extra bytes in the
+                // frame cannot be mistaken for another request's response.
+                guard frame.last==10,frame.firstIndex(of:10)==frame.count-1 else{throw NSError(domain:"Paradise",code:4)}
+                response=try JSONDecoder().decode(ToolReply.self,from:Data(frame.dropLast()))
+            }catch{
+                self.failClosed()
+                response=nil
+            }
+            DispatchQueue.main.async{done(response)}
+        }
+    }
+    func close(){queue.async{
+        // Serialized with any in-flight bounded request. Normal EOF permits
+        // the child to run its own shutdown and finish committed state.
+        guard !self.closed else{return}
+        self.closed=true;try? self.input.fileHandleForWriting.close()
+    }}
+    deinit{try? input.fileHandleForWriting.close()}
 }
 // Built-in local preview. It never accepts URLs, opens a remote page, or runs page scripts.
 // This is not the separately reviewed agent-controlled Chromium runtime.
@@ -757,6 +809,22 @@ if smoke {
     panel.canvasRefresh.performClick(nil)
     guard wait({!panel.busy}),panel.canvasCurrentDigest==oldDigest else{exit(48)}
     print("PASS: actual native canvas scratch stage, edited form invalidation, reviewed promotion, prior projection rollback and keep-only approval.")
+    // A synthetic child that ignores stdin cannot freeze the workspace or
+    // allow a later action to consume a delayed stale response.
+    let stallURL=root.appendingPathComponent("native-tool-stall.mjs")
+    guard !FileManager.default.fileExists(atPath:stallURL.path),
+        FileManager.default.createFile(atPath:stallURL.path,contents:Data("setInterval(()=>{},1000);".utf8),attributes:[.posixPermissions:0o600]),
+        let stalled=try? ToolBridge(node:a[0],script:stallURL.path,root:rawRoot,appStore:a[3],workspace:a[4],timeoutSeconds:1) else{exit(49)}
+    var stallDone=false,stallReply:ToolReply?
+    let started=DispatchTime.now().uptimeNanoseconds
+    stalled.request(["kind":"media-status"]){r in stallReply=r;stallDone=true}
+    guard wait({stallDone}),stallReply==nil,DispatchTime.now().uptimeNanoseconds-started<5_000_000_000 else{exit(50)}
+    stallDone=false
+    stalled.request(["kind":"media-status"]){r in stallReply=r;stallDone=true}
+    guard wait({stallDone}),stallReply==nil else{exit(51)}
+    stalled.close();stalled.child.waitUntilExit()
+    try? FileManager.default.removeItem(at:stallURL)
+    print("PASS: stalled native workspace tool transport times out, fails closed, and refuses follow-up.")
     bridge.close();bridge.child.waitUntilExit()
     guard bridge.child.terminationStatus==0 else{exit(12)}
     print("PASS: native catalog import/search, reviewed local publication installation, AVPlayer ready, cache removal and unavailable browser fail-closed.")
