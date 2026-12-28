@@ -5,9 +5,11 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-elevated-experience).
 
 ## Canvas · Community · Agent
+
+**Latest elevation candidate:** [implementation and verification](docs/paradise-elevation-implementation.md) — four reviewed Canvas cards, private editable Community Remix handoff, portable selected board v2, direct profile drawing and common companion appearance, optional floating snapshot views. 315/315 selected portable tests and 5/5 independent protocol tests passed; actual native Mac acceptance/private installer still pending. No new dependencies. The native results below are historical, not proof of this exact candidate.
 
 The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). [Apple Silicon installer QA passed](https://github.com/crudeamericana/sanguine/actions/runs/52218033140), including actual terminal PTY and reinstall persistence. Measured signed DMG: 235.3 MB; private beta delivery still pending.
 
