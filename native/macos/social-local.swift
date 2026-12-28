@@ -75,7 +75,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewNotice=NSTextField(),reviewAttribution=NSTextField(),reviewDigest=NSTextField()
     private var outgoingReviewDigest:String?,encryptedReviewDigest:String?
     let roomName=NSTextField(),roomID=NSComboBox(),roomText=NSTextField(),releaseID=NSComboBox(),widgetID=NSTextField(),widgetTitle=NSTextField(),widgetText=NSTextField()
-    let companionPreview=NSTextField(labelWithString:"•  •")
+    let companionPreview=CompanionPetView(frame:.zero)
+    let livingCompanionPreview=CompanionPetView(frame:.zero)
+    let companionDetails=NSTextField(wrappingLabelWithString:"Load the saved local companion preferences.")
+    let achievementDetails=NSTextField(wrappingLabelWithString:"Local achievement evidence is not loaded.")
+    let livingCompanionDetails=NSTextField(wrappingLabelWithString:"")
+    let livingAchievementDetails=NSTextField(wrappingLabelWithString:"")
+    let achievementPublic=NSButton(checkboxWithTitle:"Show achievement evidence on my local public profile",target:nil,action:nil)
+    private var recognitionLoaded=false,canShareAchievements=false
+    private var appearanceSave:NSButton?,achievementSave:NSButton?
     let palette=NSPopUpButton(),banner=NSPopUpButton(),badge=NSPopUpButton(),pet=NSPopUpButton(),accessory=NSPopUpButton(),animation=NSPopUpButton()
     let reduced=NSButton(checkboxWithTitle:"Reduced motion",target:nil,action:nil),hide=NSButton(checkboxWithTitle:"Hide companion",target:nil,action:nil),hideCosmetics=NSButton(checkboxWithTitle:"Hide cosmetics",target:nil,action:nil),publicProfile=NSButton(checkboxWithTitle:"Show cosmetic profile locally",target:nil,action:nil)
     private var busy=false,unlocked=false
@@ -90,7 +98,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         roomName.placeholderString="Room name";roomID.placeholderString="Room ID";roomText.placeholderString="Private room message";releaseID.placeholderString="Exact release ID";widgetID.placeholderString="Local tool ID (lowercase)";widgetTitle.placeholderString="Tool title";widgetText.placeholderString="Literal text for your tool"
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.completes=false}
         feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
-        companionPreview.font = .systemFont(ofSize:30,weight:.bold);companionPreview.textColor = .white;companionPreview.wantsLayer=true;companionPreview.layer?.backgroundColor=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1).cgColor;companionPreview.layer?.cornerRadius=24;companionPreview.alignment = .center;companionPreview.widthAnchor.constraint(equalToConstant:80).isActive=true;companionPreview.heightAnchor.constraint(equalToConstant:64).isActive=true
+        for preview in [companionPreview,livingCompanionPreview]{
+            preview.widthAnchor.constraint(equalToConstant:104).isActive=true;preview.heightAnchor.constraint(equalToConstant:80).isActive=true
+            preview.setAccessibilityLabel("Local cosmetic companion appearance preview");preview.isHidden=true
+        }
+        livingCompanionDetails.isHidden=true;livingAchievementDetails.isHidden=true
         let home=stack([label("Your feed · local posts and deliberately published creations"),row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),message,button("Post…",#selector(post)),label("Select a post to interact with it."),postID,rowButtons([button("Like…",#selector(like)),button("Unlike…",#selector(unlike)),button("Repost…",#selector(repost)),button("Read replies",#selector(thread))]),replyText,button("Reply…",#selector(replyPost))])
         livingTitle.placeholderString="Profile canvas title"
         livingSignature.placeholderString="Short literal signature"
@@ -118,7 +130,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let seedProfile=button("Keep local copy…",#selector(seedLiving))
         let stopProfile=button("Stop local retention…",#selector(unseedLiving))
         livingRemix=remix;livingSeed=seedProfile;livingUnseed=stopProfile
-        var profileViews:[NSView]=[section("Living profile"),label("Design a small personal canvas. Your signed identity and permissions stay separate. Drafts stay private until explicitly published."),livingIdentity,livingPreview]
+        var profileViews:[NSView]=[section("Living profile"),label("Design a small personal canvas. Your signed identity and permissions stay separate. Drafts stay private until explicitly published."),livingIdentity,livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails]
         profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
         let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),livingReduced]
         profileViews.append(contentsOf:editViews)
@@ -132,7 +144,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,button("Open room",#selector(roomView)),roomText,button("Send private message…",#selector(roomSend))])
         for (control,values) in [(palette,["sanguine","paper","ink"]),(banner,["plain","ribbon","release-star"]),(badge,["none","maker","builder","remixer","keeper","collaborator"]),(pet,["sanguine","rose","ink","leaf"]),(accessory,["none","bow","cap","glasses","scarf","friend-pin"]),(animation,["still","blink","celebrate"])]{control.addItems(withTitles:values)}
         reduced.state = .on
-        let companion=stack([label("Optional cosmetic preferences only. Earned choices require local verified evidence."),button("My achievements & companion",#selector(recognition)),companionPreview,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,button("Save cosmetic preferences…",#selector(saveAppearance))])
+        let saveCosmetics=button("Save cosmetic preferences…",#selector(saveAppearance)),saveEvidence=button("Save achievement visibility…",#selector(saveAchievementVisibility))
+        appearanceSave=saveCosmetics;achievementSave=saveEvidence
+        let companion=stack([section("Companion appearance"),label("Your choices are optional and cosmetic. They do not change identity, AI access or permissions."),button("My achievements & companion",#selector(recognition)),companionPreview,companionDetails,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,saveCosmetics,section("Contribution evidence"),achievementDetails,achievementPublic,saveEvidence,label("No points, streaks or required activity. Evidence scope is labeled; badges do not establish human identity or trust.")])
         let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
         let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
         lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
@@ -147,7 +161,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:13);output.textColor = .textColor;output.backgroundColor = .textBackgroundColor;output.textContainerInset=NSSize(width:12,height:10);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:13,weight:.medium);status.textColor = .labelColor
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
         let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=10;all.edgeInsets=NSEdgeInsets(top:16,left:18,bottom:18,right:18);all.translatesAutoresizingMaskIntoConstraints=false
-        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
+        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
     }
     func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.textColor = .labelColor;return field}
     func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:16,weight:.semibold);f.textColor = .labelColor;return f}
@@ -163,6 +177,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         actor.isEnabled=unlocked && !busy
         let active=unlocked && selectedActor != nil
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
+        let appearanceReady=active && recognitionLoaded && !busy
+        let appearanceControls:[NSControl]=[palette,banner,badge,pet,accessory,animation,reduced,hide,hideCosmetics,publicProfile]
+        for control in appearanceControls{control.isEnabled=appearanceReady}
+        appearanceSave?.isEnabled=appearanceReady;achievementPublic.isEnabled=appearanceReady && canShareAchievements;achievementSave?.isEnabled=appearanceReady && canShareAchievements
         let canEdit=active && livingLoaded && !busy
         for b in livingActions{b.isEnabled=canEdit}
         let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced]
@@ -230,9 +248,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
         outgoingReviewDigest=nil;encryptedReviewDigest=nil;identityRoutePending=true
         clearLivingState()
-        companionPreview.isHidden=true
-        for control in [palette,banner,badge,pet,accessory,animation]{control.selectItem(at:0)}
-        reduced.state = .on;hide.state = .off;hideCosmetics.state = .off;publicProfile.state = .off
+        clearRecognitionState()
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
     }
     private func applyIdentityStatus(_ data:[String:Any])->Bool{
@@ -275,7 +291,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
             refreshButtons()
             return
         }
-        if let data=r["data"] as? [String:Any]{let cosmetics=(data["cosmetics"] as? [String:Any]) ?? (data["format"] as? String == "paradise.cosmetics.v1" ? data:nil);if let c=cosmetics{self.companionPreview.isHidden=(c["petHidden"] as? Bool) ?? false;let assets=c["assets"] as? [String:Any],color=(assets?["petColor"] as? [String:Any])?["fill"] as? String;let colors:[String:NSColor]=["#8C1D2C":NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1),"#C75B79":NSColor(srgbRed:0.78,green:0.36,blue:0.47,alpha:1),"#365F86":NSColor(srgbRed:0.21,green:0.37,blue:0.53,alpha:1),"#398054":NSColor(srgbRed:0.22,green:0.50,blue:0.33,alpha:1)];self.companionPreview.layer?.backgroundColor=(colors[color ?? ""] ?? colors["#8C1D2C"]!).cgColor}}
+
         var safe=r;for key in ["recovery","token","digest","passphrase","privateKey","stateKey"]{safe.removeValue(forKey:key)}
         if let data=try? JSONSerialization.data(withJSONObject:safe,options:[.prettyPrinted,.sortedKeys]),let s=String(data:data,encoding:.utf8){output.string=String(s.prefix(36000))}else{output.string=status.stringValue}
         refreshButtons()
@@ -306,7 +322,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                     if let id=data?["id"] as? String{self.roomID.stringValue=id}
                     self.roomName.stringValue="";self.roomsRead()
                 case "room-message":self.roomText.stringValue="";self.roomView()
-                case "cosmetics-select":self.recognition()
+                case "cosmetics-select","recognition-display":self.recognition()
                 case "profile":self.profileName.stringValue="";self.profileBio.stringValue="";self.status.stringValue="Local profile saved."
                 default:break
                 }
@@ -412,8 +428,112 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         }.joined(separator:"\n\n"))
     }}
     @objc func roomSend(){mutate(["command":"room-message","room":roomID.stringValue,"text":roomText.stringValue])}
-    @objc func recognition(){call(["command":"recognition"])}
-    @objc func saveAppearance(){let choices:[String:Any]=["palette":palette.titleOfSelectedItem ?? "sanguine","banner":banner.titleOfSelectedItem ?? "plain","badge":badge.titleOfSelectedItem ?? "none","petColor":pet.titleOfSelectedItem ?? "sanguine","accessory":accessory.titleOfSelectedItem ?? "none","animation":animation.titleOfSelectedItem ?? "still","reducedMotion":reduced.state == .on,"hidePet":hide.state == .on,"hideCosmetics":hideCosmetics.state == .on,"publicProfile":publicProfile.state == .on];mutate(["command":"cosmetics-select","choices":choices])}
+    @objc func recognition(){
+        guard let owner=selectedActor else{return}
+        clearRecognitionState();refreshButtons()
+        call(["command":"recognition"]){r in
+            guard self.selectedActor==owner,r["ok"] as? Bool==true,let data=r["data"] as? [String:Any],self.applyRecognition(data) else{
+                self.clearRecognitionState();self.status.stringValue="Saved appearance unavailable; controls held.";self.output.string="No cosmetic or achievement evidence was loaded.";return
+            }
+            self.status.stringValue="Saved appearance and local contribution evidence loaded."
+            self.output.string="Only currently available cosmetic choices are offered. Nothing changes until you explicitly save."
+        }
+    }
+    @objc func saveAchievementVisibility(){
+        guard recognitionLoaded,canShareAchievements else{return}
+        mutate(["command":"recognition-display","enabled":achievementPublic.state == .on])
+    }
+    @objc func saveAppearance(){guard recognitionLoaded else{return};let choices:[String:Any]=["palette":palette.titleOfSelectedItem ?? "sanguine","banner":banner.titleOfSelectedItem ?? "plain","badge":badge.titleOfSelectedItem ?? "none","petColor":pet.titleOfSelectedItem ?? "sanguine","accessory":accessory.titleOfSelectedItem ?? "none","animation":animation.titleOfSelectedItem ?? "still","reducedMotion":reduced.state == .on,"hidePet":hide.state == .on,"hideCosmetics":hideCosmetics.state == .on,"publicProfile":publicProfile.state == .on];mutate(["command":"cosmetics-select","choices":choices])}
+    private func appearanceOptions()->[(String,NSPopUpButton,[String])]{
+        return [("palette",palette,["sanguine","paper","ink"]),("banner",banner,["plain","ribbon","release-star"]),("badge",badge,["none","maker","builder","remixer","keeper","collaborator"]),("petColor",pet,["sanguine","rose","ink","leaf"]),("accessory",accessory,["none","bow","cap","glasses","scarf","friend-pin"]),("animation",animation,["still","blink","celebrate"])]
+    }
+    private func clearRecognitionState(){
+        recognitionLoaded=false;canShareAchievements=false
+        companionPreview.clear();companionPreview.isHidden=true
+        companionDetails.stringValue="Load your saved appearance to see available choices."
+        achievementDetails.stringValue="No evidence loaded."
+        for (_,control,known) in appearanceOptions(){control.removeAllItems();control.addItem(withTitle:known[0]);control.selectItem(at:0)}
+        reduced.state = .on;hide.state = .off;hideCosmetics.state = .off;publicProfile.state = .off;achievementPublic.state = .off
+    }
+    private func clearLivingCompanion(){
+        livingCompanionPreview.clear();livingCompanionPreview.isHidden=true
+        livingCompanionDetails.stringValue="";livingCompanionDetails.isHidden=true
+        livingAchievementDetails.stringValue="";livingAchievementDetails.isHidden=true
+    }
+    private func achievementSummary(_ rows:[[String:Any]],own:Bool)->String{
+        let labels=["first-publish":"First published creation","first-install":"First independently installed creation","first-reviewed-fork":"First reviewed fork","first-retention":"First voluntary retention","first-collaboration":"First collaboration"]
+        var seen=Set<String>(),lines:[String]=[]
+        for row in rows.prefix(5){
+            guard let kind=row["kind"] as? String,let label=labels[kind],seen.insert(kind).inserted,
+                let scope=row["scope"] as? String,scope=="local-synthetic",let corrected=row["corrected"] as? Bool else{continue}
+            // Current graph evidence is local-synthetic; never promote it to live personhood or trust.
+            lines.append(label+" · Local synthetic evidence"+(corrected ? " · Corrected":""))
+        }
+        if lines.isEmpty{return own ? "No achievement evidence yet. All free appearance choices remain available.":"No shared achievement evidence."}
+        return lines.joined(separator:"\n")
+    }
+    private func renderCosmeticPreview(_ c:[String:Any],view:CompanionPetView,details:NSTextField)->Bool{
+        guard c["format"] as? String=="paradise.cosmetics.v1",c["scope"] as? String=="cosmetic-only",
+            let assets=c["assets"] as? [String:Any],let hidden=c["hidden"] as? Bool,let petHidden=c["petHidden"] as? Bool else{return false}
+        let paletteNames=["#191317":"Sanguine","#FFF9F7":"Paper","#101820":"Ink"]
+        let bannerNames=["solid":"Plain","stripe":"Ribbon","stars":"Release star"]
+        let badgeNames=["none":"None","star":"Maker","square":"Builder","fork":"Remixer","leaf":"Keeper","link":"Collaborator"]
+        let petNames=["#8C1D2C":"Sanguine","#C75B79":"Rose","#365F86":"Ink","#398054":"Leaf"]
+        let accessoryNames=["none":"None","bow":"Bow","cap":"Cap","glasses":"Glasses","scarf":"Scarf","link":"Friend pin"]
+        let animationNames=["still":"Still","blink":"Blink","bounce":"Celebrate"]
+        guard let pal=(assets["palette"] as? [String:Any])?["background"] as? String,let paletteName=paletteNames[pal],
+            let ban=(assets["banner"] as? [String:Any])?["pattern"] as? String,let bannerName=bannerNames[ban],
+            let bad=(assets["badge"] as? [String:Any])?["shape"] as? String,let badgeName=badgeNames[bad] else{return false}
+        var lines=["Palette: "+paletteName+" · Banner: "+bannerName+" · Badge: "+badgeName]
+        if hidden{lines.insert("Cosmetics hidden; default appearance shown.",at:0)}
+        view.isHidden=petHidden
+        if petHidden{
+            view.clear();lines.append("Companion hidden by preference.")
+        }else{
+            guard let fill=(assets["petColor"] as? [String:Any])?["fill"] as? String,let petName=petNames[fill],
+                let shape=(assets["accessory"] as? [String:Any])?["shape"] as? String,let accessoryName=accessoryNames[shape],
+                let motion=(assets["animation"] as? [String:Any])?["kind"] as? String,let animationName=animationNames[motion] else{return false}
+            // Appearance-only preview, not a running agent lifecycle. Never animate automatically here.
+            view.setState("idle",cosmetics:["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":"still"]],reducedMotion:true)
+            lines.append("Companion: "+petName+" · Accessory: "+accessoryName+" · Saved animation: "+animationName)
+        }
+        lines.append("Appearance preview only · No AI session or trust status.")
+        details.stringValue=lines.joined(separator:"\n");details.isHidden=false
+        return true
+    }
+    private func applyRecognition(_ data:[String:Any])->Bool{
+        guard let c=data["cosmetics"] as? [String:Any],let selected=c["selected"] as? [String:Any],
+            let available=c["available"] as? [String:Any],let rows=data["achievements"] as? [[String:Any]],rows.count<=5,
+            let display=data["display"] as? Bool else{return false}
+        let boolKeys=["reducedMotion","hidePet","hideCosmetics","publicProfile"]
+        guard boolKeys.allSatisfy({selected[$0] is Bool}) else{return false}
+        for (field,control,known) in appearanceOptions(){
+            guard let ids=available[field] as? [String],!ids.isEmpty,Set(ids).isSubset(of:Set(known)),
+                Set(ids).count==ids.count,ids.contains(known[0]),let choice=selected[field] as? String,known.contains(choice) else{return false}
+            let choices=known.filter{ids.contains($0)}
+            control.removeAllItems();control.addItems(withTitles:choices)
+            control.selectItem(withTitle:choices.contains(choice) ? choice:known[0])
+        }
+        reduced.state=(selected["reducedMotion"] as? Bool)==true ? .on:.off
+        hide.state=(selected["hidePet"] as? Bool)==true ? .on:.off
+        hideCosmetics.state=(selected["hideCosmetics"] as? Bool)==true ? .on:.off
+        publicProfile.state=(selected["publicProfile"] as? Bool)==true ? .on:.off
+        achievementPublic.state=display ? .on:.off;canShareAchievements=display || !rows.isEmpty
+        achievementDetails.stringValue=achievementSummary(rows,own:true)
+        guard renderCosmeticPreview(c,view:companionPreview,details:companionDetails) else{return false}
+        if let held=c["held"] as? [String],!held.isEmpty{companionDetails.stringValue += "\nSome saved selections are held; only available options are shown. Nothing was changed."}
+        recognitionLoaded=true;return true
+    }
+    private func renderLivingCompanion(_ r:[String:Any]){
+        clearLivingCompanion()
+        guard let data=r["data"] as? [String:Any] else{return}
+        if let c=data["cosmetics"] as? [String:Any]{
+            if !renderCosmeticPreview(c,view:livingCompanionPreview,details:livingCompanionDetails){clearLivingCompanion()}
+        }
+        if let rows=data["achievements"] as? [[String:Any]],!rows.isEmpty{
+            livingAchievementDetails.stringValue=achievementSummary(rows,own:false);livingAchievementDetails.isHidden=false
+        }
+    }
     private func livingColor(_ value:String)->NSColor?{
         guard value.count==7,value.first=="#",value==value.uppercased(),value.dropFirst().allSatisfy({$0.isHexDigit}),let n=Int(value.dropFirst(),radix:16) else{return nil}
         return NSColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
@@ -433,6 +553,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         livingWidth.stringValue="4";livingPoints.stringValue="";livingStrokes=[];strokeCount()
     }
     private func clearLivingState(){
+        clearLivingCompanion()
         livingPrevious=nil;livingOrigin=nil;livingPublic=nil;livingAttachedLicense=nil;livingLoaded=false
         defaultLivingEditor();livingTitle.stringValue="";livingOtherActor.stringValue=""
         livingPreview.clear();livingIdentity.stringValue="No local profile selected."
@@ -484,7 +605,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         call(["command":"living-profile"]){r in
             guard r["ok"] as? Bool == true,self.selectedActor==owner else{self.show(r);return}
             self.livingPublic=nil;self.livingPrevious=nil;self.livingOrigin=nil;self.livingAttachedLicense=nil;self.livingLoaded=false
-            self.livingPreview.clear();self.defaultLivingEditor()
+            self.livingPreview.clear();self.clearLivingCompanion();self.defaultLivingEditor()
             if let record=self.profileRecord(r){
                 guard record["actor"] as? String==owner,let id=record["id"] as? String,
                     let design=record["design"] as? [String:Any],self.loadLivingEditor(design),
@@ -494,6 +615,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                 let visibility=record["visibility"] as? String ?? "private"
                 self.livingIdentity.stringValue="Your local key: \(owner) · Saved \(visibility) design"
                 if visibility=="public"{self.livingPublic=record;self.showLivingAvailability(r)}
+                self.renderLivingCompanion(r)
                 self.status.stringValue="Saved design loaded."
             }else{
                 guard r["data"] is NSNull || (r["data"] as? [String:Any])?["profile"] is NSNull else{self.clearLivingState();self.status.stringValue="Profile response unavailable; editor held.";return}
@@ -527,7 +649,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
     @objc func undoLivingStroke(){if !livingStrokes.isEmpty{livingStrokes.removeLast();strokeCount();status.stringValue="Last private editor stroke removed."}}
     @objc func importLivingDraft(){
         guard livingLoaded,let draft=readPublicJSON("Select a declarative design-only JSON draft"),loadLivingEditor(draft) else{status.stringValue="Draft refused: expected bounded design-only JSON. No identity or commands accepted.";return}
-        livingPreview.clear();livingIdentity.stringValue="Imported editable design · Not saved or published"
+        livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Imported editable design · Not saved or published"
         livingPublic=nil;refreshButtons();status.stringValue="Draft loaded into editor. Preview or explicitly save after review."
     }
     private func cancelLiving(_ text:String){call(["command":"cancel"]){_ in self.status.stringValue=text}}
@@ -560,7 +682,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
                 if r["token"] is String{self.cancelLiving("Invalid reviewed design; no changes applied.")}
                 return
             }
-            self.livingPublic=nil;self.livingIdentity.stringValue="Your local key: \(owner) · Exact \(visibility) preview"
+            self.livingPublic=nil;self.clearLivingCompanion();self.livingIdentity.stringValue="Your local key: \(owner) · Exact \(visibility) preview"
             self.output.string=exact
             if !commit{self.cancelLiving("Preview ready. Nothing saved or published.");return}
             let heading=visibility=="public" ? "Publish this public profile?" : "Save this private profile?"
@@ -578,14 +700,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
         let target=livingOtherActor.stringValue
         guard target.count==64,target.allSatisfy({$0.isHexDigit}),target==target.lowercased() else{status.stringValue="Enter the exact 64-character public key fingerprint.";return}
         call(["command":"living-profile","actor":target]){r in
-            self.livingPublic=nil;self.livingPreview.clear()
+            self.livingPublic=nil;self.livingPreview.clear();self.clearLivingCompanion()
             guard r["ok"] as? Bool == true else{self.show(r);return}
             guard let record=self.profileRecord(r),record["actor"] as? String==target,
                 record["visibility"] as? String=="public",let design=record["design"] as? [String:Any],
                 self.livingPreview.setDesign(design) else{self.status.stringValue="No visible public profile for that key.";self.refreshButtons();return}
             self.livingPublic=record;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
             self.status.stringValue="Public design viewed. Your editor is unchanged.";self.output.string="Public design · "+(record["license"] as? String ?? "License unavailable")
-            self.showLivingAvailability(r);self.refreshButtons()
+            self.showLivingAvailability(r);self.renderLivingCompanion(r);self.refreshButtons()
         }
     }
     @objc func remixLiving(){
@@ -596,7 +718,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate{
             confirm("Start an attributed remix?","Source key: \(actor)\nExact version: \(id)\nLicense: \(license). Nothing is saved by starting this editor.") else{return}
         guard loadLivingEditor(design) else{status.stringValue="Source design cannot be edited.";return}
         livingOrigin=["actor":actor,"id":id];livingAttachedLicense=license;livingLicense.selectItem(withTitle:license)
-        livingPublic=nil;livingPreview.clear();livingIdentity.stringValue="Private remix editor · Source \(actor)"
+        livingPublic=nil;livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Private remix editor · Source \(actor)"
         refreshButtons();status.stringValue="Remix staged, with attribution. Review before publishing."
     }
     @objc func seedLiving(){
@@ -671,6 +793,22 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     guard ask(first,["command":"unlock","passphrase":secret,"create":true,"approved":true])?["ok"] as? Bool==true,
         let registration=apply(first,["command":"register","type":"paradise-human"]),registration["ok"] as? Bool==true,
         let identity=registration["data"] as? [String:Any],let actor=identity["selected"] as? String else{return false}
+    // Verify only free choices appear before any earned evidence, then save
+    // a deliberate synthetic appearance preference without changing identity.
+    guard let recognition=ask(first,["command":"recognition"]),recognition["ok"] as? Bool==true,
+        let rd=recognition["data"] as? [String:Any],let cosmetics=rd["cosmetics"] as? [String:Any],
+        let available=cosmetics["available"] as? [String:Any],let badges=available["badge"] as? [String],
+        badges==["none"],(rd["achievements"] as? [[String:Any]])?.isEmpty==true else{return false}
+    let freeChoices:[String:Any]=["palette":"paper","banner":"ribbon","badge":"none","petColor":"rose","accessory":"bow","animation":"still","reducedMotion":true,"hidePet":false,"hideCosmetics":false,"publicProfile":true]
+    guard apply(first,["command":"cosmetics-select","choices":freeChoices])?["ok"] as? Bool==true else{return false}
+    func companionAppearance(_ bridge:LocalSocialBridge)->Bool{
+        guard let response=ask(bridge,["command":"living-profile"]),response["ok"] as? Bool==true,
+            let data=response["data"] as? [String:Any],let cosmetics=data["cosmetics"] as? [String:Any],
+            cosmetics["scope"] as? String=="cosmetic-only",let assets=cosmetics["assets"] as? [String:Any],
+            (assets["petColor"] as? [String:Any])?["fill"] as? String=="#C75B79",
+            (assets["accessory"] as? [String:Any])?["shape"] as? String=="bow" else{return false}
+        return true
+    }
     let design:[String:Any]=["title":"Synthetic living profile","signature":"Approved local smoke","accent":"#8C1D2C","background":"#FAF2F2","layout":"studio","strokes":[["color":"#8C1D2C","width":4,"points":[["x":100,"y":200],["x":900,"y":800]]]],"reducedMotion":true]
     let preview=LivingProfileView(frame:NSRect(x:0,y:0,width:420,height:190))
     let window=NSWindow(contentRect:preview.frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -688,14 +826,14 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         let privateProfile=current(first),privateProfile["visibility"] as? String=="private",let prior=privateProfile["id"] as? String else{return false}
     let publicAction:[String:Any]=["command":"living-profile-save","previous":prior,"visibility":"public","license":"CC-BY-4.0","origin":NSNull(),"design":design]
     guard apply(first,publicAction)?["ok"] as? Bool==true,let published=current(first),published["visibility"] as? String=="public",
-        let publishedID=published["id"] as? String,publishedID != prior,
+        let publishedID=published["id"] as? String,publishedID != prior,companionAppearance(first),
         ask(first,["command":"lock"])?["ok"] as? Bool==true,
         let second=try? LocalSocialBridge(node:args[0],script:args[1],root:args[2],appStoreRoot:args.count==4 ? args[3]:nil) else{return false}
     defer{second.close()}
     guard ask(second,["command":"unlock","passphrase":secret,"create":false,"approved":true])?["ok"] as? Bool==true,
         ask(second,["command":"select","actor":actor,"approved":true])?["ok"] as? Bool==true,
         let restored=current(second),restored["id"] as? String==publishedID,
-        let restoredDesign=restored["design"] as? [String:Any],preview.setDesign(restoredDesign),
+        let restoredDesign=restored["design"] as? [String:Any],preview.setDesign(restoredDesign),companionAppearance(second),
         ask(second,["command":"lock"])?["ok"] as? Bool==true else{return false}
     preview.clear()
     print("PASS: native profile renderer and real signed private/save/publish/reopened vault bridge.")
