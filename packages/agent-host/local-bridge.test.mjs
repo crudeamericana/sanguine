@@ -5,13 +5,14 @@ test("native private-pipe protocol selects existing service, optional provider n
  const send=async m=>{const pending=once(lines,"line");child.stdin.write(JSON.stringify(m)+"\n");return JSON.parse((await pending)[0])};
  const port=server.address().port;
  try{
- assert.equal((await send({kind:"compatible",port,model:"existing:1",approved:true})).ok,false);
- assert.equal((await send({kind:"compatible",port,model:"existing:1",approved:true,serviceControlled:true})).ok,true);
- assert.equal((await send({kind:"prompt",text:"hi",approved:true})).text,"local pipe response");assert.equal(calls,1);
+ assert.equal((await send({kind:"heartbeat",approved:true})).heartbeat.state,"disconnected");
+ assert.equal((await send({kind:"compatible",port,model:"existing:1",approved:true})).heartbeat.state,"failed");
+ const connected=await send({kind:"compatible",port,model:"existing:1",approved:true,serviceControlled:true});assert.equal(connected.ok,true);assert.equal(connected.heartbeat.state,"idle");assert.equal(connected.heartbeat.connected,true);
+ const done=await send({kind:"prompt",text:"hi",approved:true});assert.equal(done.text,"local pipe response");assert.equal(done.heartbeat.state,"done");assert.equal(done.heartbeat.activity,"prompt");assert.ok(done.heartbeat.sequence>connected.heartbeat.sequence);assert.deepEqual(Object.keys(done.heartbeat).sort(),["activity","connected","sequence","state"]);assert.deepEqual((await send({kind:"heartbeat",approved:true})).heartbeat,done.heartbeat);assert.equal(calls,1);
  assert.equal((await send({kind:"cloud",model:"test",approved:true})).ok,true);
  assert.equal((await send({kind:"prompt",text:"never send",approved:true})).ok,false);
  assert.equal((await send({kind:"prompt",text:"never send",approved:true,meteredApproved:true})).ok,false);
- assert.equal((await send({kind:"disconnect",approved:true})).ok,true);assert.equal(calls,1);
+ assert.equal((await send({kind:"disconnect",approved:true})).heartbeat.state,"disconnected");assert.equal(calls,1);
  }finally{const ended=once(child,"exit");child.stdin.end();await ended;lines.close();await new Promise(r=>server.close(r))}
 });
 
@@ -30,9 +31,10 @@ test("hardware, optional provider choices and MCP exact call over real private p
   assert.equal((await send({kind:"mcp-connect",port,protocol:"2026-07-28"})).ok,false);
   assert.equal((await send({kind:"mcp-connect",port,protocol:"2026-07-28",serviceControlled:true})).ok,true);
   assert.match((await send({kind:"mcp-list"})).text,/echo/);
-  const p=await send({kind:"mcp-prepare",name:"echo",args:{text:"synthetic approved call"}});assert.equal(p.ok,true);assert.equal(calls,0);
+  const canceled=await send({kind:"mcp-prepare",name:"echo",args:{text:"cancel me"}});assert.equal(canceled.heartbeat.state,"waiting-approval");assert.equal((await send({kind:"mcp-cancel-review"})).heartbeat.state,"idle");const old=JSON.parse(canceled.details);assert.equal((await send({kind:"mcp-call",ticket:old.ticket,digest:old.digest})).ok,false);assert.equal(calls,0);
+  const p=await send({kind:"mcp-prepare",name:"echo",args:{text:"synthetic approved call"}});assert.equal(p.ok,true);assert.equal(p.heartbeat.state,"waiting-approval");assert.equal(calls,0);
   const d=JSON.parse(p.details);assert.equal((await send({kind:"mcp-call",ticket:d.ticket,digest:"wrong"})).ok,false);assert.equal(calls,0);
-  assert.match((await send({kind:"mcp-call",ticket:d.ticket,digest:d.digest})).text,/synthetic approved call/);assert.equal(calls,1);
+  const result=await send({kind:"mcp-call",ticket:d.ticket,digest:d.digest});assert.match(result.text,/synthetic approved call/);assert.equal(result.heartbeat.state,"done");assert.equal(result.heartbeat.activity,"tool-call");assert.equal(calls,1);
   assert.equal((await send({kind:"mcp-call",ticket:d.ticket,digest:d.digest})).ok,false);
   assert.equal((await send({kind:"mcp-close"})).ok,true);
   assert.equal((await send({kind:"disconnect"})).ok,true);

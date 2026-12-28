@@ -60,3 +60,13 @@ test('living profile ships fixed native renderer and reviewed data-only module w
  assert.match(launcher,/owner\+"\/local-social",route,owner\+"\/app-store"/);
  assert.doesNotMatch(script,/install-blood|blood-cages|blood-wasm|blood-factory/);
 });
+
+test('companion renderer is shared by fixed native entry points; trusted heartbeat module is packaged without external assets',()=>{
+ const script=readFileSync(join(root,'native/macos/prove-beta.sh'),'utf8'),check=readFileSync(join(root,'native/macos/check-swift.sh'),'utf8'),comp=readFileSync(join(root,'native/macos/companion.swift'),'utf8');
+ assert.match(script,/companion\.swift" "\$ROOT\/native\/macos\/companion-pet-view\.swift"/);
+ assert.match(script,/social-local\.swift" "\$ROOT\/native\/macos\/living-profile-view\.swift" "\$ROOT\/native\/macos\/companion-pet-view\.swift"/);
+ assert.match(script,/mcp-local,heartbeat,local-bridge/);assert.match(script,/--companion-pet-self-test/);
+ assert.match(check,/check companion\.swift.*companion-pet-view\.swift/);
+ assert.match(comp,/heartbeatTimer=Timer.scheduledTimer\(withTimeInterval:30,repeats:false/);
+ assert.doesNotMatch(script,/dropet|steam-sdk|blood-cages/);
+});

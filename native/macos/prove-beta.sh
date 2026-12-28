@@ -15,12 +15,13 @@ swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" -o "$RES/bin/social-local"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
 "$RES/bin/social-local" --living-profile-self-test
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 # QA-only proof executables stay outside the installed application.
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" -o "$RES/bin/companion"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/companion"
+"$RES/bin/companion" --companion-pet-self-test
 swiftc -swift-version 5 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
 "$RES/bin/chatgpt-credential" --synthetic-test
 cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
@@ -39,7 +40,7 @@ cp -R "$ROOT/packages/"{app-framework,recall,coding-workspace,global-cleanup,bro
 mkdir -p "$RES/packages/paradise-cli"
 cp "$ROOT/packages/paradise-cli/"{cli,main}.mjs "$RES/packages/paradise-cli/"
 mkdir -p "$RES/packages/agent-host"
-cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
+cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,heartbeat,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
 cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"

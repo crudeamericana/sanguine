@@ -5,20 +5,23 @@ import {providerOptions} from "./providers.mjs";
 import {scanHardware,recommendModels,createModelPullController} from "./hardware.mjs";
 import {createLocalMCP} from "./mcp-local.mjs";
 import {createChatGPTPlanHost,openKeychainPlanStore} from "./chatgpt-plan-host.mjs";
+import {createHeartbeat} from "./heartbeat.mjs";
 import {providerACPOptions} from "./provider-acp.mjs";
 const port=Number(process.argv[2]||11434),host=createConnections("Sample checklist: 3/4 ready");
 let models=[],mode="",secret=null,pull=null,pullReview=null,pullJob=null,mcp=null,mcpReview=null,plan=null,planModel=null,planModels=[];
+const heartbeat=createHeartbeat();let actionKind=null,heartbeatOK=null;
 const helper=process.argv[3],planRoot=process.argv[4];
 async function openPlan(){if(!plan){if(!helper||!planRoot)throw Error("Native protected plan storage unavailable");plan=createChatGPTPlanHost({store:await openKeychainPlanStore({root:planRoot,helper})})}return plan}
-let closing=false;async function shutdown(){if(closing)return;closing=true;host.disconnect();await mcp?.close();pull?.cancel();await plan?.close();await pullJob?.promise}
+let closing=false;async function shutdown(){if(closing)return;closing=true;heartbeat.close();host.disconnect();await mcp?.close();pull?.cancel();await plan?.close();await pullJob?.promise}
 process.on("SIGTERM",()=>{shutdown().then(()=>process.exit(0),()=>process.exit(1))});
-const reply=(ok,text,count=0,details)=>{const line=JSON.stringify({ok,text:String(text).slice(0,12000),count,...(details===undefined?{}:{details})});console.log(Buffer.byteLength(line)<19000?line:JSON.stringify({ok:false,text:"Response exceeds native review limit",count:0}))};
+const reply=(ok,text,count=0,details)=>{const selected=Boolean(mode||mcp),base={ok,text:String(text).slice(0,12000),count,...(details===undefined?{}:{details})};const fits=Buffer.byteLength(JSON.stringify(base))<18700;const pulse=heartbeat.finish(actionKind,ok&&fits&&heartbeatOK!==false,selected);const line=JSON.stringify({...base,heartbeat:pulse});console.log(fits?line:JSON.stringify({ok:false,text:"Response exceeds native review limit",count:0,heartbeat:pulse}))};
 const gb=n=>Number.isSafeInteger(n)?(n/1e9).toFixed(1)+" GB":"unknown";
 for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
  if(Buffer.byteLength(line)>12000)break;
  try{
-  const m=JSON.parse(line);if(m.approved!==true)throw Error("approval required");
-  if(m.kind==="provider-options"){const rows=providerOptions();reply(true,"API-key connections: "+rows.map(x=>x.label).join(", ")+".\nChatGPT plan sign-in: eligible local Plus/Pro users can explicitly authorize their existing allowance using the native plan controls; protected storage must be available.\nClaude linked billing: separate provider review required.\nOpenRouter OAuth: API-key authorization, not a consumer subscription.\nConnect an existing approved local/ACP agent if its provider permits that usage. No tokens or cookies imported.",rows.length,JSON.stringify(rows))}
+  actionKind=null;heartbeatOK=null;const m=JSON.parse(line);if(m.approved!==true)throw Error("approval required");actionKind=m.kind;heartbeat.begin(actionKind,true);
+  if(m.kind==="heartbeat"){reply(true,"Local lifecycle only; no service health probe")}
+  else if(m.kind==="provider-options"){const rows=providerOptions();reply(true,"API-key connections: "+rows.map(x=>x.label).join(", ")+".\nChatGPT plan sign-in: eligible local Plus/Pro users can explicitly authorize their existing allowance using the native plan controls; protected storage must be available.\nClaude linked billing: separate provider review required.\nOpenRouter OAuth: API-key authorization, not a consumer subscription.\nConnect an existing approved local/ACP agent if its provider permits that usage. No tokens or cookies imported.",rows.length,JSON.stringify(rows))}
   else if(m.kind==="provider-agent-options"){const rows=providerACPOptions();reply(true,"Google Antigravity: official installed agy ACP runtime, provider-managed login. Grok Build: official installed grok agent stdio, provider-managed login. Paradise direct preset launch is held until native runtime containment and entitlement verification; connect an existing user-owned private ACP service above. No subscription tokens copied or raw-model proxy.",rows.length,JSON.stringify(rows))}
   else if(m.kind==="plan-status"){
    const p=await openPlan(),v=await p.status();reply(true,"ChatGPT plan: "+v.state, v.accounts.length,JSON.stringify(v))
@@ -27,7 +30,7 @@ for await(const line of readline.createInterface({input:process.stdin,crlfDelay:
   }else if(m.kind==="plan-cancel"){
    plan?.cancel();reply(true,"Local ChatGPT sign-in attempt cancelled")
   }else if(m.kind==="plan-select"){
-   const p=await openPlan();await p.select({accountId:m.accountId,approved:true});planModel=null;planModels=[];reply(true,"Account selected; load eligible models next")
+   const p=await openPlan();await p.select({accountId:m.accountId,approved:true});planModel=null;planModels=[];if(mode==='plan')mode='';reply(true,"Account selected; load eligible models next")
   }else if(m.kind==="plan-models"){
    const p=await openPlan();planModels=(await p.discover({approved:true})).slice(0,80);reply(true,"Choose an eligible model",planModels.length,JSON.stringify(planModels))
   }else if(m.kind==="plan-model-select"){
@@ -70,7 +73,8 @@ for await(const line of readline.createInterface({input:process.stdin,crlfDelay:
    if(!mcp)throw Error("MCP disconnected");mcpReview=null;mcpReview=await mcp.prepare({name:m.name,args:m.args,approved:true});const exact=JSON.stringify(mcpReview);if(Buffer.byteLength(exact)>12000){mcpReview=null;throw Error("tool review exceeds limit")}reply(true,"Exact local tool review ready",1,exact)
   }else if(m.kind==="mcp-call"){
    if(!mcp||!mcpReview||m.ticket!==mcpReview.ticket||m.digest!==mcpReview.digest)throw Error("exact MCP review required");
-   mcpReview=null;const r=await mcp.call({ticket:m.ticket,digest:m.digest,approved:true});reply(true,"Untrusted local tool result (not sent to AI):\n"+JSON.stringify(r).slice(0,11000),0)
+   mcpReview=null;const r=await mcp.call({ticket:m.ticket,digest:m.digest,approved:true});heartbeatOK=r.isError!==true;reply(true,"Untrusted local tool result (not sent to AI):\n"+JSON.stringify(r).slice(0,11000),0)
+  }else if(m.kind==="mcp-cancel-review"){mcpReview=null;reply(true,"Tool review cancelled; no tool called")
   }else if(m.kind==="mcp-close"){
    await mcp?.close();mcp=null;mcpReview=null;reply(true,"Local MCP disconnected")
   }else if(m.kind==="prompt"){
