@@ -12,7 +12,7 @@ func canonicalPath(_ path:String)->String? {
 struct InstalledTool:Decodable {let id:String;let version:String}
 struct StarterSection:Decodable {let key:String;let label:String;let example:String}
 struct StarterTemplate:Decodable {let id:String;let title:String;let description:String;let sections:[StarterSection]}
-struct StarterForm:Equatable {let templateId:String;let id:String;let title:String;let license:String;let values:[String:String]}
+struct StarterForm:Equatable {let templateId:String;let id:String;let version:String;let title:String;let license:String;let values:[String:String]}
 struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
@@ -107,7 +107,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var tabOutput:[Int:String]=[:],tabStatus:[Int:String]=[:]
     var visibleTab=0
     let search=NSTextField(),forkID=NSTextField(),forkTitle=NSTextField()
-    let appearances=NSPopUpButton(),templates=NSPopUpButton(),templateID=NSTextField(),templateTitle=NSTextField()
+    let appearances=NSPopUpButton(),templates=NSPopUpButton(),templateID=NSTextField(),templateTitle=NSTextField(),templateVersion=NSTextField()
     let applyTheme=NSButton(title:"Save appearance",target:nil,action:nil)
     let readTheme=NSButton(title:"Read saved theme",target:nil,action:nil)
     let themePreview=NSTextField(labelWithString:"Sanguine #8C1D2C")
@@ -176,7 +176,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         licenseChoice.addItems(withTitles:["Private · Unlicensed","MIT · I grant this license"])
         licenseChoice.target=self;licenseChoice.action=#selector(templateEdited)
         templates.target=self;templates.action=#selector(selectTemplate)
-        templateID.delegate=self;templateTitle.delegate=self
+        templateID.delegate=self;templateTitle.delegate=self;templateVersion.delegate=self
+        templateVersion.placeholderString="1.0.0";templateVersion.toolTip="Version · use a new version when updating a tool";templateVersion.widthAnchor.constraint(greaterThanOrEqualToConstant:90).isActive=true;templateVersion.setAccessibilityLabel("Template version")
         templateDescription.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true
         templateSections.orientation = .vertical;templateSections.alignment = .leading;templateSections.spacing=6
         themePreview.setContentHuggingPriority(.required,for:.horizontal)
@@ -214,10 +215,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tab("Browser",[heading("Browse safely"),note("The built-in offline preview requires no installed browser, website, account or network access."),
             line([nativePreview]),heading("Optional browser runtime"),note("Check whether the reviewed runtime is available. It uses a fresh isolated profile and cannot launch without exact approval."),
             line([browser,read,details,stop])])
-        tab("Appearance & starters",[heading("Make Paradise yours"),note("Preview the appearance, then save it for the next canvas opening."),
+        tab("Appearance & starters",[heading("Make Paradise yours"),note("Preview the appearance, then save it to refresh any open canvas."),
             line([appearances,themePreview,applyTheme,readTheme]),themeState,
             heading("Starter tools"),note("Choose a template and edit its three literal sections. Installation stays local; no code runs."),
-            line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,licenseChoice]),templateSections,
+            line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,
             line([draftTemplate,installTemplate,externalDraft])])
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
@@ -255,7 +256,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         reviewRoom.isEnabled = !busy && !roomRunning;startRoom.isEnabled = !busy && displayed(roomReview) && !roomRunning;roomHealth.isEnabled = !busy && roomRunning;stopRoom.isEnabled=roomHealth.isEnabled;openRoom.isEnabled = !busy && roomRunning && roomURL != nil
         appearances.isEnabled = !busy;applyTheme.isEnabled = !busy;readTheme.isEnabled = !busy
         listTemplates.isEnabled = !busy;templates.isEnabled = !busy && templates.numberOfItems>0
-        templateID.isEnabled = !busy && templates.numberOfItems>0;templateTitle.isEnabled=templateID.isEnabled;licenseChoice.isEnabled=templateID.isEnabled
+        templateID.isEnabled = !busy && templates.numberOfItems>0;templateTitle.isEnabled=templateID.isEnabled;templateVersion.isEnabled=templateID.isEnabled;licenseChoice.isEnabled=templateID.isEnabled
         for field in sectionFields.values{field.isEnabled=templateID.isEnabled}
         externalDraft.isEnabled = !busy;draftTemplate.isEnabled = !busy && starterForm() != nil
         installTemplate.isEnabled = !busy && displayed(templateReview) && reviewedForm != nil && reviewedForm==starterForm()
@@ -358,7 +359,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func saveTheme(){
         let value=appearances.indexOfSelectedItem==1 ? "light":"dark"
         request(["kind":"theme-apply","appearance":value]){r in
-            if r.ok,r.appearance==value{self.themeState.stringValue="Saved appearance: "+value+" · reopen canvas to apply"}
+            if r.ok,r.appearance==value{self.themeState.stringValue="Saved appearance: "+value+" · canvas refresh requested"}
             self.output.string=r.text
         }
     }
@@ -378,7 +379,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard let item=templates.selectedItem?.representedObject as? StarterTemplate else{templateDescription.stringValue="Load the built-in templates to begin.";refresh();return}
         templateDescription.stringValue=item.description
         templateID.stringValue=item.id+"-"+String(UUID().uuidString.lowercased().prefix(8))
-        templateTitle.stringValue=item.title;licenseChoice.selectItem(at:0)
+        templateTitle.stringValue=item.title;templateVersion.stringValue="1.0.0";licenseChoice.selectItem(at:0)
         for section in item.sections{
             let label=NSTextField(labelWithString:section.label+":");label.widthAnchor.constraint(equalToConstant:125).isActive=true
             let field=NSTextField(string:section.example);field.delegate=self;field.toolTip="Literal text · up to 300 UTF-8 bytes"
@@ -391,6 +392,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func starterForm()->StarterForm?{
         guard let item=templates.selectedItem?.representedObject as? StarterTemplate,
               templateID.stringValue.range(of:"^[a-z][a-z0-9-]{1,63}$",options:.regularExpression) != nil,
+              templateVersion.stringValue.range(of:"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",options:.regularExpression) != nil,
               !templateTitle.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               templateTitle.stringValue.utf8.count<=128 else{return nil}
         var values:[String:String]=[:]
@@ -400,11 +402,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.utf8.count<=300 else{return nil}
             values[section.key]=text
         }
-        return StarterForm(templateId:item.id,id:templateID.stringValue,title:templateTitle.stringValue,license:licenseChoice.indexOfSelectedItem==1 ? "MIT":"UNLICENSED",values:values)
+        return StarterForm(templateId:item.id,id:templateID.stringValue,version:templateVersion.stringValue,title:templateTitle.stringValue,license:licenseChoice.indexOfSelectedItem==1 ? "MIT":"UNLICENSED",values:values)
     }
     @objc func templateEdited(){
         templateReview=nil;reviewedForm=nil
-        status.stringValue=starterForm()==nil ? "Use a lowercase app ID, a title and 1–300 UTF-8 bytes per section." : "Ready to review updated starter."
+        status.stringValue=starterForm()==nil ? "Use a lowercase app ID, a version like 1.0.0, a title and 1–300 UTF-8 bytes per section." : "Ready to review updated starter."
         refresh()
     }
     func controlTextDidChange(_ notification:Notification){templateEdited()}
@@ -412,7 +414,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func reviewTemplate(){
         guard let form=starterForm() else{return}
         templateReview=nil;reviewedForm=nil
-        request(["kind":"template-draft","templateId":form.templateId,"id":form.id,"title":form.title,"license":form.license,"values":form.values]){r in
+        request(["kind":"template-draft","templateId":form.templateId,"id":form.id,"version":form.version,"title":form.title,"license":form.license,"values":form.values]){r in
             if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.templateReview=r;self.reviewedForm=form};self.output.string=r.text
         }
     }
@@ -423,7 +425,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func approveTemplate(){
         guard let form=reviewedForm,form==starterForm(),displayed(templateReview) else{return}
-        if confirm("Install this exact local starter?","Review the "+form.license+" license label, manifest and literal content in Action details. No resources or executable code are granted."){confirmedTemplateInstall()}
+        if confirm("Install this exact local starter?","Review version "+form.version+", the "+form.license+" license label, manifest and literal content in Action details. No resources or executable code are granted."){confirmedTemplateInstall()}
     }
     @objc func openNativePreview(){if webPreview==nil{webPreview=LocalWebPreview()};webPreview?.show()}
     @objc func startBrowser(){request(["kind":"browser-status"]){r in
@@ -475,8 +477,8 @@ if smoke {
     panel.output.string=inspectedText;panel.refresh()
     guard panel.install.isEnabled else{exit(27)}
     panel.confirmedInstall();guard wait({!panel.busy}),panel.output.string.contains("Synthetic approved widget"),panel.project.isEnabled else{print("FAIL synthetic publication install: "+(panel.last?.text ?? "response missing"));exit(7)}
-    panel.project.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Reopen workspace") else{exit(13)}
-    panel.request(["kind":"publication-clear-projection"]){r in panel.output.string=r.text};guard wait({!panel.busy}),panel.output.string.contains("cleared") else{exit(14)}
+    panel.project.performClick(nil);guard wait({!panel.busy}),panel.output.string.contains("Canvas refresh") else{exit(13)}
+    panel.request(["kind":"publication-clear-projection"]){r in panel.output.string=r.text};guard wait({!panel.busy}),panel.output.string.contains("cleared"),panel.output.string.contains("Canvas refresh") else{exit(14)}
     panel.tabs.selectTabViewItem(at:1)
     panel.mediaPath(a[7]);guard wait({panel.hasVideo && !panel.busy}),panel.remove.isEnabled else{print("FAIL synthetic media import: "+panel.status.stringValue+" "+(panel.last?.ok==false ? (panel.last?.text ?? "") : ""));exit(8)}
     guard wait({panel.player.player?.currentItem?.status == .readyToPlay}) else{print("FAIL synthetic AVPlayer: "+(panel.player.player?.currentItem?.error?.localizedDescription ?? "not ready"));exit(9)}
@@ -491,14 +493,19 @@ if smoke {
     panel.webPreview?.stop();guard panel.webPreview?.window.isVisible==false else{exit(17)}
     print("PASS: actual nonpersistent native WebKit local preview, typed details and close; external URL policy denies.")
     panel.tabs.selectTabViewItem(at:3)
-    panel.appearances.selectItem(at:1);panel.applyTheme.performClick(nil);guard wait({!panel.busy}),panel.last?.appearance=="light" else{exit(18)}
+    panel.appearances.selectItem(at:1);panel.applyTheme.performClick(nil);guard wait({!panel.busy}),panel.last?.appearance=="light",panel.output.string.contains("Canvas refresh") else{exit(18)}
     panel.listTemplates.performClick(nil);guard wait({!panel.busy}),panel.templates.numberOfItems>=5 else{exit(19)}
     panel.templateID.stringValue="native-starter";panel.templateTitle.stringValue="Native starter";panel.draftTemplate.performClick(nil);guard wait({!panel.busy}),panel.installTemplate.isEnabled else{exit(20)}
     guard let first=panel.sectionFields.values.first else{exit(28)}
     first.stringValue="Changed section";panel.refresh()
     guard !panel.installTemplate.isEnabled else{exit(29)}
     panel.confirmedTemplateInstall();guard !panel.busy else{exit(30)}
+    panel.templateVersion.stringValue="01.0.0";panel.refresh();guard !panel.draftTemplate.isEnabled else{exit(32)}
+    panel.templateVersion.stringValue="1.1.0";panel.refresh()
     panel.draftTemplate.performClick(nil);guard wait({!panel.busy}),panel.installTemplate.isEnabled,panel.output.string.contains("Changed section") else{exit(31)}
+    panel.templateVersion.stringValue="1.2.0";panel.refresh();guard !panel.installTemplate.isEnabled else{exit(33)}
+    panel.confirmedTemplateInstall();guard !panel.busy else{exit(34)}
+    panel.draftTemplate.performClick(nil);guard wait({!panel.busy}),panel.installTemplate.isEnabled,panel.output.string.contains("1.2.0") else{exit(35)}
     panel.confirmedTemplateInstall();guard wait({!panel.busy}),panel.last?.installedId=="native-starter" else{exit(21)}
     print("PASS: actual native appearance selection and exact reviewed starter template installation.")
     bridge.close();bridge.child.waitUntilExit()

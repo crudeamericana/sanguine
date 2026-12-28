@@ -42,7 +42,7 @@ test("integrated native-host protocol: catalog, reviewed publication, owned medi
  assert.equal(inspectPackage(savedDraft.draft.bytes).widget.blocks[0].text,"Changed synthetic widget");
  assert.equal(new AppStore(appStoreRoot).render("local-widget",new Map()).blocks[0].text,"Synthetic approved widget");
  await assert.rejects(run({kind:"publication-project",id:"missing"}),/approved/);
- assert.match((await run({kind:"publication-project",id:"local-widget"})).text,/Reopen workspace/);
+ assert.match((await run({kind:"publication-project",id:"local-widget"})).text,/Canvas refresh/);
  assert.equal(await readFile(join(workspaceRoot,"selected-widget.txt"),"utf8"),"Local widget\nSynthetic approved widget");assert.equal(await readFile(sample,"utf8"),"Original sample");
  await run({kind:"publication-clear-projection"});await assert.rejects(readFile(join(workspaceRoot,"selected-widget.txt")));assert.equal(await readFile(sample,"utf8"),"Original sample");
  assert.equal((await run({kind:"theme-status"})).appearance,"dark");

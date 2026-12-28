@@ -80,6 +80,15 @@ export class AppStore {
   });
  }
  uninstall(id){appId(id);this.#update(s=>{const i=s.apps.findIndex(x=>x.id===id);check(i>=0,'unknown app');s.apps.splice(i,1);});}
+ projection(id){
+  // Read one validated immutable active version; no resource grants or executable content.
+  appId(id);const a=this.#read().apps.find(x=>x.id===id);check(a&&a.enabled,'approved installed declaration required');
+  const r=a.versions[a.active],p=approvedPackage(inspectPackage(r.bytes),r.approval);
+  check(p.resources.length===0&&p.widget.blocks.every(b=>b.type==='text'),'only zero-grant literal widgets can refresh the canvas');
+  const view=renderWidget(p,new Map()),text=view.title+'\n'+view.blocks.map(b=>b.text).join('\n');
+  check(text.trim()&&Buffer.byteLength(text)<=1024,'selected projection exceeds canvas bound');
+  return Object.freeze({id,version:p.manifest.version,digest:p.digest,text});
+ }
  render(id,context){
   appId(id);const a=this.#read().apps.find(x=>x.id===id);check(a&&a.enabled,'app unavailable or disabled');
   const r=a.versions[a.active],p=approvedPackage(inspectPackage(r.bytes),r.approval);

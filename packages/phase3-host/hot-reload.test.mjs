@@ -1,0 +1,33 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";import {join} from "node:path";
+import {createWorkspaceHost} from "./host.mjs";
+import {makePackage,inspectPackage} from "../app-framework/protocol.mjs";
+import {AppStore} from "../app-framework/store.mjs";
+
+test("exact reviewed version replaces only live projection; rollback and failures retain last good",async t=>{
+ const root=await mkdtemp(join(tmpdir(),"paradise-live-"));
+ const workspaceRoot=join(root,"canvas"),appStoreRoot=join(root,"store");
+ const host=await createWorkspaceHost(join(root,"host"),{workspaceRoot,appStoreRoot});t.after(async()=>{await host.close();await rm(root,{recursive:true,force:true})});
+ const run=m=>host.perform({...m,approved:true}), file=join(workspaceRoot,"selected-widget.txt"), layout=join(workspaceRoot,"layout.txt");
+ const original="sanguine-layout-v1:11\n";await writeFile(layout,original,{mode:0o600});
+ const store=new AppStore(appStoreRoot);
+ const draft=async(version,value)=>run({kind:"template-draft",templateId:"daily-planner",id:"live-starter",title:"Live starter",version,license:"UNLICENSED",values:{priorities:value}});
+ const install=async d=>run({kind:"template-install",reviewTicket:d.reviewTicket,reviewDigest:d.reviewDigest,licenseReviewed:true});
+ const project=()=>run({kind:"publication-project",id:"live-starter"});
+ const d1=await draft("1.0.0","Before");assert.match(d1.text,/1\.0\.0/);await install(d1);
+ const p1=await project();assert.equal(p1.selectedDigest,d1.reviewDigest);assert.equal(p1.selectedVersion,"1.0.0");
+ const before=await readFile(file,"utf8");assert.match(before,/Before/);
+ let d2=await draft("1.1.0","After");await assert.rejects(install(d1),/review/);assert.equal(await readFile(file,"utf8"),before);
+ d2=await draft("1.1.0","After");await install(d2);assert.equal(await readFile(file,"utf8"),before);
+ const p2=await project();assert.equal(p2.selectedDigest,d2.reviewDigest);assert.equal(p2.selectedVersion,"1.1.0");const after=await readFile(file,"utf8");assert.match(after,/After/);
+ await assert.rejects(run({kind:"publication-project",id:"unknown"}),/approved/);assert.equal(await readFile(file,"utf8"),after);
+ const grant=makePackage({id:"grant-widget",version:"1.0.0",title:"Grant",license:"MIT",blocks:[{type:"text",text:"held"}],resources:["workspace-summary"]});
+ const g=inspectPackage(grant);store.install(grant,{digest:g.digest,resources:g.resources});
+ await assert.rejects(run({kind:"publication-project",id:"grant-widget"}),/zero-grant/);assert.equal(await readFile(file,"utf8"),after);
+ const big=makePackage({id:"large-widget",version:"1.0.0",title:"Large",license:"MIT",blocks:[{type:"text",text:"a".repeat(1024)}]});const b=inspectPackage(big);store.install(big,{digest:b.digest,resources:[]});
+ await assert.rejects(run({kind:"publication-project",id:"large-widget"}),/canvas bound/);assert.equal(await readFile(file,"utf8"),after);
+ store.rollback("live-starter","1.0.0",{digest:d1.reviewDigest,resources:[]});assert.equal((await project()).selectedDigest,d1.reviewDigest);assert.equal(await readFile(file,"utf8"),before);
+ await run({kind:"publication-clear-projection"});await assert.rejects(readFile(file),{code:"ENOENT"});
+ assert.equal(await readFile(layout,"utf8"),original);
+});

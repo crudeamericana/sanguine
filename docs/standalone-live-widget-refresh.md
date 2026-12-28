@@ -1,0 +1,14 @@
+# Live approved widget refresh (standalone product, before internal QA)
+
+Paradise keeps the trusted store, credentials, networking and agents separate from the Blood canvas. An approved literal widget can change while the canvas stays open. This is not arbitrary native code or compiled Blood source hot swapping.
+
+- Create or revise a private template using its app ID and a new immutable semantic version; alternatively import an exact reviewed external agent declaration. Review the exact manifest, license and literal preview, then install explicitly. Installation alone does not modify the running canvas.
+- Choose **Show on canvas** for a reviewed installed app. The host reads one immutable approved version from the store, rejects resource grants and nonliteral blocks, verifies the bounded text and writes an atomic replacement. The reply identifies exact app ID, version and manifest digest. No code execution or new authorizations.
+- In the Blood canvas choose **Enable live refresh** for a one-second timer, **Pause live refresh** to stop, or **Refresh now** for an immediate read. This preserves panel order and sizing; invalid or unavailable projection contents leave the last valid view in place. Explicitly clearing the selected projection restores the approved sample / default.
+- Existing exact store rollback restores a previously approved version; choose it for the canvas again. A malformed/oversized/unapproved candidate never replaces the visible good projection. The file and store are owner-local, not a security boundary against a hostile process already running as the same OS user.
+
+**Portable verification:** Node 24.24: 7 design/template assertions and 8 immutable store/renderer assertions plus one real temporary filesystem end-to-end hot refresh host regression (16/16). The regression verifies exact v1.0→v1.1 approval, no implicit activation, stale approval denial, zero-grant and size rejection preserving previous content, exact rollback, clear and unchanged layout bytes. It does not execute a Blood UI.
+
+**Native acceptance (pending):** pinned Blood 0.0.23 and macOS AppKit compile, actual timer cadence/stop/re-enable, same process/window while approved content/theme changes, layout preserved, failed/truncated candidate keeps last good, clear restore, exact new version and rollback; measure CPU/memory idle and update latency, verify absence of executable payload in projection. No new dependency, model download, CI job or public deployment. Full shell source edits require a separately reviewed compile and UI-only replacement strategy, not native dynamic injection.
+
+Order: live widget update in standalone product completion; Sanguine Terminal/Paradise CLI next; actual integrated Mac QA and installer after those, beta with owner/peers after product is ready.

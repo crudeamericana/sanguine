@@ -53,16 +53,16 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
     case "theme-status":{const theme=resolveTheme({appearance:await themeAppearance(),accent:"#8C1D2C"});return {...result("Current appearance: "+theme.appearance+" · Sanguine "+theme.colors.accent),appearance:theme.appearance}}
     case "theme-apply":{
      if(!["dark","light"].includes(m.appearance))throw Error("unsupported native canvas appearance");
-     const theme=await applyTheme(m.appearance);return {...result("Saved "+theme.appearance+" Sanguine theme. Reopen workspace to apply appearance; permissions unchanged."),appearance:theme.appearance}
+     const theme=await applyTheme(m.appearance);return {...result("Saved "+theme.appearance+" Sanguine theme. Canvas refresh applies appearance; permissions unchanged."),appearance:theme.appearance}
     }
     case "template-list":return {...result("Choose a local starter template. No code runs."),templates:listTemplates().map(x=>({id:x.id,title:x.title,description:x.description,sections:x.sections.map(s=>({key:s.key,label:s.label,example:s.example}))}))}
     case "template-draft":{
      templatePending=undefined;
-     const bytes=createTemplatePackage(m.templateId,{id:m.id,version:"1.0.0",license:m.license,...(m.title===undefined?{}:{title:m.title}),...(m.values===undefined?{}:{values:m.values})}),p=inspectPackage(bytes);
+     const bytes=createTemplatePackage(m.templateId,{id:m.id,version:m.version??"1.0.0",license:m.license,...(m.title===undefined?{}:{title:m.title}),...(m.values===undefined?{}:{values:m.values})}),p=inspectPackage(bytes);
      if(p.resources.length)throw Error("template must not request resources");
      const ticket=randomBytes(16).toString("hex");
      templatePending={bytes,p,ticket,expires:Date.now()+120000};
-     return {...result("Local starter draft: "+p.manifest.title+"\nLicense: "+p.manifest.license+"\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
+     return {...result("Local starter draft: "+p.manifest.title+" · "+p.manifest.version+"\nLicense: "+p.manifest.license+"\nExact manifest: "+p.digest+"\nPermissions: none\n"+p.widget.blocks.map(x=>x.text).join("\n")),reviewTicket:ticket,reviewDigest:p.digest};
     }
     case "agent-draft-inspect":{
      templatePending=undefined;
@@ -134,18 +134,19 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
     }
     case "publication-list":{const items=store.list().filter(x=>x.enabled).map(x=>({id:x.id,version:x.version}));return {...result(items.length?"Installed local declarations":"No installed declaration",items.length),items}}
     case "publication-project":{
-     if(!projection||typeof m.id!=="string"||!store.list().some(x=>x.id===m.id&&x.enabled))throw Error("approved installed declaration required");
-     const view=store.render(m.id,new Map());
-     if(view.blocks.some(b=>b.type!=="text"))throw Error("only literal approved widget projection supported");
-     const text=view.title+"\n"+view.blocks.map(b=>b.text).join("\n");
-     if(!text.trim()||Buffer.byteLength(text)>1024)throw Error("selected projection exceeds canvas bound");
+     if(!projection||typeof m.id!=="string")throw Error("approved installed declaration required");
+     const selected=store.projection(m.id);
      await existingProjection();const temp=join(workspace,".projection-"+randomBytes(12).toString("hex"));
-     try{await writeFile(temp,text,{flag:"wx",mode:0o600});await rename(temp,projection)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}
-     return result("Selected approved widget for canvas. Reopen workspace to view it.")
+     try{
+      const file=await open(temp,"wx",0o600);try{await file.writeFile(selected.text);await file.sync()}finally{await file.close()}
+      // Only the previously validated literal snapshot reaches the running canvas.
+      await rename(temp,projection);
+     }finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+     return {...result("Selected "+selected.id+" · "+selected.version+" for Canvas refresh. Enable live refresh or choose Refresh now in the canvas."),selectedId:selected.id,selectedVersion:selected.version,selectedDigest:selected.digest}
     }
     case "publication-clear-projection":{
      if(await existingProjection())await unlink(projection);
-     return result("Selected widget cleared. Reopen workspace to restore original sample.")
+     return result("Selected widget cleared. Canvas refresh restores the original sample.")
     }
     case "room-status":{
      if(!room)return result("Optional reviewed local room runtime is not installed. No network started.",0);
