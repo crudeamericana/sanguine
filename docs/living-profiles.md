@@ -1,0 +1,19 @@
+# Living Profiles v1 — private-first art and expression
+
+Baseline: accepted standalone source dd1592e, native run 52218033140 (235,284,906-byte temporary DMG). New development isolated on standalone-living-profiles, prior verified source preserved.
+
+## User flow
+
+Community → Profile & appearance → select local identity. A profile is a small, personal, dynamic design. Choose one of three layouts, title, ASCII signature, two colors, and bounded drawing strokes (preset flourish or entered normalized points; freehand input can follow). Preview a local design or imported agent-generated JSON; edit before approval. Private save is distinct from intentional public profile publication; a publish action signs the exact current revision and license, not a feed post or code install. Other locally registered identities can view current public profiles, use an explicitly licensed public design as a credited remix, or choose to retain a selected signed version with expiry and stop. No existing peers or provider accounts required. Profile edits do not change key ownership, assurance, permissions, agent identity or earned achievements.
+
+## Contract
+
+- Strict exact schema: title 80 ASCII bytes, signature 160 printable ASCII bytes, upper-case RGB, classic/studio/compact layouts; at most 16 strokes, 64 points per stroke / 256 total; integer 0–1000 geometry, width 1–24; reduced-motion flag. No arbitrary code, remote URLs, fonts, injected HTML, resource authority, executable widgets or new dependencies. Existing cosmetic/pet preferences remain separate.
+- Versioned `profile.living` signed using existing local Ed25519 vault and encrypted private graph. Exact prior revision, signature, current active identity/scope, one-use review and exact digest required. No unreviewed mutation. Feed block/visibility checks apply. Public license (CC0 or CC BY) and immutable author/version origin on remix; source reviewed current public record only, no private historical bytes. Old public release licenses remain attached; no claim of retroactive copyright revocation.
+- Retention reuses existing local encrypted collaboration/seed byte accounting: current public exact signed envelope and SHA-256, explicit rights and expiry, bounded storage, stop (even after blocking the author), prune on withdrawal/supersession. No public sharing, peer availability claim, automatic seeding or new network listener. Local public visibility does not itself upload.
+- Native fixed AppKit renderer depicts literal text and vector strokes; high-contrast foreground and accessible static fallback. 32 steps of 50ms maximum 1.6s, no endless loop; no timer when hidden, occluded, system/user reduced-motion, or absent window. No third-party code or WASM used. BoB Blood Wasm remains optional future research; this source is dependency-free.
+- Measured maximum-geometry synthetic signed fixture (16 × 16 points, 80 title/160 signature chars) 6,626 bytes canonical envelope; this is not a whole-app size measurement.
+
+## Acceptance
+
+Actual Node 24.24 full social suite 121/121 before focused final privacy and packaging assertions, then final 15/15 focused data/host/native-pipe/package-policy tests passed, including the last privacy and packaging assertions. Bash syntax and git diff --check passed. Actual signed private/public consent, stale/forgery, private viewer separation, explicit licensed remix, exact signed retained bytes, encrypted restart, block/stop, withdrawal pruning, real native bridge stdio save/reopen. No external account, public federation, or generated fixture identity in production. Native editor, fixed renderer and installed bridge smoke are staged (actual visible renderer window, stroke fixture and distinct child reopen; not button automation); actual Apple Silicon execution pending. No public artifact or release. New feature internal beta not yet accepted.

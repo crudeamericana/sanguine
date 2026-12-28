@@ -1,0 +1,226 @@
+import AppKit
+import Foundation
+import CoreFoundation
+
+// A local, data-only preview. It has no file, URL, script, HTML, font or process API.
+// Identity and approval stay in the trusted caller; this view only depicts a validated design.
+private struct LivingProfilePoint {
+    let x:Int, y:Int
+}
+private struct LivingProfileStroke {
+    let color:NSColor, width:Int, points:[LivingProfilePoint]
+}
+private struct LivingProfileDesign {
+    let title:String, signature:String, layout:String
+    let accent:NSColor, background:NSColor, reducedMotion:Bool
+    let strokes:[LivingProfileStroke]
+    var pointCount:Int{strokes.reduce(0){$0+$1.points.count}}
+    static func literal(_ value:Any?,limit:Int)->String?{
+        guard let s=value as? String,s.utf8.count<=limit,s.utf8.allSatisfy({$0>=32 && $0<=126}) else{return nil}
+        return s
+    }
+    static func integer(_ value:Any?,range:ClosedRange<Int>)->Int?{
+        guard let n=value as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),
+              n.doubleValue.isFinite,n.doubleValue.rounded()==n.doubleValue,
+              n.doubleValue>=Double(range.lowerBound),n.doubleValue<=Double(range.upperBound) else{return nil}
+        return n.intValue
+    }
+    static func color(_ value:Any?)->NSColor?{
+        guard let s=value as? String,s.utf8.count==7,s.first=="#",
+              s.utf8.dropFirst().allSatisfy({($0>=48 && $0<=57)||($0>=65 && $0<=70)}),
+              let n=UInt32(s.dropFirst(),radix:16) else{return nil}
+        return NSColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
+    }
+    init?(_ value:[String:Any]){
+        guard Set(value.keys)==Set(["title","accent","background","signature","layout","strokes","reducedMotion"]),
+              let title=Self.literal(value["title"],limit:80),!title.trimmingCharacters(in:.whitespaces).isEmpty,
+              let signature=Self.literal(value["signature"],limit:160),
+              let layout=value["layout"] as? String,["classic","studio","compact"].contains(layout),
+              let accent=Self.color(value["accent"]),let background=Self.color(value["background"]),
+              let motion=value["reducedMotion"] as? NSNumber,CFGetTypeID(motion)==CFBooleanGetTypeID(),
+              let rows=value["strokes"] as? [[String:Any]],rows.count<=16 else{return nil}
+        var strokes:[LivingProfileStroke]=[], total=0
+        for row in rows{
+            guard Set(row.keys)==Set(["color","width","points"]),let color=Self.color(row["color"]),
+                  let width=Self.integer(row["width"],range:1...24),
+                  let points=row["points"] as? [[String:Any]],!points.isEmpty,points.count<=64 else{return nil}
+            total += points.count
+            guard total<=256 else{return nil}
+            var validated:[LivingProfilePoint]=[]
+            for point in points{
+                guard Set(point.keys)==Set(["x","y"]),
+                      let x=Self.integer(point["x"],range:0...1000),let y=Self.integer(point["y"],range:0...1000) else{return nil}
+                validated.append(LivingProfilePoint(x:x,y:y))
+            }
+            strokes.append(LivingProfileStroke(color:color,width:width,points:validated))
+        }
+        self.title=title;self.signature=signature;self.layout=layout;self.accent=accent;self.background=background
+        self.reducedMotion=motion.boolValue;self.strokes=strokes
+    }
+}
+
+final class LivingProfileView:NSView {
+    private var design:LivingProfileDesign?
+    private var timer:Timer?
+    private var observers:[NSObjectProtocol]=[]
+    private var motionObserver:NSObjectProtocol?
+    private var frameIndex=0
+    private static let frameLimit=32 // Maximum 1.6 seconds, no unbounded looping.
+    override var isFlipped:Bool{true}
+    override var intrinsicContentSize:NSSize{NSSize(width:300,height:170)}
+    override init(frame:NSRect){
+        super.init(frame:frame)
+        configure()
+    }
+    required init?(coder:NSCoder){
+        super.init(coder:coder)
+        configure()
+    }
+    private func configure(){
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Living profile preview")
+        setAccessibilityValue("No selected design")
+        motionObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil,queue:.main){[weak self] _ in
+            self?.refreshMotion()
+        }
+    }
+    deinit{
+        timer?.invalidate()
+        for observer in observers{NotificationCenter.default.removeObserver(observer)}
+        if let observer=motionObserver{NSWorkspace.shared.notificationCenter.removeObserver(observer)}
+    }
+    @discardableResult func setDesign(_ value:[String:Any])->Bool{
+        // A failed preview is cleared rather than retaining another identity's decoration.
+        guard let next=LivingProfileDesign(value) else{clear();return false}
+        stopTimer();design=next
+        setAccessibilityValue(next.title+" · "+next.signature+" · decorative strokes "+String(next.strokes.count))
+        replay()
+        return true
+    }
+    func clear(){
+        stopTimer();design=nil;frameIndex=0;needsDisplay=true
+        setAccessibilityValue("No selected design")
+    }
+    private var canAnimate:Bool{
+        guard let design=design,!design.reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let window=window,window.isVisible,!window.isMiniaturized,window.occlusionState.contains(.visible),
+              !isHiddenOrHasHiddenAncestor,design.pointCount>0 || !design.signature.isEmpty else{return false}
+        return true
+    }
+    private func stopTimer(){timer?.invalidate();timer=nil}
+    private func refreshMotion(){
+        // On hide or reduced motion, complete the same static design and stop all timers.
+        guard canAnimate else{stopTimer();frameIndex=Self.frameLimit;needsDisplay=true;return}
+        if frameIndex<Self.frameLimit,timer==nil{startTimer()}
+    }
+    func replay(){
+        stopTimer()
+        frameIndex=canAnimate ? 0:Self.frameLimit;needsDisplay=true
+        if frameIndex<Self.frameLimit{startTimer()}
+    }
+    private func startTimer(){
+        guard canAnimate,timer==nil else{return}
+        let tick=Timer(timeInterval:0.05,repeats:true){[weak self] _ in
+            guard let self=self else{return}
+            guard self.canAnimate else{self.refreshMotion();return}
+            self.frameIndex += 1;self.needsDisplay=true
+            if self.frameIndex>=Self.frameLimit{self.stopTimer()}
+        }
+        tick.tolerance=0.01;timer=tick
+        RunLoop.main.add(tick,forMode:.common)
+    }
+    override func viewDidMoveToWindow(){
+        super.viewDidMoveToWindow()
+        for observer in observers{NotificationCenter.default.removeObserver(observer)}
+        observers.removeAll()
+        if let window=window{
+            for name in [NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification]{
+                observers.append(NotificationCenter.default.addObserver(forName:name,object:window,queue:.main){[weak self] _ in self?.refreshMotion()})
+            }
+            observers.append(NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main){[weak self] _ in self?.stopTimer()})
+        }
+        refreshMotion()
+    }
+    override func viewDidHide(){super.viewDidHide();refreshMotion()}
+    override func viewDidUnhide(){super.viewDidUnhide();refreshMotion()}
+
+    private static func luminance(_ color:NSColor)->CGFloat{
+        guard let c=color.usingColorSpace(.sRGB) else{return 0}
+        func channel(_ x:CGFloat)->CGFloat{x<=0.04045 ? x/12.92:pow((x+0.055)/1.055,2.4)}
+        return 0.2126*channel(c.redComponent)+0.7152*channel(c.greenComponent)+0.0722*channel(c.blueComponent)
+    }
+    private static func foreground(_ color:NSColor)->NSColor{
+        let l=luminance(color)
+        return (1.05/(l+0.05))>=((l+0.05)/0.05) ? .white:.black
+    }
+    private func text(_ value:String,in rect:NSRect,color:NSColor,font:NSFont){
+        guard rect.width>0,rect.height>0 else{return}
+        let paragraph=NSMutableParagraphStyle();paragraph.lineBreakMode = .byTruncatingTail
+        (value as NSString).draw(in:rect,withAttributes:[.font:font,.foregroundColor:color,.paragraphStyle:paragraph])
+    }
+    override func draw(_ dirtyRect:NSRect){
+        super.draw(dirtyRect)
+        guard bounds.width>=40,bounds.height>=40 else{return}
+        let outer=bounds.insetBy(dx:2,dy:2)
+        guard let d=design else{
+            NSColor.windowBackgroundColor.setFill();NSBezierPath(roundedRect:outer,xRadius:10,yRadius:10).fill()
+            text("No selected design",in:outer.insetBy(dx:12,dy:12),color:.secondaryLabelColor,font:.systemFont(ofSize:13))
+            return
+        }
+        NSGraphicsContext.saveGraphicsState();defer{NSGraphicsContext.restoreGraphicsState()}
+        let clip=NSBezierPath(roundedRect:outer,xRadius:10,yRadius:10);d.background.setFill();clip.fill();clip.addClip()
+        let inset:CGFloat=d.layout=="compact" ? 9:13
+        let content=outer.insetBy(dx:inset,dy:inset),titleHeight:CGFloat=d.layout=="compact" ? 22:28
+        let sigHeight:CGFloat=d.layout=="studio" ? 32:22
+        let titleRect=NSRect(x:content.minX,y:content.minY,width:content.width,height:titleHeight)
+        let sigRect=NSRect(x:content.minX,y:content.maxY-sigHeight,width:content.width,height:sigHeight)
+        let drawing=NSRect(x:content.minX,y:titleRect.maxY+5,width:content.width,height:max(1,sigRect.minY-titleRect.maxY-10))
+        d.accent.setFill();NSBezierPath(rect:NSRect(x:outer.minX,y:outer.minY,width:4,height:outer.height)).fill()
+        let fg=Self.foreground(d.background)
+        text(d.title,in:titleRect,color:fg,font:.systemFont(ofSize:d.layout=="compact" ? 14:18,weight:.semibold))
+        let progress=min(1,CGFloat(frameIndex)/CGFloat(Self.frameLimit))
+        let shown=Int((CGFloat(d.signature.count)*progress).rounded(.down))
+        text(String(d.signature.prefix(shown)),in:sigRect,color:fg,font:.monospacedSystemFont(ofSize:12,weight:.regular))
+        var remaining=Int((CGFloat(d.pointCount)*progress).rounded(.down))
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect:drawing).addClip()
+        for stroke in d.strokes{
+            let n=min(remaining,stroke.points.count);remaining-=n
+            guard n>0 else{continue}
+            func pos(_ p:LivingProfilePoint)->NSPoint{
+                NSPoint(x:drawing.minX+drawing.width*CGFloat(p.x)/1000,y:drawing.minY+drawing.height*CGFloat(p.y)/1000)
+            }
+            let start=pos(stroke.points[0]);stroke.color.setStroke();stroke.color.setFill()
+            if n==1{
+                let diameter=CGFloat(stroke.width)
+                NSBezierPath(ovalIn:NSRect(x:start.x-diameter/2,y:start.y-diameter/2,width:diameter,height:diameter)).fill()
+            }else{
+                let path=NSBezierPath();path.move(to:start);path.lineWidth=CGFloat(stroke.width)
+                path.lineCapStyle = .round;path.lineJoinStyle = .round
+                for p in stroke.points.prefix(n).dropFirst(){path.line(to:pos(p))}
+                path.stroke()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    // Staged native smoke helper: validates the exact data contract and rejects unsafe fields.
+    static func selfTest()->Bool{
+        let valid:[String:Any]=["title":"Profile","signature":"ASCII <3","layout":"studio","accent":"#8C1D2C","background":"#151215","reducedMotion":true,
+            "strokes":[["color":"#FFFFFF","width":2,"points":[["x":0,"y":0],["x":1000,"y":1000]]]]]
+        guard let parsed=LivingProfileDesign(valid),parsed.pointCount==2 else{return false}
+        for (key,value) in [("title","a\n"),("title"," "),("accent","#00000000"),("layout","http"),("reducedMotion",1)] as [(String,Any)]{
+            var invalid=valid;invalid[key]=value
+            if LivingProfileDesign(invalid) != nil{return false}
+        }
+        var invalid=valid;invalid["script"]="noop"
+        guard LivingProfileDesign(invalid)==nil else{return false}
+        invalid=valid;invalid["strokes"]=[["color":"#FFFFFF","width":true,"points":[["x":0,"y":0]]]]
+        guard LivingProfileDesign(invalid)==nil else{return false}
+        invalid=valid;invalid["strokes"]=[["color":"#FFFFFF","width":2,"points":[["x":1001,"y":0]]]]
+        guard LivingProfileDesign(invalid)==nil else{return false}
+        let view=LivingProfileView(frame:NSRect(x:0,y:0,width:300,height:170))
+        guard view.setDesign(valid),view.timer==nil,view.frameIndex==Self.frameLimit else{return false}
+        view.clear();return view.design==nil && view.timer==nil
+    }
+}

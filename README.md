@@ -11,6 +11,8 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). [Apple Silicon installer QA passed](https://github.com/crudeamericana/sanguine/actions/runs/52218033140), including actual terminal PTY and reinstall persistence. Measured signed DMG: 235.3 MB; private beta delivery still pending.
 
+**Next feature candidate:** [Living Profiles v1](docs/living-profiles.md) adds a private-first MySpace-inspired editor, signed versions, credited remixes and local retention. Actual portable tests pass; new native profile gate pending. The previous baseline Mac acceptance remains verified.
+
 ## What you can build
 
 - **Use:** a native Blood canvas, five editable dashboard starters, AI connections, local media, private recall and Sanguine Terminal.

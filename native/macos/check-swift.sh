@@ -14,7 +14,7 @@ check launcher.swift -framework AppKit
 check terminal.swift -framework AppKit
 check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit
 check node-control.swift -framework AppKit
-check social-local.swift -framework AppKit
+check social-local.swift -framework AppKit "$ROOT/native/macos/living-profile-view.swift"
 check companion.swift -framework AppKit
 check chatgpt-credential.swift -framework Security
 exit "$status"

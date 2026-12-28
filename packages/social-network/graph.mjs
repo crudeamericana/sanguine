@@ -5,6 +5,7 @@ import {createPublicationState} from './publication.mjs';
 import {createCollaborationState} from './collaboration.mjs';
 import {createAchievementState} from './achievements.mjs';
 import {createCosmetics} from './cosmetics.mjs';
+import {createLivingProfiles} from './living-profile.mjs';
 import {createRecapState} from './recap.mjs';
 
 const MAX_EVENTS=768, MAX_BYTES=4*1024*1024;
@@ -34,9 +35,12 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   const publication=createPublicationState({hasIdentity:id=>identity.has(id)});
   const publicRelease=id=>{const r=publication.publicRelease(id);return r&&r.share===true?{id:r.id,author:r.actor,projectId:r.repo,title:r.title,description:r.description,version:r.version,visibility:'public',share:true}:null};
   const feed=createFeedState({hasIdentity:id=>identity.has(id),publicRelease,publicProject:id=>publication.publicProject?.(id)??null});
+  const living=createLivingProfiles({hasIdentity:id=>identity.has(id)});
+  function profilePreview(actor,payload){if(payload.origin&&!living.view(actor,actor)?.origin&&!feed.profile(payload.origin.actor,actor))throw Error('remix source unavailable');return living.preview(actor,payload)}
   function dispatch(e){
    if(e.kind.startsWith('identity.'))return identity.apply(e);
    if(!identity.has(e.actor)||!identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
+   if(e.kind==='profile.living'){profilePreview(e.actor,e.payload);return living.apply(e)}
    if(e.kind.startsWith('feed.'))return feed.apply(e);
    if(e.kind.startsWith('repo.')||e.kind==='publish.release'){
     const r=publication.apply(e);
@@ -46,10 +50,11 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
    throw Error('unknown event');
   }
   for(const e of records)dispatch(e);
-  return {identity,publication,feed,dispatch};
+  return {identity,publication,feed,living,profilePreview,dispatch};
  }
  let state=build(history);
- const collabFor=(s,checkpoint)=>createCollaborationState({hasIdentity:id=>(privateState?s:state).identity.has(id),publicRelease:id=>(privateState?s:state).publication.publicRelease(id),now,...(checkpoint?{checkpoint}:{})});
+ function retainedProfile(s,id){const e=s.living.publicRecord(id);if(!e||!s.feed.profile(e.actor,null))return null;const bytes=Buffer.from(canonical(e),'utf8');return {actor:e.actor,id,digest:hash(e),size:bytes.length,bytes};}
+ const collabFor=(s,checkpoint)=>createCollaborationState({hasIdentity:id=>(privateState?s:state).identity.has(id),publicRelease:id=>{const current=privateState?s:state;return current.publication.publicRelease(id)??retainedProfile(current,id)},now,...(checkpoint?{checkpoint}:{})});
  let collaboration=collabFor(state);
  function prepare(input,options){
   const e=verifyEnvelope(input),id=recordId(e),nonce=e.actor+':'+e.nonce,prev=seen.get(nonce);
@@ -60,6 +65,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   let result,candidate,collabCandidate,persistable=true;
   if(e.kind.startsWith('room.')||e.kind.startsWith('seed.')){
    if(!state.identity.has(e.actor)||!state.identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
+   if(e.kind==='seed.opt-in'){const profile=retainedProfile(state,e.payload.release);if(profile&&!state.feed.profile(profile.actor,e.actor))throw Error('profile unavailable')}
    // Room membership/retained bytes are intentionally ephemeral in durable mode until lifecycle replay is defined.
    collabCandidate=privateState?collabFor(state,collaboration.checkpoint()):collaboration;
    result=collabCandidate.apply(e,options);persistable=false;
@@ -120,6 +126,9 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
  return Object.freeze({submit,refreshPrivate,registrationEvidence,reviewEvidence,publicDisclosure,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,recapAction,recapView,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
   thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
+  livingProfile:(id,v=null)=>{v=viewer(v);if(!state.feed.profile(id,v))return null;const p=state.living.view(id,v);return p?{...p,availability:p.visibility==='public'?collaboration.availability(p.id,v):null}:null},
+  previewLivingProfile:(id,payload)=>{viewer(id);if(!state.identity.authorize(id,'post'))throw Error('scope denied');return state.profilePreview(id,payload)},
+  profileRetention:(id,owner,v,stop=false)=>{v=viewer(v);const p=retainedProfile(state,id);return p&&p.actor===owner&&(state.feed.profile(owner,v)||stop===true&&collaboration.readRetained(id,v))?p:null},
   repository:(id,v=null)=>state.publication.repository(id,viewer(v)),release:(id,v=null)=>state.publication.release(id,viewer(v)),
   preparePublish:(repo,draft,v)=>state.publication.preparePublish(repo,draft,viewer(v)),
   rooms:v=>collaboration.rooms(viewer(v)),room:(id,v)=>collaboration.room(id,viewer(v)),invitations:v=>collaboration.invitations(viewer(v)),
