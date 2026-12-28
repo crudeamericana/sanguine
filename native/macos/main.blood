@@ -6,11 +6,13 @@ namespace sanguine_desktop
 
 pub struct Workspace {
     pub layout: Layout = Layout {},
-    pub widget_text: str = "Choose a starter template in Tools & catalog.",
+    pub widget_text: str = "Start with a template, or make something of your own.",
+    pub layout_held: bool = false,
+    pub has_widget: bool = false,
     pub appearance: Appearance = .Dark,
     pub live: bool = false,
     pub timer_pending: bool = false,
-    pub refresh_status: str = "Ready; live refresh is paused.",
+    pub refresh_status: str = "Ready.",
 }
 
 pub fn encode_layout(layout: Layout) -> str {
@@ -34,6 +36,12 @@ pub fn load_layout() -> Option<Layout> needs { std.sys.Fs } fails { std.sys.IoEr
     let stat = std.sys.Fs.stat("layout.txt")?
     if !(stat.kind is .File) || stat.len > 64 { return .None }
     decode_layout(std.sys.Fs.read_text("layout.txt")?)
+}
+
+// A damaged preference must not prevent opening Canvas or be silently replaced.
+pub fn start_workspace(stored: Option<Layout>) -> Workspace {
+    let .Some(layout) = stored else { return Workspace { layout_held: true } }
+    Workspace { layout: layout }
 }
 
 pub fn save_layout(layout: Layout) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -60,7 +68,8 @@ pub fn load_appearance() -> Appearance needs { std.sys.Fs } fails { std.sys.IoEr
 }
 
 pub fn load_widget() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let .Some(text) = refresh_widget()? else { return "Approved projection unavailable" }
+    let present = false
+    let .Some(text) = refresh_widget(mut present)? else { return "Your tool isn't available yet." }
     move text
 }
 
@@ -89,27 +98,36 @@ pub fn read_projection(path: str, limit: u64) -> Option<str> needs { std.sys.Fs 
     if !projection_text_ok(text, limit) { return .None }
     .Some(move text)
 }
-pub fn refresh_widget() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    if std.sys.Fs.exists("selected-widget.txt")? { return read_projection("selected-widget.txt",1024)? }
-    if std.sys.Fs.exists("approved-widget.txt")? { return read_projection("approved-widget.txt",1024)? }
-    .Some("Choose a starter template in Tools & catalog.")
+pub fn refresh_widget(mut present: bool) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists("selected-widget.txt")? {
+        present = true
+        return read_projection("selected-widget.txt",1024)?
+    }
+    if std.sys.Fs.exists("approved-widget.txt")? {
+        present = true
+        return read_projection("approved-widget.txt",1024)?
+    }
+    present = false
+    .Some("Start with a template, or make something of your own.")
 }
 pub fn refresh_appearance() -> Option<Appearance> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let .Some(text) = read_projection("selected-theme.txt",32)? else { return .None }
     decode_appearance(text)
 }
 pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
-    let widget: Option<str> = try { refresh_widget()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    let present = state.has_widget
+    let widget: Option<str> = try { refresh_widget(mut present)? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let appearance: Option<Appearance> = try { refresh_appearance()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     let has_widget = widget is .Some(_)
     let has_theme = appearance is .Some(_)
     if move widget is .Some(text) {
+        state.has_widget = present
         if text != state.widget_text { state.widget_text = move text }
     }
     if appearance is .Some(value) {
         if value != state.appearance { state.appearance = value }
     }
-    let status = if has_widget && has_theme { "Latest approved widget and theme loaded." } else if has_widget || has_theme { "Available projection loaded; missing or invalid value kept unchanged." } else { "No valid new projection; keeping current view." }
+    let status = if has_widget && has_theme { "Up to date." } else if has_widget { "Tool refreshed. Theme unchanged." } else if has_theme { "Theme refreshed. Keeping your last tool." } else { "Couldn't refresh. Keeping your last view." }
     if status != state.refresh_status { state.refresh_status = move status }
 }
 // Shared arrangement comes from the trusted host's reviewed import. Only the
@@ -124,11 +142,12 @@ pub fn apply_shared_arrangement(mut state: Workspace) needs { std.sys.Fs } {
     let arrangement: Option<str> = try { read_projection("shared-arrangement.txt",64)? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
     if move arrangement is .Some(text) {
         if apply_arrangement(mut state.layout, text) {
-            state.refresh_status = "Shared arrangement applied. Save & close to keep your layout."
+            state.layout_held = false
+            state.refresh_status = "Layout applied. Close to save it."
             return
         }
     }
-    state.refresh_status = "No valid reviewed shared arrangement; layout unchanged."
+    state.refresh_status = "No shared layout ready. Open Tools to import one."
 }
 
 pub fn apply(mut state: Layout, msg: Msg) {
@@ -169,37 +188,37 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
     let heading = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD), color: .Some(title) })
     let secondary = v.style(ui.Style { color: .Some(muted) })
     let height: f32 = if s.layout.expanded { 208.0 } else { 136.0 }
-    let empty = s.widget_text == "Choose a starter template in Tools & catalog."
-    let widget_title = if empty { "Make this canvas yours" } else { "Your canvas" }
-    let widget_detail = if empty { "Open Tools for a starter template, or use AI chat to prepare a private draft." } else { "Approved local widget. Use Tools to select another reviewed creation." }
+    let empty = !s.has_widget
+    let widget_title = if empty { "Make it yours" } else { "Your tool" }
+    let widget_detail = if empty { "Choose a template in Tools, or ask your AI to make one." } else { "" }
     v.col("root", ui.Box { h: .Fill, gap: 10.0, style: base }) { mut v =>
         v.row("brand", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-            v.text("heading", "PARADISE", heading)
-            v.text("subtitle", "written in blood.", secondary)
+            v.text("heading", "Canvas", heading)
+            v.text("subtitle", "Paradise", secondary)
         }
-        v.text("arrange-label", "Arrange your canvas", secondary)
+        if s.layout_held { v.text("arrange-label", "Saved layout couldn't be read. Reset before saving changes.", secondary) } else { v.text("arrange-label", "Make it work your way.", secondary) }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("reorder", "Reorder", .Reorder)
+            v.button("reorder", "Swap", .Reorder)
             v.button("resize", if s.layout.expanded { "Compact" } else { "Expand" }, .Resize)
-            v.button("reset", "Reset", .Reset)
-            v.button("shared", "Apply shared arrangement", .ApplyShared)
+            v.button("reset", if s.layout_held { "Reset saved layout" } else { "Reset layout" }, .Reset)
+            v.button("shared", "Use shared layout", .ApplyShared)
             v.button("refresh", "Refresh", .Refresh)
-            v.button("quit", "Save & close", .Quit)
+            v.button("quit", "Done", .Quit)
         }
         // Scrollable, width-filling workspace; expanding the widget grows its
         // minimum height, rather than forcing content beyond the window width.
         v.scroll("canvas", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
             if s.layout.swapped {
-                panel(mut v, "status", "Local workspace", 68.0, "Offline ready", "", s.appearance)
+                panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
                 panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, s.appearance)
             } else {
                 panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, s.appearance)
-                panel(mut v, "status", "Local workspace", 68.0, "Offline ready", "", s.appearance)
+                panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
             }
         }
         v.row("live", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.button("listen", if s.live { "Pause live refresh" } else { "Enable live refresh" }, .ToggleLive)
-            v.text("live-state", if s.live { "Updates every second" } else { "Manual refresh only" }, secondary)
+            v.button("listen", if s.live { "Pause updates" } else { "Auto-refresh" }, .ToggleLive)
+            v.text("live-state", if s.live { "Updates on" } else { "Updates off" }, secondary)
         }
         v.text("note", s.refresh_status, secondary)
     }
@@ -207,6 +226,7 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
 
 pub fn on(mut s: Workspace, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
     apply(mut s.layout, msg)
+    if msg is .Reset { s.layout_held = false }
     if msg is .Quit { cmds.quit() }
     if msg is .ToggleLive {
         s.live = !s.live
@@ -227,16 +247,15 @@ pub fn on(mut s: Workspace, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host, ui.WindowHost } {
-        let layout = load_layout()?
-        let .Some(layout) = layout else { return 3u8 }
-        let state = Workspace { layout: layout }
+        let stored: Option<Layout> = try { load_layout()? } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+        let state = start_workspace(stored)
         refresh_workspace(mut state)
         let sh = ui.Window.open(720.0, 520.0, "Paradise", .Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2u8 }
         defer sh.close()
         let scene = ui.Scene.open<Msg>(128, 720.0, 520.0)
         sh.run_with(mut scene, mut state, 16u64, draw) { mut state, move msg, move cmds => on(mut state, move msg, move cmds) }
-        save_layout(state.layout)?
+        if !state.layout_held { save_layout(state.layout)? }
         0u8
     }
 }

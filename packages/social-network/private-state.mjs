@@ -204,6 +204,8 @@ export async function openPrivateState({root,key}={}){
     throw e;
   }
   const read=()=>{usable();return structuredClone(rows)};
+  // Only a fresh array of opaque IDs/digests; never return the live snapshot.
+  const retentionIds=()=>{usable();return rows===null?null:rows.collaboration.retention.map(r=>r.id+':'+r.digest).sort()};
   async function replace(input){
     usable();
     // Canonical copy before queuing; do not invoke untrusted accessors.
@@ -218,5 +220,5 @@ export async function openPrivateState({root,key}={}){
     if(!closePromise){closing=true;closePromise=tail.then(release)}
     return closePromise;
   }
-  return Object.freeze({read,replace,close});
+  return Object.freeze({read,replace,close,retentionIds});
 }

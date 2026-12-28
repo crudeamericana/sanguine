@@ -35,3 +35,12 @@ test "bounded literal projection and empty text" {
     assert !sanguine_desktop.projection_text_ok("  \n\t", 16)
     assert !sanguine_desktop.projection_text_ok("too long", 3)
 }
+
+test "damaged layout opens default view without opting into replacement" {
+    let held = sanguine_desktop.start_workspace(.None)
+    assert held.layout_held
+    assert !held.layout.swapped && !held.layout.expanded
+    let valid = sanguine_desktop.start_workspace(.Some(sanguine_desktop.Layout { swapped: true }))
+    assert !valid.layout_held
+    assert valid.layout.swapped
+}

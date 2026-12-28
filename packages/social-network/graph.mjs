@@ -113,7 +113,17 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   const work=pending.then(async()=>{const p=prepare(input,options);if(p.duplicate)return p.result;if(privateState)await privateState.replace(p.snapshot);else if(p.persistable)await journal.append(p.e);return p.commit()});
   pending=work.catch(()=>{});return work;
  }
- function refreshPrivate(){if(!privateState)return Promise.resolve();const work=pending.then(async()=>{const next=collabFor(state,collaboration.checkpoint()),checkpoint=next.checkpoint(),snapshot={version:1,social:history,collaboration:checkpoint,receipts,recognition};const prior=privateState.read();const retainedIds=x=>(x?.retention??[]).map(r=>r.id+':'+r.digest).sort().join(',');if(!prior||retainedIds(prior.collaboration)!==retainedIds(checkpoint))await privateState.replace(snapshot);collaboration=next});pending=work.catch(()=>{});return work}
+ function refreshPrivate(){if(!privateState)return Promise.resolve();const work=pending.then(async()=>{
+  // Preserve store usability checks even for unchanged views. Production store
+  // exposes only retention IDs; a trusted older adapter can supply a full copy.
+  const prior=typeof privateState.retentionIds==='function'?privateState.retentionIds():(()=>{const s=privateState.read();return s?(s.collaboration?.retention??[]).map(r=>r.id+':'+r.digest).sort():null})();
+  const live=collaboration.retentionIds();
+  if(prior!==null&&prior.length===live.length&&prior.every((id,i)=>id===live[i]))return;
+  // Revalidate replay and persist any expired/withdrawn bytes before committing
+  // the new in-memory collaboration view. Fail closed on uncertain disk writes.
+  const next=collabFor(state,collaboration.checkpoint()),checkpoint=next.checkpoint();
+  await privateState.replace({version:1,social:history,collaboration:checkpoint,receipts,recognition});collaboration=next;
+ });pending=work.catch(()=>{});return work}
  function updateRecognition(fn){const work=pending.then(async()=>{const d=fn(structuredClone(recognition));const view=recognitionFor(d);if(privateState)await privateState.replace({version:1,social:history,collaboration:collaboration.checkpoint(),receipts,recognition:d});recognition=d;awards=view});pending=work.catch(()=>{});return work}
  function recordInstalled({actor,releaseId,packageDigest}){const r=state.publication.publicRelease(releaseId),detail=state.publication.release(releaseId,actor);if(!state.identity.has(actor)||!r||r.actor===actor||r.id!==releaseId||detail?.evidence?.manifestDigest!==packageDigest)return Promise.resolve();return updateRecognition(d=>recognize(d,evidence('first-install',r.actor,actor,hash({releaseId,actor,packageDigest}))))}
  function setRecognitionDisplay(actor,enabled){if(!state.identity.has(actor)||typeof enabled!=='boolean')throw Error('active local identity required');return updateRecognition(d=>{const a=recognitionFor(d).a;a.setDisplay(actor,enabled);d.display=d.display.filter(x=>x!==actor);if(enabled)d.display.push(actor);return d})}

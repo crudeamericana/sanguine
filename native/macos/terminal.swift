@@ -125,24 +125,24 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     private var stopAt:Date?,drainUntil:Date?,dirty=false
     private var buffer=Data()
     private let output=NSTextView(),input=NSTextField()
-    private let status=NSTextField(wrappingLabelWithString:"Stopped. Start only when you want a local shell.")
+    private let status=NSTextField(wrappingLabelWithString:"Ready when you are.")
     private let directory=NSTextField(wrappingLabelWithString:"")
-    private let startButton=NSButton(title:"Start shell",target:nil,action:nil)
-    private let stopButton=NSButton(title:"Stop shell",target:nil,action:nil)
-    private let folderButton=NSButton(title:"Choose folder…",target:nil,action:nil)
-    private let sendButton=NSButton(title:"Run command",target:nil,action:nil)
+    private let startButton=NSButton(title:"Start Shell",target:nil,action:nil)
+    private let stopButton=NSButton(title:"Stop Shell",target:nil,action:nil)
+    private let folderButton=NSButton(title:"Choose Folder…",target:nil,action:nil)
+    private let sendButton=NSButton(title:"Run",target:nil,action:nil)
     private let interruptButton=NSButton(title:"Interrupt (Ctrl-C)",target:nil,action:nil)
     init(root:URL,cli:URL){
         self.root=root;self.cli=cli;self.cwd=root;super.init()
         window.title="Sanguine Terminal";window.delegate=self;window.minSize=NSSize(width:680,height:440)
-        let heading=NSTextField(labelWithString:"SANGUINE TERMINAL");heading.font = .systemFont(ofSize:22,weight:.semibold)
-        let info=NSTextField(wrappingLabelWithString:"Human commands only. Networking is blocked by the system sandbox. Commands may still modify files your account can access or start detached processes. No transcript is saved. Plain-text PTY view; full-screen terminal apps and password entry are not supported.")
+        let heading=NSTextField(labelWithString:"Terminal");heading.font = .systemFont(ofSize:22,weight:.semibold)
+        let info=NSTextField(wrappingLabelWithString:"This is your local shell. Network access is blocked, but commands can change files you can access or start detached processes. No transcript is saved. Full-screen apps and password entry aren't supported.")
         info.textColor = .secondaryLabelColor
         let clear=NSButton(title:"Clear output",target:self,action:#selector(clearOutput))
         for (button,action) in [(startButton,#selector(start)),(stopButton,#selector(stop)),(folderButton,#selector(chooseFolder)),(sendButton,#selector(sendLine)),(interruptButton,#selector(interrupt)),(clear,#selector(clearOutput))]{
             button.target=self;button.action=action;button.setAccessibilityLabel(button.title)
         }
-        input.placeholderString="Type a command and press Return";input.target=self;input.action=#selector(sendLine);input.setAccessibilityLabel("Terminal command")
+        input.placeholderString="Type a command, then press Return";input.target=self;input.action=#selector(sendLine);input.setAccessibilityLabel("Terminal command")
         output.isEditable=false;output.isSelectable=true;output.font = .monospacedSystemFont(ofSize:13,weight:.regular)
         output.textColor=NSColor(srgbRed:0.94,green:0.92,blue:0.93,alpha:1)
         output.backgroundColor=NSColor(srgbRed:0.083,green:0.071,blue:0.083,alpha:1)
@@ -173,22 +173,22 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         startButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped;folderButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped
         stopButton.isEnabled=pid>0 && stopAt==nil
         sendButton.isEnabled=running;input.isEnabled=running;interruptButton.isEnabled=running
-        directory.stringValue="Working folder: "+cwd.path
+        directory.stringValue="Folder: "+cwd.path
     }
     @objc private func chooseFolder(){
         guard pid==0,master<0 else{return}
         let p=NSOpenPanel();p.title="Choose working folder";p.canChooseFiles=false;p.canChooseDirectories=true;p.allowsMultipleSelection=false;p.directoryURL=cwd
         guard p.runModal() == .OK,let u=p.url else{return}
-        guard let resolved=canonicalPath(u.path),let dir=canonicalDirectory(resolved,ownerOnly:false) else{status.stringValue="Invalid directory.";return}
+        guard let resolved=canonicalPath(u.path),let dir=canonicalDirectory(resolved,ownerOnly:false) else{status.stringValue="Couldn't open that folder. Choose another.";return}
         cwd=dir;refreshControls()
     }
     @objc private func start(){
         guard pid==0,master<0,!terminateWhenStopped else{return}
-        let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Only your typed commands will run. The shell uses the selected working folder and your OS file permissions. Never run untrusted commands.";a.addButton(withTitle:"Start");a.addButton(withTitle:"Cancel")
+        let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Your commands run in the selected folder with your file permissions. Only run commands you trust.";a.addButton(withTitle:"Start");a.addButton(withTitle:"Cancel")
         guard a.runModal() == .alertFirstButtonReturn,!terminateWhenStopped else{return}
-        guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Unable to start the system PTY shell. No unrestricted fallback.";return}
+        guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Couldn't start the offline shell. No shell was opened.";return}
         pid=child;stopAt=nil;drainUntil=nil;buffer.removeAll();outputFilter=EscapeFilter();dirty=true
-        status.stringValue="Running locally. Networking blocked; use typed commands only."
+        status.stringValue="Shell running. Network access is off."
         startPolling();refreshControls();window.makeFirstResponder(input)
     }
     @discardableResult private func readOutput(_ fd:Int32)->Bool{
@@ -215,7 +215,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         guard master>=0,pid>0,stopAt==nil else{return}
         let n=data.withUnsafeBytes{Darwin.write(master,$0.baseAddress!,data.count)}
         if n != data.count{
-            status.stringValue="PTY could not accept all input. Stopping to avoid an ambiguous command."
+            status.stringValue="The shell couldn't receive the whole command. Stopping for safety."
             stop()
         }
     }
@@ -249,7 +249,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         if result==pid || result == -1 && errno==ECHILD{
             pid=0;stopAt=nil
             if terminateWhenStopped{finishTermination();return}
-            if master>=0{drainUntil=Date().addingTimeInterval(0.5);status.stringValue="Shell exited. Reading remaining output…"}else{status.stringValue="Shell stopped."}
+            if master>=0{drainUntil=Date().addingTimeInterval(0.5);status.stringValue="Shell exited. Finishing output…"}else{status.stringValue="Shell stopped."}
             refreshControls();if master<0{stopPolling()}
         }else if let began=stopAt{
             let age=Date().timeIntervalSince(began)
@@ -257,7 +257,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         }
     }
     func windowShouldClose(_ sender:NSWindow)->Bool{
-        if pid>0{stop();status.stringValue="Stopping shell. Close again when stopped.";return false}
+        if pid>0{terminateGracefully();status.stringValue="Stopping shell and closing…";return false}
         return true
     }
     private func terminateGracefully(){

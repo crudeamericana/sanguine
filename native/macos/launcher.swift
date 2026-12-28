@@ -17,16 +17,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
     let signature=NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
-    let status=NSTextField(wrappingLabelWithString:"Local workspace. Network off until you explicitly start it.")
-    let startCanvas=NSButton(title:"Start with canvas",target:nil,action:nil)
-    let startTemplate=NSButton(title:"Choose a starter template",target:nil,action:nil)
-    let startAgent=NSButton(title:"Connect your AI (optional)",target:nil,action:nil)
+    let status=NSTextField(wrappingLabelWithString:"You're working locally. The network is off.")
+    let startCanvas=NSButton(title:"Open Canvas",target:nil,action:nil)
+    let startTemplate=NSButton(title:"Choose a template",target:nil,action:nil)
+    let startAgent=NSButton(title:"Connect your AI",target:nil,action:nil)
     let workspace=NSButton(title:"Canvas",target:nil,action:nil)
     let sample=NSButton(title:"Approve and install sample widget",target:nil,action:nil)
-    let manual=NSButton(title:"Read bundled Blood manual",target:nil,action:nil)
-    let companion=NSButton(title:"Open companion (local demo)",target:nil,action:nil)
+    let manual=NSButton(title:"Blood guide",target:nil,action:nil)
+    let companion=NSButton(title:"Companion preview",target:nil,action:nil)
     let localAgent=NSButton(title:"AI chat & connections",target:nil,action:nil)
-    let phase3=NSButton(title:"Tools & catalog",target:nil,action:nil)
+    let phase3=NSButton(title:"Tools",target:nil,action:nil)
     let socialLocal=NSButton(title:"Feed & people",target:nil,action:nil)
     let repos=NSButton(title:"Repositories",target:nil,action:nil)
     let rooms=NSButton(title:"Rooms",target:nil,action:nil)
@@ -34,15 +34,15 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let terminal=NSButton(title:"Sanguine Terminal",target:nil,action:nil)
     let media=NSButton(title:"Media",target:nil,action:nil)
     let appearance=NSButton(title:"Profile & appearance",target:nil,action:nil)
-    let recall=NSButton(title:"Open private recall",target:nil,action:nil)
-    let node=NSButton(title:"Local node settings (isolated)",target:nil,action:nil)
-    let code=NSButton(title:"Coding demo (local toolchain)",target:nil,action:nil)
-    let cleanup=NSButton(title:"Cleanup demo (local toolchain)",target:nil,action:nil)
+    let recall=NSButton(title:"Private recall",target:nil,action:nil)
+    let node=NSButton(title:"Local node settings",target:nil,action:nil)
+    let code=NSButton(title:"Coding preview",target:nil,action:nil)
+    let cleanup=NSButton(title:"Cleanup preview",target:nil,action:nil)
     let workspaceNav=NSButton(title:"Canvas",target:nil,action:nil)
     let agentNav=NSButton(title:"Agent",target:nil,action:nil)
     let communityNav=NSButton(title:"Community",target:nil,action:nil)
     let settingsDisclosure=NSButton(title:"Settings & help",target:nil,action:nil)
-    let developerDisclosure=NSButton(title:"Developer previews",target:nil,action:nil)
+    let developerDisclosure=NSButton(title:"Developer tools",target:nil,action:nil)
     let pageHost=NSStackView()
     var pages:[LauncherArea:NSView]=[:]
     var settingsPage:NSView?,developerPage:NSView?
@@ -77,7 +77,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             button.setButtonType(.toggle);button.bezelStyle = .rounded;button.target=self;button.action=action
             button.setAccessibilityLabel(button.title);button.heightAnchor.constraint(greaterThanOrEqualToConstant:36).isActive=true
         }
-        terminal.toolTip="Open the local terminal. Nothing starts until you choose it."
+        terminal.toolTip="Open Terminal. No shell starts until you choose Start Shell."
         func page(_ title:String,_ hint:String,_ buttons:[NSButton],primary:Bool=false)->NSStackView{
             let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:24,weight:.semibold)
             let explanation=NSTextField(wrappingLabelWithString:hint);explanation.font = .systemFont(ofSize:14);explanation.textColor = .secondaryLabelColor
@@ -93,11 +93,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             }
             return v
         }
-        pages[.workspace]=page("Your canvas","Start with a canvas or make a tool of your own. Everything stays local until you choose to share.",[startCanvas,startTemplate,phase3,browser,media,terminal],primary:true)
-        pages[.agent]=page("Your AI","Connect an AI you already use. This is optional; no sign-in, download or paid usage starts here.",[startAgent,recall],primary:true)
-        pages[.community]=page("Community","Explore your feed, repositories and rooms. Joining and sharing are optional.",[socialLocal,repos,rooms,appearance],primary:true)
-        settingsPage=page("Settings & help","Local node settings are optional. Read the bundled guide offline.",[node,manual])
-        developerPage=page("Developer previews","Experimental local tools. They do not start automatically.",[sample,companion,code,cleanup])
+        pages[.workspace]=page("Canvas","Make this space your own. Your work stays private until you share it.",[startCanvas,startTemplate,phase3,browser,media,terminal],primary:true)
+        pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",[startAgent,recall],primary:true)
+        pages[.community]=page("Community","See what people are making. Join in whenever you're ready.",[socialLocal,repos,rooms,appearance],primary:true)
+        settingsPage=page("Settings & help","Manage your local node or read the Blood guide offline.",[node,manual])
+        developerPage=page("Developer tools","Try local developer tools. Nothing runs until you open it.",[sample,companion,code,cleanup])
         let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure,developerDisclosure])
         rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=10
         rail.widthAnchor.constraint(equalToConstant:190).isActive=true
@@ -167,9 +167,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     func child(_ id:String,_ executable:URL,_ args:[String],cwd:URL,terminalRoot:URL?=nil){
         guard !shuttingDown else{return}
+        let label = ["workspace":"Canvas","workspace tools":"Tools","local social workspace":"Community","local agent":"Agent","private recall":"Private recall","local node settings":"Node settings","companion":"Companion","coding demo":"Coding preview","Cleanup demo":"Cleanup preview"][id] ?? id
         if let running=children[id],running.isRunning{
             _=NSRunningApplication(processIdentifier:running.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
-            status.stringValue="Already open: "+id+(terminalRoot != nil ? "." : ". Use its tabs to switch sections.");return
+            status.stringValue=label+" is open."+((id=="workspace tools" || id=="local social workspace") ? " Choose a section in that window.":"");return
         }
         do{
             let p=process(executable,args,cwd:cwd)
@@ -180,9 +181,19 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 env["PARADISE_HOME"]=(terminalPath as NSString).deletingLastPathComponent
                 p.environment=env
             }
-            try p.run();children[id]=p;status.stringValue="Opened "+id
+            // A child that exits during preflight was not successfully opened.
+            p.terminationHandler = { [weak self] finished in
+                DispatchQueue.main.async {
+                    guard let self=self,!self.shuttingDown,self.children[id] === finished else{return}
+                    if finished.terminationStatus != 0,self.status.stringValue=="Opened "+label{
+                        self.status.stringValue="Couldn't open "+label+". Try opening it again."
+                    }
+                    self.children.removeValue(forKey:id)
+                }
+            }
+            try p.run();children[id]=p;status.stringValue="Opened "+label
         }
-        catch{status.stringValue="Unable to open "+id}
+        catch{status.stringValue="Couldn't open "+label+". Try opening it again."}
     }
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
     @objc func openTerminal(){
@@ -219,10 +230,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         let p=resources.appendingPathComponent("vendor/blood/0.0.23/docs/guide/README.md")
         do{
             let text=try String(contentsOf:p,encoding:.utf8)
-            let alert=NSAlert();alert.messageText="Bundled Blood guide";alert.informativeText=String(text.prefix(1600))+"\n\nComplete manual: bundled vendor/blood/0.0.23."
-            alert.addButton(withTitle:"Open full local manual");alert.addButton(withTitle:"Close")
+            let alert=NSAlert();alert.messageText="Blood guide";alert.informativeText=String(text.prefix(1600))+"\n\nComplete manual: bundled vendor/blood/0.0.23."
+            alert.addButton(withTitle:"Open guide folder");alert.addButton(withTitle:"Close")
             if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(resources.appendingPathComponent("vendor/blood/0.0.23")) }
-        }catch{status.stringValue="Bundled manual unavailable"}
+        }catch{status.stringValue="Couldn't open the Blood guide."}
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
     @objc func openLocalAgent(){let d=root.appendingPathComponent("agent-plan");do{try privateDir(d);child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs"),bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="AI connections unavailable"}}
@@ -284,7 +295,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         if shuttingDown||busy||children["local node settings"]?.isRunning == true{return}
         let d=root.appendingPathComponent("node")
         do{
-            try privateDir(d);busy=true;status.stringValue="Preparing isolated settings…"
+            try privateDir(d);busy=true;status.stringValue="Opening node settings…"
             let p=process(bin("node"),[resource("native/macos/bootstrap-local.mjs"),d.path],cwd:root)
             let out=Pipe();p.standardOutput=out
             try p.run();operation=p
@@ -327,7 +338,7 @@ l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke{
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
-    guard l.startCanvas.title=="Start with canvas",l.startTemplate.title=="Choose a starter template",l.startAgent.title=="Connect your AI (optional)",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+    guard l.startCanvas.title=="Open Canvas",l.startTemplate.title=="Choose a template",l.startAgent.title=="Connect your AI",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
     guard l.area == .workspace,l.workspaceNav.state == .on,!l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(39)}
     l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty else{exit(40)}
     l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty else{exit(41)}

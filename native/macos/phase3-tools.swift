@@ -172,18 +172,18 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var sectionFields:[String:NSTextField]=[:]
     var reviewedForm:StarterForm?
     let listTemplates=NSButton(title:"List starter templates",target:nil,action:nil)
-    let externalDraft=NSButton(title:"Stage agent draft…",target:nil,action:nil)
-    let draftTemplate=NSButton(title:"Stage selected starter",target:nil,action:nil)
-    let installTemplate=NSButton(title:"Approve & promote to canvas…",target:nil,action:nil)
+    let externalDraft=NSButton(title:"Preview agent draft…",target:nil,action:nil)
+    let draftTemplate=NSButton(title:"Preview template",target:nil,action:nil)
+    let installTemplate=NSButton(title:"Add to Canvas…",target:nil,action:nil)
     let canvasID=NSTextField(),canvasVersion=NSTextField(),canvasTitle=NSTextField(),canvasText=NSTextField()
     let canvasLicense=NSPopUpButton()
     let canvasState=NSTextField(wrappingLabelWithString:"No reviewed canvas candidate.")
-    let canvasStage=NSButton(title:"Stage literal tool",target:nil,action:nil)
-    let canvasLayoutImport=NSButton(title:"Stage shared layout…",target:nil,action:nil)
-    let canvasRefresh=NSButton(title:"Read canvas status",target:nil,action:nil)
-    let canvasCancel=NSButton(title:"Discard staged preview…",target:nil,action:nil)
+    let canvasStage=NSButton(title:"Preview tool",target:nil,action:nil)
+    let canvasLayoutImport=NSButton(title:"Preview shared layout…",target:nil,action:nil)
+    let canvasRefresh=NSButton(title:"Refresh Canvas",target:nil,action:nil)
+    let canvasCancel=NSButton(title:"Discard preview…",target:nil,action:nil)
     let canvasRollbackReview=NSButton(title:"Review previous version",target:nil,action:nil)
-    let canvasRollback=NSButton(title:"Approve restore…",target:nil,action:nil)
+    let canvasRollback=NSButton(title:"Restore version…",target:nil,action:nil)
     let exportTitle=NSTextField(),exportDescription=NSTextField(),exportAuthor=NSTextField()
     let exportTheme=NSPopUpButton()
     let exportSwap=NSButton(checkboxWithTitle:"Swap panels",target:nil,action:nil)
@@ -191,7 +191,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let exportWidget=NSButton(checkboxWithTitle:"Include staged widget",target:nil,action:nil)
     let exportReview=NSButton(title:"Review CC0 layout export…",target:nil,action:nil)
     let exportSave=NSButton(title:"Approve local export…",target:nil,action:nil)
-    let exportReveal=NSButton(title:"Reveal exported file",target:nil,action:nil)
+    let exportReveal=NSButton(title:"Show saved file",target:nil,action:nil)
     var canvasReview:ToolReply?,canvasReviewKind="",canvasSource=""
     var reviewedLiteral:CanvasLiteralForm?,reviewedExport:CanvasExportForm?
     var canvasCandidate=false,canvasPreviousAvailable=false,canvasCurrentDigest:String?,canvasExportPath:String?
@@ -294,24 +294,24 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let label=NSTextField(wrappingLabelWithString:title);label.textColor = .secondaryLabelColor
             label.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true;return label
         }
-        tab("Discover",[heading("Discover tools"),note("Import a local Blood Watch snapshot to browse projects. Install only an individually reviewed, signed declaration."),
+        tab("Discover",[heading("Discover tools"),note("Browse a saved Blood Watch catalog. Review each signed tool before installing."),
             line([catalog,search,find]),line([inspect,install,rollback]),line([listInstalled,installed]),line([project,restoreSample]),
             line([forkID,forkTitle,fork]),line([remixIndex,remixText,reviewRemix,saveRemix])])
-        tab("Media",[heading("Local videos"),note("Play authorized videos privately. No automatic playback, upload or public seeding."),
+        tab("Media",[heading("Local videos"),note("Watch videos you have permission to use. Nothing plays, uploads or seeds automatically."),
             line([media,reopen,remove]),player,heading("Private local copy"),line([prepareCopy,acceptCopy,stopCopy,removeCopy])])
-        tab("Browser",[heading("Browse safely"),note("The built-in offline preview requires no installed browser, website, account or network access."),
-            line([nativePreview]),heading("Optional browser runtime"),note("Check whether the reviewed runtime is available. It uses a fresh isolated profile and cannot launch without exact approval."),
+        tab("Browser",[heading("Browse safely"),note("Open an offline preview without a browser, account or Internet connection."),
+            line([nativePreview]),heading("Optional browser runtime"),note("Check for the optional browser. It uses a fresh, isolated profile and opens only with your approval."),
             line([browser,read,details,stop])])
-        var editorViews:[NSView]=[heading("Canvas editor"),note("Create, preview and deliberately promote a private, literal tool. No account, executable code, network or resource grants are needed."),canvasState,
-            line([canvasRefresh,canvasCancel]),heading("1 · Create or import"),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
-            heading("Start from a template"),note("Choose a starter and edit its literal sections, then stage it in the same review flow."),
+        var editorViews:[NSView]=[heading("Canvas editor"),note("Create and preview a private tool. No account, code execution or network access needed."),canvasState,
+            line([canvasRefresh,canvasCancel]),heading("1. Create or import"),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
+            heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
             line([externalDraft,canvasLayoutImport])]
-        let reviewViews:[NSView]=[heading("2 · Review & promote"),note("Action details show the exact staged recipe, digest and capabilities. On Canvas, explicitly enable draft preview if desired. Promotion is separate."),
-            installTemplate,heading("3 · Restore safely"),line([canvasRollbackReview,canvasRollback]),
-            note("Imported arrangement is staged only. Use Canvas's Apply shared arrangement button to apply it; theme is never automatic.")]
+        let reviewViews:[NSView]=[heading("2. Review and add"),note("Check Action details for the exact recipe and permissions. Preview on Canvas before choosing to add it."),
+            installTemplate,heading("3. Restore a version"),line([canvasRollbackReview,canvasRollback]),
+            note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
         editorViews.append(contentsOf:reviewViews)
-        let exportViews:[NSView]=[heading("Share a local layout file"),note("Export a CC0 layout-only file, or explicitly include an eligible staged widget you own. Nothing is published or automatically opened."),
+        let exportViews:[NSView]=[heading("Share a local layout file"),note("Save a CC0 layout file, optionally including a reviewed widget you own. Nothing is posted or opened automatically."),
             exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),
             heading("Appearance"),note("Preview appearance, then save to refresh an open canvas."),line([appearances,themePreview,applyTheme,readTheme]),themeState]
         editorViews.append(contentsOf:exportViews)

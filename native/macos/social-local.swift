@@ -213,12 +213,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         NotificationCenter.default.addObserver(self,selector:#selector(applicationHidden(_:)),name:NSApplication.didHideNotification,object:nil)
         window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
         let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor = .labelColor
-        let notice=NSTextField(wrappingLabelWithString:"Your workspace stays on this device unless you explicitly exchange approved files. A local key is not proof of personhood.");notice.textColor = .secondaryLabelColor
-        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");pass.setAccessibilityLabel("Vault passphrase");profileName.placeholderString="Display name (80 UTF-8 bytes maximum)";profileBio.placeholderString="Short bio (256 UTF-8 bytes maximum)";message.placeholderString="Write a local post"
+        let notice=NSTextField(wrappingLabelWithString:"Your workspace stays here unless you choose to share. A local key identifies an account, not a verified person.");notice.textColor = .secondaryLabelColor
+        pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");pass.setAccessibilityLabel("Vault passphrase");profileName.placeholderString="Display name (80 UTF-8 bytes maximum)";profileBio.placeholderString="Short bio (256 UTF-8 bytes maximum)";message.placeholderString="What's on your mind?"
         reviewerKey.placeholderString="Independently verified reviewer key fingerprint";reviewLicense.placeholderString="License identifier";reviewNotice.placeholderString="Exact license notice";reviewAttribution.placeholderString="Author attribution";reviewDigest.placeholderString="Exact reviewed composer digest";repository.placeholderString="Repository name";descriptionField.placeholderString="Description";repositoryID.placeholderString="Repository ID";draftID.placeholderString="Reviewed draft ID";reviewID.placeholderString="Independent review ID";approvalDigest.placeholderString="Exact review digest"
         roomName.placeholderString="Room name";roomID.placeholderString="Room ID";roomText.placeholderString="Private room message";releaseID.placeholderString="Exact release ID";widgetID.placeholderString="Local tool ID (lowercase)";widgetTitle.placeholderString="Tool title";widgetText.placeholderString="Literal text for your tool"
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.completes=false}
-        feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
+        feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";feedQuery.target=self;feedQuery.action=#selector(feed);feedMode.target=self;feedMode.action=#selector(feed);postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
         for preview in [companionPreview,livingCompanionPreview]{
             preview.widthAnchor.constraint(equalToConstant:104).isActive=true;preview.heightAnchor.constraint(equalToConstant:80).isActive=true
             preview.setAccessibilityLabel("Local cosmetic companion appearance preview");preview.isHidden=true
@@ -230,17 +230,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityPortfolio.setAccessibilityLabel("Creator portfolio work")
         let likeButton=button("Like…",#selector(toggleCommunityLike)),repostButton=button("Repost…",#selector(repost)),repliesButton=button("Read replies",#selector(thread)),replyButton=button("Reply…",#selector(replyPost))
         communityPostActions=[likeButton,repostButton,repliesButton,replyButton];communityLike=likeButton
-        let creatorButton=button("Creator portfolio",#selector(viewCommunityCreator))
+        let creatorButton=button("View creator",#selector(viewCommunityCreator))
         communityCreatorActions=[creatorButton]
-        let openWork=button("Open portfolio work",#selector(openCommunityPortfolioWork));communityPortfolioOpen=openWork
-        let moreWork=button("More creator work",#selector(nextCommunityPortfolioPage));communityPortfolioMore=moreWork
+        let openWork=button("Open work",#selector(openCommunityPortfolioWork));communityPortfolioOpen=openWork
+        let moreWork=button("More work",#selector(nextCommunityPortfolioPage));communityPortfolioMore=moreWork
         let detailButton=button("Creation details",#selector(viewCommunityCreation))
         let previewButton=button("Preview",#selector(previewCommunityCreation))
         let useButton=button("Use…",#selector(useCommunityCreation))
         let remixButton=button("Remix…",#selector(remixCommunityCreation))
         let downloadButton=button("Download…",#selector(downloadCommunityCreation))
         let seedButton=button("Keep local copy…",#selector(seedCommunityCreation))
-        let unseedButton=button("Stop retention…",#selector(unseedCommunityCreation))
+        let unseedButton=button("Stop keeping copy…",#selector(unseedCommunityCreation))
         communityCreationActions=[detailButton,previewButton,useButton,remixButton,downloadButton,seedButton,unseedButton]
         communityUse=useButton;communityRemix=remixButton;communityDownload=downloadButton
         let revealButton=button("Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
@@ -251,12 +251,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let audioButton=button("Use as profile audio…",#selector(setProfileAudio));profileAudioSet=audioButton
         let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
             row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
-            communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download saves a file once. Keeping a local copy is separate, voluntary retention, not a live peer count.")]
+            communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
-        let homeViews:[NSView]=[section("Community"),label("A single local feed of people, agents and deliberately published work. No raw project activity floods the feed."),
-            row("View",feedMode),feedQuery,button("Refresh feed",#selector(feed)),section("Create"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
+        let homeViews:[NSView]=[section("Community"),label("See posts and creations stored on this device."),
+            row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("New post"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
             communityContext,section("Posts"),communityRows,communityNext]
         let home=stack(homeViews)
         livingTitle.placeholderString="Profile canvas title"
@@ -274,8 +274,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingPreview.setAccessibilityLabel("Living profile preview")
         livingIdentity.font = .systemFont(ofSize:12);livingIdentity.textColor = .secondaryLabelColor
         let previewDraft=button("Preview draft",#selector(previewLiving))
-        let savePrivate=button("Save private…",#selector(saveLivingPrivate))
-        let publishPublic=button("Publish public…",#selector(publishLivingPublic))
+        let savePrivate=button("Save privately…",#selector(saveLivingPrivate))
+        let publishPublic=button("Publish profile…",#selector(publishLivingPublic))
         let importDraft=button("Import agent design…",#selector(importLivingDraft))
         let addStroke=button("Add stroke",#selector(addLivingStroke))
         let flourish=button("Add flourish",#selector(addLivingFlourish))
@@ -294,7 +294,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let stopAudio=button("Stop",#selector(stopProfileAudio))
         profileAudioPlay=playAudio;profileAudioStop=stopAudio
         profileClearButtons=[clearAvatar,clearBanner,clearAudio]
-        var profileViews:[NSView]=[section("Living profile"),label("Design a small personal canvas. Your signed identity and permissions stay separate. Drafts stay private until explicitly published."),livingIdentity,section("Profile images"),profileMediaStatus,profileBanner,profileAvatar,
+        var profileViews:[NSView]=[section("Living profile"),label("Make your profile your own. Drafts stay private until you publish; design never changes your identity or permissions."),livingIdentity,section("Profile images"),profileMediaStatus,profileBanner,profileAvatar,
             button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio]),
             livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails]
         profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
@@ -362,16 +362,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingUnseed?.isEnabled=active && !busy && livingPublic != nil
         if !unlocked{
             accountTitle.stringValue="Unlock your workspace"
-            accountGuide.stringValue="First visit? Create an encrypted local vault. Returning? Unlock with your existing passphrase. No online account required."
+            accountGuide.stringValue="New here? Create a private vault. Otherwise, unlock with your passphrase. No online account needed."
             profileGuide.stringValue="Unlock and select a local identity first."
         }else if !active{
             accountTitle.stringValue="Choose your local identity"
-            accountGuide.stringValue="Your vault is unlocked. Create an identity or select an existing active key. No online account is needed."
+            accountGuide.stringValue="Create your local identity or choose one you already have. No online account needed."
             profileGuide.stringValue="Select an active identity to edit its local display name."
         }else{
             accountTitle.stringValue="Your workspace is ready"
-            accountGuide.stringValue="Your local identity is active. Use the other tabs to start working, or lock your vault here."
-            profileGuide.stringValue="Enter new profile details to save a deliberate signed local update. This is not verified personhood."
+            accountGuide.stringValue="You're ready. Explore the feed, edit your profile, or lock your vault here."
+            profileGuide.stringValue="Save your display name and bio. This signs a local profile update; it doesn't verify who you are."
         }
     }
     private func routeName()->String{(tabs.selectedTabViewItem?.identifier as? String) ?? "account"}
@@ -552,6 +552,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private func refreshCommunityControls(active:Bool){
         let hasPost=active && communitySelected != nil
         let hasCreation=active && communityCreation != nil
+        communityContext.isHidden = communitySelected == nil
         for b in communityPostActions{b.isEnabled=hasPost}
         communityLike?.title=(communitySelected?["liked"] as? Bool)==true ? "Unlike…":"Like…"
         communityLike?.setAccessibilityLabel(communityLike?.title ?? "Like")
@@ -619,7 +620,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         postID.stringValue=""
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
         if communityCards.isEmpty{
-            communityRows.addArrangedSubview(label("No local posts yet. Create your first post, or return when you have shared work."))
+            communityRows.addArrangedSubview(label("Nothing here yet. Write your first post or publish something you've made."))
         }
         for (index,item) in communityCards.enumerated(){
             let card=createCard(item,index:index)
@@ -639,17 +640,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.05))
         let rendered=window.isVisible && routeName()=="feed" && communityRows.arrangedSubviews.count==items.count*2
         let cards=communityRows.arrangedSubviews.compactMap{$0 as? NSStackView}
-        guard rendered,cards.count==items.count else{return false}
+        guard rendered,cards.count==items.count,communityContext.isHidden else{return false}
         for (index,card) in cards.enumerated(){
             guard let button=card.arrangedSubviews.last as? NSButton,button.isEnabled else{return false}
             button.performClick(nil)
             guard let expected=items[index]["id"] as? String,postID.stringValue==expected,
-                communitySelected?["id"] as? String==expected else{return false}
+                communitySelected?["id"] as? String==expected,!communityContext.isHidden else{return false}
         }
         window.orderOut(nil);clearPrivateViews();unlocked=false;refreshButtons()
         return communityRows.arrangedSubviews.isEmpty && communitySelected==nil &&
             communityCreation==nil && postID.stringValue.isEmpty && profileAudioPlayer==nil &&
-            routeName()=="account" && !communityNext.isEnabled
+            routeName()=="account" && !communityNext.isEnabled && communityContext.isHidden
     }
     @objc func selectCommunityCard(_ sender:NSButton){
         guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
@@ -662,7 +663,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communitySelectionLabel.stringValue="Selected · \(name) · \(title)"
         status.stringValue="Context actions are ready. Nothing changes until you approve."
         refreshButtons()
-        communityContext.scrollToVisible(communityContext.bounds)
+        window.contentView?.layoutSubtreeIfNeeded();communityContext.scrollToVisible(communityContext.bounds)
     }
     private func requestCommunityFeed(cursor:[String:Any]?=nil){
         let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]

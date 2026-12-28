@@ -60,3 +60,16 @@ test('concurrent private export has exactly one race-safe winner',async t=>{
  assert.equal(winners.filter(x=>x.status==='fulfilled').length,1);assert.deepEqual(await readdir(dest),['Paradise.dmg']);
  const bytes=await readFile(join(dest,'Paradise.dmg'));assert.equal(hash(bytes),winners.find(x=>x.status==='fulfilled').value.sha256);
 });
+
+test('native entry preserves explicit consent and provides single-action termination and child error feedback', async()=>{
+ const launcher=await readFile(join(root,'native/macos/launcher.swift'),'utf8');
+ const terminal=await readFile(join(root,'native/macos/terminal.swift'),'utf8');
+ assert.match(launcher,/title:"Open Canvas"/);
+ assert.match(launcher,/title:"Choose a template"/);
+ assert.match(launcher,/title:"Approve and install sample widget"/);
+ assert.match(launcher,/self\.children\[id\] === finished/);
+ assert.match(launcher,/finished\.terminationStatus != 0/);
+ assert.match(terminal,/if pid>0\{terminateGracefully\(\);status\.stringValue="Stopping shell and closing…";return false\}/);
+ assert.match(terminal,/guard a\.runModal\(\) == \.alertFirstButtonReturn,!terminateWhenStopped/);
+ assert.doesNotMatch(terminal,/Close again when stopped/);
+});

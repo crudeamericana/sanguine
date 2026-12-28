@@ -222,6 +222,11 @@ export function createCollaborationState({hasIdentity: identityLookup, publicRel
   }
   // Only the authenticated owner-store may supply this checkpoint. It is not a public
   // import or proof of historical identity verification. No historical seed bytes.
+  // Read-only freshness summary: no replay, cloning or retained-byte encoding.
+  function retentionIds(){
+    const t=time();
+    return [...claims.values()].filter(c=>fresh(c,t)).map(c=>c.record+':'+c.digest).sort();
+  }
   function checkpoint(){
     const t=time();
     const retention=[...claims.values()].filter(c=>fresh(c,t)).map(c=>({id:c.record,digest:c.digest,bytes:c.bytes.toString('base64')}));
@@ -277,5 +282,5 @@ export function createCollaborationState({hasIdentity: identityLookup, publicRel
     }
   }
   if(saved!==undefined)restore(saved);
-  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained,checkpoint});
+  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained,checkpoint,retentionIds});
 }

@@ -14,7 +14,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         // Restore exact synthetic fixture bytes even on a later assertion failure.
         defer std.sys.write_text("approved-widget.txt", original_widget)?
         defer std.sys.write_text("selected-theme.txt", original_theme)?
-        let state = sanguine_desktop.Workspace { layout: initial, widget_text: move widget }
+        let state = sanguine_desktop.Workspace { layout: initial, widget_text: move widget, has_widget: true }
         let sh = ui.Window.open(720.0, 520.0, "Sanguine native smoke", .Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2u8 }
         defer sh.close()
@@ -41,7 +41,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         w.input_with(mut state, .Activate { id: refresh }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
         let refreshed = w.step_with(state, mut sh, t, sanguine_desktop.draw)
         let _ = sh.present(mut w, refreshed, false)
-        if state.widget_text != "Synthetic revised widget" || !(state.appearance is .Light) || state.layout != arranged { return 10u8 }
+        if !state.has_widget || state.widget_text != "Synthetic revised widget" || !(state.appearance is .Light) || state.layout != arranged { return 10u8 }
         // Empty literal and invalid theme must preserve the last-good view.
         std.sys.write_text("approved-widget.txt", "")?
         std.sys.write_text("selected-theme.txt", "not a theme")?
@@ -55,6 +55,13 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let restored = w.step_with(state, mut sh, t, sanguine_desktop.draw)
         let _ = sh.present(mut w, restored, false)
         if state.widget_text != original_widget || !(state.appearance is .Dark) || state.layout != arranged { return 12u8 }
+        // User content equal to the empty-state copy is still real content.
+        std.sys.write_text("approved-widget.txt", "Start with a template, or make something of your own.")?
+        w.input_with(mut state, .Activate { id: refresh }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if !state.has_widget || state.widget_text != "Start with a template, or make something of your own." { return 17u8 }
+        std.sys.write_text("approved-widget.txt", original_widget)?
+        w.input_with(mut state, .Activate { id: refresh }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }
+        if !state.has_widget || state.widget_text != original_widget { return 18u8 }
         // A reviewed shared arrangement never auto-applies during content refresh.
         std.sys.write_text("shared-arrangement.txt", sanguine_desktop.encode_layout(initial))?
         w.input_with(mut state, .Activate { id: refresh }, sanguine_desktop.draw) { mut state, move msg, move cmds => sanguine_desktop.on(mut state, move msg, move cmds) }

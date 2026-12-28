@@ -64,3 +64,18 @@ test('opt-in recap records only subsequent trusted contributions, persists and d
  const again=await createSocialFixture({privateState,accounts});const replay=again.view(a).recognition.recap;assert.deepEqual(replay,rec);
  await again.action(a,{kind:'recap',preference:{kind:'dismiss',cursor:replay.cursor}});assert.equal(again.view(a).recognition.recap.items.length,0);assert.equal(again.view(b).recognition.recap.items.length,0);
 });
+
+test('unchanged private refresh uses only retention IDs and still rejects closed storage',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'paradise-refresh-'));await chmod(root,0o700);const key=randomBytes(32);let s;
+ try{
+  s=await openPrivateState({root,key});let fullReads=0,replaces=0;
+  const adapter={read(){fullReads++;return s.read()},retentionIds:s.retentionIds,async replace(x){replaces++;return s.replace(x)}};
+  const f=await createSocialFixture({privateState:adapter}),a=f.first;
+  await f.action(a,{kind:'room-create',title:'Private room'});
+  // Reopen graph against latest state to avoid mixed writer use.
+  const reopened=createSocialGraph({privateState:adapter});const reads=fullReads,writes=replaces;
+  for(let i=0;i<20;i++)await reopened.refreshPrivate();
+  assert.equal(fullReads,reads);assert.equal(replaces,writes);assert.equal(reopened.rooms(a).length,1);
+  await s.close();await assert.rejects(reopened.refreshPrivate(),/journal unavailable/);s=null;
+ }finally{await s?.close();key.fill(0);await rm(root,{recursive:true,force:true})}
+});

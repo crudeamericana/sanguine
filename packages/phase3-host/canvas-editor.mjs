@@ -74,12 +74,12 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const {c}=await prior();
   const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source};
   const layout=portable?"\nPortable title: "+portable.recipe.title+"\nDescription: "+portable.recipe.description+"\nLicense: "+portable.recipe.license+"\nUnsigned attribution: "+portable.recipe.provenance.author+"\nParents: "+enc(portable.recipe.provenance.parents)+"\nShared arrangement: "+enc(portable.recipe.layout)+"Theme and arrangement are not applied automatically.": "";
-  const result=review("promote",data,"Staged privately; nothing installed or changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
+  const result=review("promote",data,"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
  }
  async function perform(m){
   switch(m.kind){
-   case "canvas-status":{const {c,j}=await prior();return reply("Current canvas "+(c.text===null?"default":"selected")+"; "+(j?"previous version available":"no matching rollback")+".",{currentDigest:c.digest,previousAvailable:!!j})}
-   case "canvas-cancel":pending=null;candidate=null;return reply("Draft and review canceled; working canvas unchanged.")
+   case "canvas-status":{const {c,j}=await prior();return reply("Canvas: "+(c.text===null?"default":"selected")+"; "+(j?"previous view available":"no previous view available")+".",{currentDigest:c.digest,previousAvailable:!!j})}
+   case "canvas-cancel":pending=null;candidate=null;return reply("Draft discarded. Your Canvas hasn't changed.")
    case "canvas-stage":{
     pending=null;candidate=null;check(typeof m.text==="string"&&Buffer.byteLength(m.text)<=900,"literal draft exceeds bound");
     return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license??"UNLICENSED",blocks:[{type:"text",text:m.text}]}))
@@ -93,7 +93,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     pending=null;candidate=null;const portable=inspectPortableLayout(await readSelected(m.path,128*1024));return stage(portable.recipe.widget,portable,"selected-layout")
    }
    case "canvas-keep":{
-    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});return reply("Kept approved local widget in Tools. Canvas and arrangement unchanged.",{installedId:p.manifest.id,placement:"kept"});
+    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});return reply("Saved to Tools. Your Canvas stays as it is.",{installedId:p.manifest.id,placement:"kept"});
    }
    case "canvas-promote":{
     const d=consume(m,"promote");check((await current()).digest===d.before.digest,"canvas changed; review again");
@@ -103,13 +103,13 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
      catch{const actual=await current();if(actual.digest!==d.before.digest)throw Error("canvas write outcome uncertain; inspect status before retry");return reply("Installed locally, but canvas did not change. Review again.",{installedId,placement:"installed-not-placed"})}
     }
     if(d.portable){const v=inspectPortableLayout(Buffer.from(d.portable));const l=v.recipe.layout;try{await atomic(workspace,arrangement,"sanguine-layout-v1:"+(l.swapped?"1":"0")+(l.expanded?"1":"0")+"\n",64)}catch{return reply("Widget placement "+(placed?"completed":"unchanged")+"; shared arrangement could not be saved.",{installedId,placement:placed?"placed":"unchanged",arrangementSaved:false})}}
-    return reply((placed?"Approved version added to canvas. Canvas refresh shows it.":"Current widget unchanged.")+(d.portable?" Shared arrangement ready: use Apply shared arrangement on Canvas; choose theme separately.":""),{installedId,selectedId:installedId,selectedDigest,selectedVersion,placement:placed?"placed":"unchanged",arrangementSaved:!!d.portable})
+    return reply((placed?"Added to Canvas. Refresh to see it.":"Current widget unchanged.")+(d.portable?" Shared layout ready. Choose Use shared layout on Canvas. Theme stays as it is.":""),{installedId,selectedId:installedId,selectedDigest,selectedVersion,placement:placed?"placed":"unchanged",arrangementSaved:!!d.portable})
    }
    case "canvas-rollback-review":{
     pending=null;const {c,j}=await prior();check(j,"no matching previous canvas version");return review("rollback",{before:c,after:j.before},"Restore previous exact canvas display?\nCurrent:\n"+(c.text??"(default canvas)")+"\nRestore:\n"+(j.before.text??"(default canvas)")+"\nInstalled library, layout, theme and private files stay unchanged.")
    }
    case "canvas-rollback":{
-    const d=consume(m,"rollback"),{c,j}=await prior();check(j&&c.digest===d.before.digest&&j.before.digest===d.after.digest,"rollback changed; review again");await switchView(c,d.after);return reply("Previous canvas display restored. Refresh Canvas; installed library unchanged.",{placement:"placed"})
+    const d=consume(m,"rollback"),{c,j}=await prior();check(j&&c.digest===d.before.digest&&j.before.digest===d.after.digest,"rollback changed; review again");await switchView(c,d.after);return reply("Previous view restored. Refresh Canvas to see it. Your tools are unchanged.",{placement:"placed"})
    }
    case "canvas-export-review":{
     pending=null;check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
@@ -119,7 +119,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     return review("export",{bytes:out.bytes.toString(),digest:out.digest},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
    }
    case "canvas-export":{
-    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Reviewed portable layout saved locally (not published): "+exportPath,{exportPath})
+    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath})
    }
    default:fail("unsupported canvas editor action");
   }
