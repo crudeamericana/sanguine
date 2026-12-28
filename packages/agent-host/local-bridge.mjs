@@ -1,5 +1,5 @@
 // Trusted native private-pipe connection control plane. No key persistence or automatic calls.
-import readline from "node:readline";
+
 import {createConnections} from "./connections.mjs";
 import {providerOptions} from "./providers.mjs";
 import {scanHardware,recommendModels,createModelPullController} from "./hardware.mjs";
@@ -16,8 +16,18 @@ let closing=false;async function shutdown(){if(closing)return;closing=true;heart
 process.on("SIGTERM",()=>{shutdown().then(()=>process.exit(0),()=>process.exit(1))});
 const reply=(ok,text,count=0,details)=>{const selected=Boolean(mode||mcp),base={ok,text:String(text).slice(0,12000),count,...(details===undefined?{}:{details})};const fits=Buffer.byteLength(JSON.stringify(base))<18700;const pulse=heartbeat.finish(actionKind,ok&&fits&&heartbeatOK!==false,selected);const line=JSON.stringify({...base,heartbeat:pulse});console.log(fits?line:JSON.stringify({ok:false,text:"Response exceeds native review limit",count:0,heartbeat:pulse}))};
 const gb=n=>Number.isSafeInteger(n)?(n/1e9).toFixed(1)+" GB":"unknown";
-for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
- if(Buffer.byteLength(line)>12000)break;
+// Bound the input before decoding or buffering a full untrusted private-pipe frame.
+async function* frames(input){
+ let chunks=[],length=0;const decoder=new TextDecoder('utf-8',{fatal:true});
+ for await(const chunk of input){let start=0;for(let i=0;i<chunk.length;i++)if(chunk[i]===10){
+   const part=chunk.subarray(start,i);length+=part.length;if(length>12000)return;chunks.push(part);
+   yield decoder.decode(Buffer.concat(chunks,length));chunks=[];length=0;start=i+1;
+  }
+  const part=chunk.subarray(start);length+=part.length;if(length>12000)return;if(part.length)chunks.push(part);
+ }
+ if(length)yield decoder.decode(Buffer.concat(chunks,length));
+}
+for await(const line of frames(process.stdin)){
  try{
   actionKind=null;heartbeatOK=null;const m=JSON.parse(line);if(m.approved!==true)throw Error("approval required");actionKind=m.kind;heartbeat.begin(actionKind,true);
   if(m.kind==="heartbeat"){reply(true,"Local lifecycle only; no service health probe")}
@@ -26,13 +36,13 @@ for await(const line of readline.createInterface({input:process.stdin,crlfDelay:
   else if(m.kind==="plan-status"){
    const p=await openPlan(),v=await p.status();reply(true,"ChatGPT plan: "+v.state, v.accounts.length,JSON.stringify(v))
   }else if(m.kind==="plan-start"){
-   if(m.eligibleLocal!==true)throw Error("eligible local authorization required");const p=await openPlan(),v=await p.begin({accountId:m.accountId??null,approved:true,eligibleLocal:true});reply(true,"Continue in your system browser",0,JSON.stringify(v))
+   if(m.eligibleLocal!==true)throw Error("eligible local authorization required");const p=await openPlan(),v=await p.begin({accountId:m.accountId??null,approved:true,eligibleLocal:true});if(mode==="plan")mode="";planModel=null;planModels=[];reply(true,"Continue in your system browser",0,JSON.stringify(v))
   }else if(m.kind==="plan-cancel"){
-   plan?.cancel();reply(true,"Local ChatGPT sign-in attempt cancelled")
+   const canceled=plan?.cancel();reply(true,canceled?"Local ChatGPT sign-in cancellation requested":"No cancellable sign-in; refresh status to confirm")
   }else if(m.kind==="plan-select"){
    const p=await openPlan();await p.select({accountId:m.accountId,approved:true});planModel=null;planModels=[];if(mode==='plan')mode='';reply(true,"Account selected; load eligible models next")
   }else if(m.kind==="plan-models"){
-   const p=await openPlan();planModels=(await p.discover({approved:true})).slice(0,80);reply(true,"Choose an eligible model",planModels.length,JSON.stringify(planModels))
+   const p=await openPlan();planModels=(await p.discover({approved:true})).slice(0,80);if(mode==="plan")mode="";planModel=null;reply(true,"Choose an eligible model",planModels.length,JSON.stringify(planModels))
   }else if(m.kind==="plan-model-select"){
    if(!plan||!planModels.some(v=>v.slug===m.model))throw Error("choose an eligible discovered model");host.disconnect();mode="plan";planModel=m.model;reply(true,"ChatGPT plan model selected; each turn requires explicit plan consent")
   }else if(m.kind==="plan-signout"){

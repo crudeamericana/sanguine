@@ -47,3 +47,12 @@ test("actual private Unix ACP transport connects and disconnects user-owned fixt
  for(let i=0;i<20&&!closed;i++)await new Promise(r=>setTimeout(r,10));assert.equal(closed,true);
  }finally{c.disconnect();await new Promise(r=>server.close(r));await rm(d,{recursive:true,force:true})}
 });
+test('asynchronous model discovery cannot reselect after disconnect or a newer selection', async()=>{
+ let ready,release;const started=new Promise(r=>ready=r),blocked=new Promise(r=>release=r),digest='a'.repeat(64);
+ const server=http.createServer(async(q,r)=>{if(q.url==='/api/status'){ready();await blocked;r.end(JSON.stringify({cloud:{disabled:true}}))}else{r.end(JSON.stringify({models:[{name:'fixture',digest,size:1}]}))}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const c=createConnections('synthetic');
+ try{const work=c.connectOllama({port:server.address().port,model:'fixture',digest,approved:true});await started;c.disconnect();release();await assert.rejects(work,/selection changed/);await assert.rejects(c.send('never',{approved:true}),/denied/)}finally{release();await new Promise(r=>server.close(r))}
+});
+test('repeated connection selection does not retain obsolete provider slots or require app restart',()=>{
+ const c=createConnections('fixture');for(let i=0;i<160;i++){c.connectCompatible({port:9999,model:'user-local',approved:true,serviceControlled:true});c.disconnect()}assert.equal(c.history().length,0)
+});
