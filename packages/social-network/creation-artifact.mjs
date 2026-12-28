@@ -14,7 +14,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 const validDim=n=>Number.isSafeInteger(n)&&n>=1&&n<=4096;
 const fields=['format','kind','title','description','filename','version','size','digest','license','previous','preview'];
 export function validateCreationDescriptor(d){
- shape(d,fields);check(d.format==='paradise.creation.v1'&&['layout','file','image','video'].includes(d.kind)&&d.license==='CC0-1.0');
+ shape(d,fields);check(d.format==='paradise.creation.v1'&&['layout','file','image','video','audio'].includes(d.kind)&&d.license==='CC0-1.0');
  literal(d.title,128);literal(d.description,1024);check(typeof d.version==='string'&&/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(d.version));
  check(typeof d.filename==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(d.filename)&&!d.filename.includes('..'),'unsafe filename');
  check(Number.isSafeInteger(d.size)&&d.size>0&&d.size<=MAX&&typeof d.digest==='string'&&H.test(d.digest));
@@ -23,6 +23,7 @@ export function validateCreationDescriptor(d){
  if(d.kind==='layout'){shape(p,['kind','theme','swapped','expanded','widgetTitle']);check(p.kind==='layout'&&['light','dark'].includes(p.theme)&&typeof p.swapped==='boolean'&&typeof p.expanded==='boolean'&&d.filename.endsWith('.json'));if(p.widgetTitle!==null)literal(p.widgetTitle,128)}
  else if(d.kind==='image'){shape(p,['kind','width','height']);check(p.kind==='image-held'&&validDim(p.width)&&validDim(p.height)&&p.width*p.height<=8_000_000&&d.filename.endsWith('.png'))}
  else if(d.kind==='video'){shape(p,['kind','container']);check(p.kind==='video-held'&&['mp4','webm'].includes(p.container)&&d.filename.endsWith('.'+p.container))}
+ else if(d.kind==='audio'){shape(p,['kind','channels','sampleRate','frames']);check(p.kind==='audio-held'&&[1,2].includes(p.channels)&&[22050,44100,48000].includes(p.sampleRate)&&Number.isSafeInteger(p.frames)&&p.frames>0&&p.frames<=30*p.sampleRate&&d.size===44+p.frames*p.channels*2&&d.filename.endsWith('.wav'))}
  else{shape(p,['kind']);check(p.kind==='download-only')}
  return structuredClone(d);
 }
@@ -64,6 +65,7 @@ export function inspectCreation({bytes,kind,filename,title,description,license,r
  if(kind==='layout'){const r=inspectPortableLayout(b).recipe;check(r.license===license&&r.rightsConfirmed===true,'layout rights mismatch');preview={kind:'layout',...r.layout,widgetTitle:r.widget?inspectWidgetTitle(r.widget.manifest):null}}
  else if(kind==='image')preview=png(b);
  else if(kind==='video')preview=video(b,filename);
+ else if(kind==='audio')preview=wav(b);
  else if(kind==='file')preview={kind:'download-only'};
  else throw Error('unsupported creation kind');
  return validateCreationDescriptor({format:'paradise.creation.v1',kind,title,description,filename,version,size:b.length,digest:digest(b),license,previous,preview});
@@ -92,6 +94,19 @@ export function previewCreationImage({descriptor,bytes}){
   [prev,row]=[row,prev];
  }
  check(target===outHeight,'PNG preview incomplete');return {width:outWidth,height:outHeight,rgbaBase64:out.toString('base64')};
+}
+// Canonical simple PCM container only: no unknown chunks, metadata, codec or network.
+function wav(b){
+ check(b.length>44&&b.toString('ascii',0,4)==='RIFF'&&b.readUInt32LE(4)===b.length-8&&b.toString('ascii',8,16)==='WAVEfmt '&&b.readUInt32LE(16)===16&&b.readUInt16LE(20)===1&&b.toString('ascii',36,40)==='data'&&b.readUInt32LE(40)===b.length-44,'invalid canonical PCM WAV');
+ const channels=b.readUInt16LE(22),sampleRate=b.readUInt32LE(24),block=b.readUInt16LE(32),frames=(b.length-44)/block;
+ check([1,2].includes(channels)&&[22050,44100,48000].includes(sampleRate)&&block===channels*2&&b.readUInt32LE(28)===sampleRate*block&&b.readUInt16LE(34)===16&&Number.isSafeInteger(frames)&&frames>0&&frames<=sampleRate*30,'unsupported PCM WAV parameters');
+ return {kind:'audio-held',channels,sampleRate,frames};
+}
+// Explicit request only; caller must still require user Play consent.
+export function previewCreationAudio({descriptor,bytes}){
+ const d=validateCreationDescriptor(descriptor),b=bytesOf(bytes);check(d.kind==='audio','PCM WAV descriptor required');
+ check(same(d,inspectCreation({...d,bytes:b,rightsConfirmed:true})),'exact audio bytes mismatch');
+ return Buffer.from(b);
 }
 function inspectWidgetTitle(m){return JSON.parse(m).title}
 function same(a,b){return canonical(a)===canonical(b)}
