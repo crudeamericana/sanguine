@@ -12,7 +12,7 @@ private func canonicalPath(_ path:String)->String? {
 }
 
 enum LauncherArea:Int {case workspace=0,agent=1,community=2}
-final class Launcher:NSObject,NSWindowDelegate {
+final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
@@ -52,6 +52,8 @@ final class Launcher:NSObject,NSWindowDelegate {
     let root:URL, resources:URL
     var children:[String:Process]=[:]
     var busy=false,lastOK=false
+    private var shuttingDown=false
+    private var operation:Process?
     init(root:URL,resources:URL)throws{
         self.root=root;self.resources=resources
         super.init()
@@ -136,12 +138,24 @@ final class Launcher:NSObject,NSWindowDelegate {
     }
     func privateDir(_ url:URL)throws{
         let fm=FileManager.default
-        if !fm.fileExists(atPath:url.path){try fm.createDirectory(at:url,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
-        let a=try fm.attributesOfItem(atPath:url.path)
-        guard a[.type] as? FileAttributeType == .typeDirectory,
-              (((a[.posixPermissions] as? NSNumber)?.intValue ?? -1) & 0o077) == 0,
-              a[.ownerAccountID] as? NSNumber == NSNumber(value:getuid()) else{throw NSError(domain:"Sanguine",code:1)}
-        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:url.path)
+        let path=url.path
+        // Resolve system aliases in the parent, but refuse an app-owned leaf
+        // symlink before touching its target. All callers use root or direct
+        // children of the private root.
+        let parent=(path as NSString).deletingLastPathComponent
+        guard let canonicalParent=canonicalPath(parent) else{throw NSError(domain:"Sanguine",code:1)}
+        let exact=canonicalParent+"/"+(path as NSString).lastPathComponent
+        if path != root.path{
+            guard canonicalPath(root.path)==canonicalParent else{throw NSError(domain:"Sanguine",code:1)}
+        }
+        var st=stat()
+        if lstat(exact,&st) != 0{
+            guard errno==ENOENT else{throw NSError(domain:"Sanguine",code:1)}
+            try fm.createDirectory(at:URL(fileURLWithPath:exact,isDirectory:true),withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        }
+        guard lstat(exact,&st)==0,(st.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR),
+              st.st_uid==getuid(),(st.st_mode & 0o777)==0o700,
+              canonicalPath(path)==exact else{throw NSError(domain:"Sanguine",code:1)}
     }
     func bin(_ n:String)->URL{resources.appendingPathComponent("bin/"+n)}
     func resource(_ n:String)->String{resources.appendingPathComponent(n).path}
@@ -152,6 +166,7 @@ final class Launcher:NSObject,NSWindowDelegate {
         return p
     }
     func child(_ id:String,_ executable:URL,_ args:[String],cwd:URL,terminalRoot:URL?=nil){
+        guard !shuttingDown else{return}
         if let running=children[id],running.isRunning{
             _=NSRunningApplication(processIdentifier:running.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
             status.stringValue="Already open: "+id+(terminalRoot != nil ? "." : ". Use its tabs to switch sections.");return
@@ -195,9 +210,9 @@ final class Launcher:NSObject,NSWindowDelegate {
         }catch{status.stringValue="Sanguine Terminal unavailable"}
     }
     @objc func installSample(){
-        guard !busy,sample.isEnabled else{return};busy=true;lastOK=false;sample.isEnabled=false
+        guard !shuttingDown,!busy,sample.isEnabled else{return};busy=true;lastOK=false;sample.isEnabled=false
         let p=process(bin("node"),[resource("native/macos/prepare-projection.mjs"),root.appendingPathComponent("app-store").path,resource("sample-package"),root.appendingPathComponent("workspace").path],cwd:root)
-        do{try p.run();DispatchQueue.global().async{p.waitUntilExit();DispatchQueue.main.async{self.busy=false;self.lastOK=p.terminationStatus==0;self.status.stringValue=self.lastOK ? "Sample approved and installed" : "Sample installation refused";self.sample.isEnabled = !self.lastOK}}}
+        do{try p.run();operation=p;DispatchQueue.global().async{p.waitUntilExit();DispatchQueue.main.async{self.operation=nil;self.busy=false;guard !self.shuttingDown else{return};self.lastOK=p.terminationStatus==0;self.status.stringValue=self.lastOK ? "Sample approved and installed" : "Sample installation refused";self.sample.isEnabled = !self.lastOK}}}
         catch{busy=false;sample.isEnabled=true;status.stringValue="Sample installation refused"}
     }
     @objc func openManual(){
@@ -266,17 +281,18 @@ final class Launcher:NSObject,NSWindowDelegate {
         catch{status.stringValue="Cleanup demo unavailable"}
     }
     @objc func openNode(){
-        if busy||children["local node settings"]?.isRunning == true{return}
+        if shuttingDown||busy||children["local node settings"]?.isRunning == true{return}
         let d=root.appendingPathComponent("node")
         do{
             try privateDir(d);busy=true;status.stringValue="Preparing isolated settings…"
             let p=process(bin("node"),[resource("native/macos/bootstrap-local.mjs"),d.path],cwd:root)
             let out=Pipe();p.standardOutput=out
-            try p.run()
+            try p.run();operation=p
             DispatchQueue.global().async{
                 let data=out.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
                 DispatchQueue.main.async{
-                    self.busy=false
+                    self.operation=nil;self.busy=false
+                    guard !self.shuttingDown else{return}
                     guard p.terminationStatus==0,data.count<4096,
                           let j=try? JSONSerialization.jsonObject(with:data) as? [String:Int],
                           let ws=j["ws"],let port=j["port"] else{self.status.stringValue="Node settings unavailable";return}
@@ -285,7 +301,16 @@ final class Launcher:NSObject,NSWindowDelegate {
             }
         }catch{busy=false;status.stringValue="Node settings unavailable"}
     }
-    func shutdown(){for p in children.values where p.isRunning{p.terminate()}}
+    func shutdown(){
+        guard !shuttingDown else{return};shuttingDown=true
+        let running=Array(children.values)+(operation.map{[$0]} ?? [])
+        for p in running where p.isRunning{p.terminate()}
+        // Terminal performs bounded child-group shutdown on SIGTERM. Give it
+        // that window; no new helper can open from an asynchronous callback.
+        let until=Date().addingTimeInterval(3)
+        while Date()<until && running.contains(where:{$0.isRunning}){Thread.sleep(forTimeInterval:0.025)}
+    }
+    func applicationWillTerminate(_ notification:Notification){shutdown()}
     func windowShouldClose(_ sender:NSWindow)->Bool{shutdown();NSApp.terminate(nil);return false}
 }
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
@@ -293,9 +318,10 @@ let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]
 guard args.isEmpty || smoke,let resources=Bundle.main.resourceURL else{exit(2)}
 let root:URL
 if smoke{root=URL(fileURLWithPath:args[1],isDirectory:true)}
-else{guard let d=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else{exit(2)};root=d.appendingPathComponent("Sanguine")}
+else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}
 let l:Launcher
 do{l=try Launcher(root:root,resources:resources)}catch{exit(3)}
+app.delegate=l
 defer{l.shutdown()}
 l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if smoke{
@@ -334,5 +360,6 @@ if smoke{
     probe.standardError=FileHandle.standardError;probe.standardOutput=FileHandle.standardOutput
     do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
     guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
-    print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, no implicit terminal or local-node start.")
+    l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{exit(49)}
+    print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
 }else{app.run()}

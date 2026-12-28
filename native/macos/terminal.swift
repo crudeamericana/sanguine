@@ -117,6 +117,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     private var cwd:URL
     private var pid:pid_t=0,master:Int32 = -1
     var shellStopped:Bool { pid==0 && master<0 }
+    var idleWithoutPolling:Bool { shellStopped && timer==nil }
     private var timer:Timer?
     private var outputFilter=EscapeFilter()
     private var terminationSignal:DispatchSourceSignal?
@@ -154,12 +155,19 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         let view=NSView();stack.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:view.leadingAnchor),stack.trailingAnchor.constraint(equalTo:view.trailingAnchor),stack.topAnchor.constraint(equalTo:view.topAnchor),stack.bottomAnchor.constraint(equalTo:view.bottomAnchor),scroll.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40),scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160),commands.widthAnchor.constraint(equalTo:scroll.widthAnchor),info.widthAnchor.constraint(equalTo:scroll.widthAnchor),directory.widthAnchor.constraint(equalTo:scroll.widthAnchor),status.widthAnchor.constraint(equalTo:scroll.widthAnchor)])
         window.contentView=view;window.center();refreshControls()
-        timer=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
         _=signal(SIGTERM,SIG_IGN)
         let sig=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main)
         sig.setEventHandler{[weak self] in self?.terminateGracefully()}
         terminationSignal=sig;sig.resume()
     }
+    // An idle, unopened or exited shell requires no periodic work. Poll only
+    // during an active explicit PTY session or its bounded output drain.
+    private func startPolling(){
+        guard timer==nil else{return}
+        let t=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
+        t.tolerance=0.025;timer=t
+    }
+    private func stopPolling(){timer?.invalidate();timer=nil}
     private func refreshControls(){
         let running=pid>0 && stopAt==nil && master>=0
         startButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped;folderButton.isEnabled=pid==0 && master<0 && !terminateWhenStopped
@@ -181,7 +189,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Unable to start the system PTY shell. No unrestricted fallback.";return}
         pid=child;stopAt=nil;drainUntil=nil;buffer.removeAll();outputFilter=EscapeFilter();dirty=true
         status.stringValue="Running locally. Networking blocked; use typed commands only."
-        refreshControls();window.makeFirstResponder(input)
+        startPolling();refreshControls();window.makeFirstResponder(input)
     }
     @discardableResult private func readOutput(_ fd:Int32)->Bool{
         guard master==fd else{return false}
@@ -217,7 +225,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         input.stringValue="";writeBytes(Data((line+"\n").utf8))
     }
     @objc private func interrupt(){writeBytes(Data([3]))}
-    @objc private func clearOutput(){buffer.removeAll();dirty=true;output.string=""}
+    @objc private func clearOutput(){buffer.removeAll();dirty=false;output.string=""}
     @objc private func stop(){
         guard pid>0,stopAt==nil else{return}
         stopAt=Date();input.stringValue="";closePTY()
@@ -233,6 +241,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         if dirty{dirty=false;output.string=displayText(buffer);output.scrollToEndOfDocument(nil)}
         if pid==0{
             if let until=drainUntil,master<0 || Date()>=until{drainUntil=nil;closePTY();status.stringValue="Shell stopped."}
+            if master<0{stopPolling()}
             return
         }
         var state:Int32=0
@@ -241,7 +250,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
             pid=0;stopAt=nil
             if terminateWhenStopped{finishTermination();return}
             if master>=0{drainUntil=Date().addingTimeInterval(0.5);status.stringValue="Shell exited. Reading remaining output…"}else{status.stringValue="Shell stopped."}
-            refreshControls()
+            refreshControls();if master<0{stopPolling()}
         }else if let began=stopAt{
             let age=Date().timeIntervalSince(began)
             if age>2{_=Darwin.kill(-pid,SIGKILL)}else if age>0.6{_=Darwin.kill(-pid,SIGTERM)}
@@ -258,7 +267,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     }
     private func finishTermination(){
         guard pid==0 else{return}
-        timer?.invalidate();timer=nil;terminationSignal?.cancel();terminationSignal=nil;closePTY();NSApp.terminate(nil)
+        stopPolling();terminationSignal?.cancel();terminationSignal=nil;closePTY();NSApp.terminate(nil)
     }
     func windowWillClose(_ notification:Notification){terminateGracefully()}
 }
@@ -337,8 +346,8 @@ if smoke{
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
 let panel=TerminalPanel(root:root,cli:cli);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if windowSmoke{
-    guard panel.window.isVisible,panel.shellStopped else{exit(5)}
-    print("PASS: actual installed terminal window opened stopped; no shell started.")
+    guard panel.window.isVisible,panel.shellStopped,panel.idleWithoutPolling else{exit(5)}
+    print("PASS: actual installed terminal window opened stopped with zero periodic polling; no shell started.")
     exit(0)
 }
 app.run()
