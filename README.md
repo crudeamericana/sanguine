@@ -13,7 +13,7 @@ The current cohesive design candidate gives these three areas a calm navigation 
 
 **Living Profiles:** [Living Profiles v1](docs/living-profiles.md) adds a private-first MySpace-inspired editor, signed versions, credited remixes and local retention. Actual portable tests and [new native profile acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52245465554) passed; installed renderer and signed private/public save/reopen verified. Current measured DMG 235.43 MB, no retained artifact. The previous baseline Mac acceptance remains verified.
 
-**Agent Companion v1 candidate:** [truthful heartbeat and optional cosmetic recognition](docs/agent-companion.md) uses trusted lifecycle events, actual consent, minimal native animation and verified local achievement evidence. Portable acceptance passed; current native gate pending.
+**Agent Companion v1:** [truthful heartbeat and optional cosmetic recognition](docs/agent-companion.md) uses trusted lifecycle events, actual consent, minimal native animation and verified local achievement evidence. 127/127 portable checks and [corrected Apple Silicon acceptance](https://github.com/crudeamericana/sanguine/actions/runs/52254897576) passed, including actual agent dispatch/completion, renderer and installed profile appearance/reopen. Latest measured DMG 235.52 MB; no retained installer.
 
 ## What you can build
 
