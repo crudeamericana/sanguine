@@ -20,9 +20,9 @@ function setToggle(map, key, value, cap) {
   map.set(key, true);
 }
 
-export function createFeedState({ hasIdentity, publicRelease, publicProject, isActive = hasIdentity } = {}) {
-  if (typeof hasIdentity !== 'function' || typeof isActive !== 'function' || typeof publicRelease !== 'function' || typeof publicProject !== 'function') fail('trusted feed resolvers required');
-  const posts = new Map(), profiles = new Map(), follows = new Map(), likes = new Map(), blocks = new Map(), mutes = new Map(), suppressed = new Set(), events = new Map(), actorEvents = new Map(), publications = new Map();
+export function createFeedState({ hasIdentity, publicRelease, publicProject, publicCreation = () => null, isActive = hasIdentity } = {}) {
+  if (typeof hasIdentity !== 'function' || typeof isActive !== 'function' || typeof publicRelease !== 'function' || typeof publicProject !== 'function' || typeof publicCreation !== 'function') fail('trusted feed resolvers required');
+  const posts = new Map(), profiles = new Map(), follows = new Map(), likes = new Map(), blocks = new Map(), mutes = new Map(), suppressed = new Set(), events = new Map(), actorEvents = new Map(), publications = new Map(), creations = new Map();
   let sequence = 0, generation = 0;
   function viewerId(viewer) { if (viewer === null || viewer === undefined) return null; id(viewer); if (!hasIdentity(viewer)) fail('unknown viewer'); return viewer; }
   function identity(value) { id(value); if (!hasIdentity(value)) fail('unknown actor'); return value; }
@@ -36,9 +36,26 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
       return { id:id(release.id), author:identity(release.author), projectId:id(release.projectId), title:literal(release.title, LIMIT.title), description:literal(release.description, LIMIT.text), version:literal(release.version, 80) };
     } catch { return null; }
   }
+  function creationReference(creationId) {
+    const row = publicCreation(creationId);
+    if (!row || row.id !== creationId || row.visibility !== 'public') return null;
+    try {
+      exact(row,['id','actor','title','description','version','visibility','kind','digest','size','license','previous','postType']);
+      if (!['publish','photo','video'].includes(row.postType)||!['layout','file','image','video'].includes(row.kind)
+        ||row.postType==='photo'&&row.kind!=='image'||row.postType==='video'&&row.kind!=='video'
+        ||!Number.isSafeInteger(row.size)||row.size<1||row.size>4194304
+        ||!(/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/).test(row.version)||row.license!=='CC0-1.0'
+        ||typeof row.title!=='string'||Buffer.byteLength(row.title)>128||typeof row.description!=='string'||Buffer.byteLength(row.description)>1024
+        ||row.previous!==null&&(id(row.previous)===creationId)) return null;
+      return {id:id(row.id),actor:identity(row.actor),title:literal(row.title,128),description:literal(row.description,1024),version:literal(row.version,80),visibility:'public',kind:row.kind,digest:id(row.digest),size:row.size,license:literal(row.license,128),previous:row.previous,postType:row.postType};
+    } catch { return null; }
+  }
   function visible(row, viewer, depth = 0, seen = new Set()) {
     if (!row || depth > LIMIT.depth || seen.has(row.id) || suppressed.has(row.id) || !active(row.author) || hidden(viewer,row.author)) return false;
-    if (row.type === 'publish') {
+    if (row.creationId) {
+      const creation=creationReference(row.creationId);
+      if (!creation || creation.actor!==row.author || creation.postType!==row.type || hash(creation)!==row.creationHash) return false;
+    } else if (row.type === 'publish') {
       const release = releaseReference(row.releaseId);
       if (!release || release.author !== row.author || release.projectId !== row.projectId || hash(release) !== row.releaseHash) return false;
     }
@@ -74,6 +91,21 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
     insert({ id: postId, type: 'publish', author: release.author, projectId: release.projectId, releaseId, releaseHash: hash(release) });
     publications.set(releaseId, postId);
     generation++;
+    return postId;
+  }
+  function addCreation(creationId) {
+    id(creationId);
+    const creation=creationReference(creationId);
+    if (!creation||!active(creation.actor)) fail('creation unavailable');
+    const postId=hash({domain:'paradise.feed.creation.v1',creationId});
+    const existing=creations.get(creationId);
+    if (existing) {
+      if (posts.get(existing)?.creationHash!==hash(creation)) fail('changed immutable creation');
+      return existing;
+    }
+    if (posts.has(postId)) fail('post collision');
+    insert({id:postId,type:creation.postType,author:creation.actor,creationId,creationHash:hash(creation)});
+    creations.set(creationId,postId);generation++;
     return postId;
   }
   function apply(envelope) {
@@ -153,7 +185,8 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
     const out={id:row.id,type:row.type,author:row.author,sequence:row.sequence,likes:countLikes(row,viewer),liked:viewer!==null&&likes.has(pairs(viewer,row.id)),profile:profile(row.author,viewer)};
     if(row.text!==undefined) out.text=row.text;
     if(row.target) out.target=row.target;
-    if(row.type==='publish') { out.release=releaseReference(row.releaseId); out.projectId=row.projectId; }
+    if(row.creationId) out.creation=creationReference(row.creationId);
+    else if(row.type==='publish') { out.release=releaseReference(row.releaseId); out.projectId=row.projectId; }
     return out;
   }
   function post(postId,viewer=null) { return card(posts.get(id(postId)),viewerId(viewer)); }
@@ -183,13 +216,24 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
     const rows=[...posts.values()].filter(r=>{
       if(r.type==='comment'||!visible(r,viewer)) return false;
       if(mode==='following'&&(viewer===null||r.author!==viewer&&!follows.has(pairs(viewer,'actor:'+r.author))&&(!r.projectId||!follows.has(pairs(viewer,'project:'+r.projectId))))) return false;
-      const release=r.type==='publish'?releaseReference(r.releaseId):null;
+      const release=r.creationId?creationReference(r.creationId):r.type==='publish'?releaseReference(r.releaseId):null;
       const label=profiles.get(r.author);
       return !query || [r.text,release?.title,release?.description,label?.name].some(s=>typeof s==='string'&&s.toLowerCase().includes(query));
     });
     const counts=likeCounts(viewer);
     rows.sort((a,b)=>(mode==='discover'?(counts.get(b.id)??0)-(counts.get(a.id)??0):0)||b.sequence-a.sequence||a.id.localeCompare(b.id));
     return paginate(rows,viewer,opts,'feed',counts);
+  }
+  function portfolio(actor,viewer=null,opts={}) {
+    viewer=viewerId(viewer);id(actor);
+    const query=literal(opts.query??'',128,0).toLowerCase();
+    const rows=[...posts.values()].filter(r=> {
+      if(r.author!==actor||r.type!=='publish'||!visible(r,viewer)) return false;
+      const release=r.creationId?creationReference(r.creationId):releaseReference(r.releaseId);
+      return !query||[release?.title,release?.description].some(s=>typeof s==='string'&&s.toLowerCase().includes(query));
+    })
+      .sort((a,b)=>b.sequence-a.sequence||a.id.localeCompare(b.id));
+    return paginate(rows,viewer,opts,'portfolio:'+actor);
   }
   function thread(postId,viewer=null,opts={}) {
     viewer=viewerId(viewer); const parent=posts.get(id(postId));
@@ -205,5 +249,5 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, isA
     const fs=values(follows);
     return {followingActors:fs.filter(k=>k.startsWith('actor:')).map(k=>k.slice(6)).filter(active),followingProjects:fs.filter(k=>k.startsWith('project:')).map(k=>k.slice(8)).filter(x=>publicProject(x)),muted:values(mutes),blocked:values(blocks)};
   }
-  return Object.freeze({apply,addPublished,feed,post,thread,profile,suppress,restore,relations});
+  return Object.freeze({apply,addPublished,addCreation,feed,portfolio,post,thread,profile,suppress,restore,relations});
 }
