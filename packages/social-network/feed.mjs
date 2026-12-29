@@ -180,9 +180,9 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, pub
     if (!active(actor)||hidden(viewer,actor)) return null;
     return profiles.get(actor) ? { ...profiles.get(actor) } : { actor, name: null, bio: '' };
   }
-  function card(row,viewer) {
+  function card(row,viewer,counts) {
     if (!visible(row,viewer)) return null;
-    const out={id:row.id,type:row.type,author:row.author,sequence:row.sequence,likes:countLikes(row,viewer),liked:viewer!==null&&likes.has(pairs(viewer,row.id)),profile:profile(row.author,viewer)};
+    const out={id:row.id,type:row.type,author:row.author,sequence:row.sequence,likes:counts ? counts.get(row.id)??0 : countLikes(row,viewer),liked:viewer!==null&&likes.has(pairs(viewer,row.id)),profile:profile(row.author,viewer)};
     if(row.text!==undefined) out.text=row.text;
     if(row.target) out.target=row.target;
     if(row.creationId) out.creation=creationReference(row.creationId);
@@ -206,7 +206,7 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, pub
       if(opts.cursor.tag!==tag||opts.cursor.snapshot!==snapshot||!Number.isSafeInteger(opts.cursor.offset)||opts.cursor.offset<0||opts.cursor.offset>rows.length) fail('stale or invalid cursor');
       offset=opts.cursor.offset;
     }
-    const items=rows.slice(offset,offset+limit).map(r=>card(r,viewer)).filter(Boolean);
+    const items=rows.slice(offset,offset+limit).map(r=>card(r,viewer,counts)).filter(Boolean);
     return {items,nextCursor:offset+limit<rows.length?{tag,snapshot,offset:offset+limit}:null};
   }
   function feed(viewer=null, opts={}) {

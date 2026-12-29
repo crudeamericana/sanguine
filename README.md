@@ -9,7 +9,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-**Latest elevation completion candidate:** [implementation and verification](docs/paradise-elevation-completion.md) — spatial v3 Canvas, direct reviewed Community board Remix, editable signed profile animation, supervised earned-companion appearance, interactive literal previews and synchronized floating snapshots. 328/328 selected portable and 5/5 independent protocol tests passed. Actual native Mac acceptance and private installer still pending. No new dependencies. Native results below are historical.
+**Latest elevation completion candidate:** [implementation and verification](docs/paradise-elevation-completion.md) — spatial v3 Canvas, direct reviewed Community board Remix, editable signed profile animation, supervised earned-companion appearance, interactive literal previews and synchronized floating snapshots. 328/328 selected portable and 5/5 independent protocol tests passed on the preceding elevation source. [Final pre-Mac audit and optimization](docs/pre-mac-final-audit.md): 330/330 selected portable and 5/5 independent protocol checks pass. Actual native Mac acceptance and private installer still pending. No new dependencies. Native results below are historical.
 
 The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). [Apple Silicon installer QA passed](https://github.com/crudeamericana/sanguine/actions/runs/52218033140), including actual terminal PTY and reinstall persistence. Measured signed DMG: 235.3 MB; private beta delivery still pending.
 
@@ -49,18 +49,18 @@ Portable checks previously passed: [unified workspace (137/137)](https://github.
 
 Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/verification.md), [Apple Silicon internal package](https://github.com/crudeamericana/sanguine/blob/phase3-completion/docs/phase2-verification.md) and [independent encrypted review](https://github.com/crudeamericana/sanguine/blob/social-independent-review/docs/independent-review-spec.md).
 
-**Internal Mac installer QA passed; no retained installer or public release yet.** The tested ad-hoc DMG was temporary. Next: combined Step3/4 native acceptance, final QA and private installer, then owner beta and peer testing. Real provider login, human proof and public federation remain separately gated. Living Profiles and companion heartbeat v1 are native verified; staged recipes and portable selected layouts are under native acceptance. Unified Community v1 and independent read-only protocol are implemented portable candidates; native acceptance and broader runtime/client features remain gated.
+**Internal Mac installer QA passed; no retained installer or public release yet.** The tested ad-hoc DMG was temporary. Next: exact current native acceptance and private installer, then owner beta and peer testing. Real provider login, human proof and public federation remain separately gated. Living Profiles and companion heartbeat v1 are native verified; staged recipes and portable selected layouts are under native acceptance. Unified Community v1 and independent read-only protocol are implemented portable candidates; native acceptance and broader runtime/client features remain gated.
 
 ## Start here
 
-- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/AGENTS.md): development, permissions and agent onboarding.
-- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa/vendor/blood/0.0.23): official language guide and examples.
+- [AGENTS.md](https://github.com/crudeamericana/sanguine/blob/standalone-elevation-complete/AGENTS.md): development, permissions and agent onboarding.
+- [Pinned Blood manual](https://github.com/crudeamericana/sanguine/tree/standalone-elevation-complete/vendor/blood/0.0.23): official language guide and examples.
 - [Design system](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/design-system.md) · [Terminal and CLI](https://github.com/crudeamericana/sanguine/blob/standalone-final-qa/docs/standalone-terminal-cli.md) · [Technical documentation](https://github.com/crudeamericana/sanguine/tree/standalone-final-qa/docs).
 
 In an isolated development environment with Node 24:
 
 ```sh
-git clone --branch standalone-final-qa --single-branch https://github.com/crudeamericana/sanguine.git
+git clone --branch standalone-elevation-complete --single-branch https://github.com/crudeamericana/sanguine.git
 cd sanguine
 # Read AGENTS.md first.
 node tools/blood/verify-manual.mjs

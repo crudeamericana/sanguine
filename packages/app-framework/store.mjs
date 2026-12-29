@@ -48,7 +48,15 @@ export class AppStore {
   let raw;try{raw=regular(this.#state,MAX_STATE);}catch(e){this.#cache=null;if(e.code==='ENOENT')return {format:1,apps:[]};throw e;}
   // Never trust cached timestamps/inodes. Reopen, validate private file and read
   // exact bounded bytes each time. Only identical bytes reuse verified parsing.
-  if(!mutable&&this.#cache&&raw.equals(this.#cache.raw))return this.#cache.state;
+  if(this.#cache&&raw.equals(this.#cache.raw)){
+   if(!mutable)return this.#cache.state;
+   // Only application records and version arrays are mutable in transactions.
+   // Verified immutable version records are never exposed or edited; reuse
+   // their verification only after reopening and comparing the exact bytes.
+   const apps=this.#cache.state.apps.map(a=>({...a,versions:[...a.versions]}));
+   for(const app of apps)for(const record of app.versions)transactionPackages.set(record,this.#cache.packages.get(record));
+   return {format:1,apps};
+  }
   this.#cache=null;
   const packages=transactionPackages??new WeakMap(),state=verifyState(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw)),packages);
   check(raw.toString('utf8')===canonical(state)+'\n','noncanonical store state');
@@ -66,6 +74,7 @@ export class AppStore {
    // rather than reporting durable completion when durability is unknown.
    const dir=fs.openSync(this.#root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
    try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+   this.#cache={raw:Buffer.from(raw),state,packages};
   }finally{if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp);}catch(e){if(e.code!=='ENOENT')throw e;}}
  }
  #update(fn){

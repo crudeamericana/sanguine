@@ -175,3 +175,5 @@ test('creation revocation hides mixed feed, direct and portfolio reads, and desc
  creations.set(r.id,r);active.delete(a);
  assert.equal(state.feed().items.length,0);
 });
+
+test('page like counts stay equal to fresh single-post counts after visibility changes',()=>{const {state,a,b,c,d,active,act}=setup();const p=act(0,'feed.post',{text:'p'}),q=act(1,'feed.post',{text:'q'});for(const [i,target] of [[1,p],[2,p],[3,p],[0,q],[2,q]])act(i,'feed.like',{target,enabled:true});const check=()=>{for(const viewer of [null,a,b,d])for(const mode of ['all','discover']){const page=state.feed(viewer,{mode,limit:1});for(const row of page.items)assert.deepEqual(row,state.post(row.id,viewer));if(page.nextCursor)for(const row of state.feed(viewer,{mode,limit:1,cursor:page.nextCursor}).items)assert.deepEqual(row,state.post(row.id,viewer));}};check();act(0,'feed.mute',{target:c,enabled:true});check();act(3,'feed.block',{target:a,enabled:true});check();active.delete(c);check();act(1,'feed.like',{target:p,enabled:false});check();});

@@ -103,3 +103,15 @@ test('store refuses a FIFO without blocking a trusted process',()=>withStore((st
  const file=path.join(dir,'state.json');const p=spawnSync('mkfifo',[file]);assert.equal(p.status,0);fs.chmodSync(file,0o600);
  const child=spawnSync(process.execPath,['--input-type=module','-e','import {AppStore} from '+JSON.stringify(new URL('./store.mjs',import.meta.url).href)+';try{new AppStore(process.argv[1]).list();process.exit(2)}catch{process.exit(0)}',dir],{timeout:3000});assert.equal(child.status,0,child.error?.message);
 }));
+
+test('durable transaction cache does not reuse stale bytes or a failed transaction',()=>withStore((s,dir)=>{
+ const a=fixture(),b=fixture({version:'0.1.1',blocks:[{type:'text',text:'new'}],resources:[]});
+ s.install(a,approve(a));s.install(b,approve(b));s.rollback('demo-app','0.1.0',approve(a));
+ const file=path.join(dir,'state.json'),before=fs.readFileSync(file);
+ assert.throws(()=>s.installBatch([{bytes:b,approval:approve(b)},{bytes:fixture({version:'0.1.1',blocks:[{type:'text',text:'conflict'}],resources:[]}),approval:approve(fixture({version:'0.1.1',blocks:[{type:'text',text:'conflict'}],resources:[]}))}]),/immutable version/);
+ assert.deepEqual(fs.readFileSync(file),before);assert.equal(s.list()[0].version,'0.1.0');
+ const external=new AppStore(dir);external.disable('demo-app');assert.equal(s.list()[0].enabled,false);
+ const stat=fs.statSync(file),bad=Buffer.from(fs.readFileSync(file));bad[bad.indexOf(Buffer.from('hello'))]=120;
+ fs.writeFileSync(file,bad);fs.utimesSync(file,stat.atime,stat.mtime);
+ assert.throws(()=>s.disable('demo-app'));assert.deepEqual(fs.readFileSync(file),bad);
+}));
