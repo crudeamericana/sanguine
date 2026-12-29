@@ -9,7 +9,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-**Unified Step 1 candidate:** [implementation and verification](docs/paradise-unified-step1.md) — persistent route shell, deterministic shared Sanguine palette, contextual Community/Agent/Tools. 341/342 portable checks passed; the sole held Unix listener was denied by the managed environment. Five independent protocol checks passed. Native compilation and actual same-window renderer integration are explicitly held.
+**Unified Step 1 candidate:** [implementation and verification](docs/paradise-unified-step1.md) — persistent route shell, deterministic shared Sanguine palette, contextual Community/Agent/Tools. **342/342 portable checks passed** on one free standard Ubuntu runner against the exact source, including the real Unix ACP socket fixture ([verified run](https://github.com/crudeamericana/sanguine/actions/runs/52599252597)). Five independent protocol checks passed. Native compilation and actual same-window renderer integration are explicitly held.
 
 **Unified product design:** [consolidated design and engineering specification](docs/paradise-unified-design-spec.md) — Modern Apple meets MySpace, written in blood. One primary shell, shared visual system, contextual Canvas / Community / Agent, future universal Search, measured native performance, and gated executable creation. This is the roadmap, not a claim of completed native acceptance.
 
