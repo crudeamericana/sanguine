@@ -4,17 +4,18 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)" || exit 2
 test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || exit 2
 swiftc --version || exit 2
+node "$ROOT/tools/design/generate-native-theme.mjs" --check || exit 2
 status=0
 check() {
   local file="$1"; shift
   printf '\nTypechecking %s\n' "$file"
   swiftc -swift-version 5 -typecheck "$@" "$ROOT/native/macos/$file" || status=1
 }
-check launcher.swift -framework AppKit
+check launcher.swift -framework AppKit "$ROOT/native/macos/paradise-theme.swift"
 check terminal.swift -framework AppKit
-check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit
+check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift"
 check node-control.swift -framework AppKit
-check social-local.swift -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift"
-check companion.swift -framework AppKit "$ROOT/native/macos/companion-pet-view.swift"
+check social-local.swift -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-theme.swift"
+check companion.swift -framework AppKit "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-theme.swift"
 check chatgpt-credential.swift -framework Security
 exit "$status"

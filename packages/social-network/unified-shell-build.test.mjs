@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const read = name => readFileSync(new URL('../../'+name,import.meta.url),'utf8');
+const entry = name => 'native/macos/'+name;
+const sourceFiles = ['launcher.swift','phase3-tools.swift','social-local.swift','companion.swift'];
+
+test('every themed native entry compiles with the same generated presentation adapter',()=>{
+ const typecheck=read(entry('check-swift.sh'));
+ const packageProof=read(entry('prove-beta.sh'));
+ for(const file of sourceFiles){
+  const checkLine=typecheck.split('\n').find(line=>line.startsWith('check '+file+' '));
+  const buildLine=packageProof.split('\n').find(line=>line.startsWith('swiftc ')&&line.includes('/'+file+'"'));
+  assert.ok(checkLine?.includes('/paradise-theme.swift"'),file+' typecheck adapter');
+  assert.ok(buildLine?.includes('/paradise-theme.swift"'),file+' package adapter');
+  assert.match(read(entry(file)),/@main\s+struct\s+/u,file+' multi-source entry point');
+ }
+ const proof=read(entry('prove-companion.sh'));
+ assert.match(proof,/swiftc[^\n]*paradise-theme\.swift[^\n]*companion\.swift[^\n]*companion-pet-view\.swift/u);
+});
+
+test('visual refactor preserves pinned compiler and isolated resource build',()=>{
+ const theme=read(entry('paradise-theme.swift'));
+ // The native theme is presentation only and must not gain access to host state.
+ assert.doesNotMatch(theme,/\b(?:Process|URLSession|FileHandle|FileManager|SecItem|DispatchSource)\b/u);
+ for (const script of ['check-swift.sh','prove-native.sh','prove-beta.sh']) assert.match(read(entry(script)),/generate-native-theme\.mjs" --check/u);
+ assert.match(read(entry('prove-native.sh')),/verified official macOS arm64 Blood 0\.0\.23/u);
+ assert.match(read(entry('prove-beta.sh')),/"version":"0\.0\.23"/u);
+ assert.doesNotMatch(read(entry('prove-beta.sh')),/switchblade|bwasm|blood-0\.0\.26|npm install/u);
+});

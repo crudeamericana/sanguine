@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# Build both native surfaces only from the exact canonical presentation tokens.
+node "$ROOT/tools/design/generate-native-theme.mjs" --check
 : "${BLOOD_BIN:?verified official macOS arm64 Blood 0.0.23}"
 test "$(uname -m)" = arm64
 test "$(uname -s)" = Darwin

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# Build both native surfaces only from the exact canonical presentation tokens.
+node "$ROOT/tools/design/generate-native-theme.mjs" --check
 # Staging is separately executable on Linux for exact portable QA; the full
 # build below remains Apple Silicon only. The same function assembles both.
 stage_resources(){
@@ -49,17 +51,17 @@ MOUNT="$TMP/mount";mkdir "$MOUNT"
 trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
-swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
+swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
-swiftc -swift-version 5 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
+swiftc -swift-version 5 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
 "$RES/bin/social-local" --living-profile-self-test
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 # QA-only proof executables stay outside the installed application.
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/companion"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/companion"
 "$RES/bin/companion" --companion-pet-self-test
 swiftc -swift-version 5 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
 "$RES/bin/chatgpt-credential" --synthetic-test

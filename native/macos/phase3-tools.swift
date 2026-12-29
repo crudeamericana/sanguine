@@ -46,7 +46,7 @@ final class SpatialBoardView:NSView {
         if !items.contains(where:{$0.id==selected}){selected=items.last?.id}
         needsDisplay=true
     }
-    private var viewport:NSRect{bounds.insetBy(dx:8,dy:8)}
+    private var viewport:NSRect{bounds.insetBy(dx:ParadiseTheme.spaceSM,dy:ParadiseTheme.spaceSM)}
     private func frame(_ r:BoardRect)->NSRect{
         let b=viewport
         return NSRect(x:b.minX+b.width*CGFloat(r.x)/1000,y:b.minY+b.height*CGFloat(r.y)/1000,width:b.width*CGFloat(r.w)/1000,height:b.height*CGFloat(r.h)/1000)
@@ -54,20 +54,27 @@ final class SpatialBoardView:NSView {
     private func handle(_ f:NSRect)->NSRect{NSRect(x:f.maxX-12,y:f.maxY-12,width:12,height:12)}
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
-        NSColor.windowBackgroundColor.setFill();NSBezierPath(roundedRect:viewport,xRadius:8,yRadius:8).fill()
+        ParadiseTheme.background.setFill()
+        let outline=NSBezierPath(roundedRect:viewport,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+        outline.fill()
+        (window?.firstResponder===self ? ParadiseTheme.focus:ParadiseTheme.border).setStroke()
+        outline.lineWidth=window?.firstResponder===self ? 2:1;outline.stroke()
         for item in items {
             guard let r=item.rect else{continue}
             let shown=drag.flatMap{$0.id==item.id ? $0.preview:nil} ?? r
             let f=frame(shown)
-            NSColor.controlBackgroundColor.setFill();let path=NSBezierPath(roundedRect:f,xRadius:6,yRadius:6);path.fill()
-            (selected==item.id ? NSColor.controlAccentColor:NSColor.separatorColor).setStroke();path.lineWidth=selected==item.id ? 2:1;path.stroke()
+            ParadiseTheme.surface.setFill();let path=NSBezierPath(roundedRect:f,xRadius:ParadiseTheme.spaceSM,yRadius:ParadiseTheme.spaceSM);path.fill()
+            (selected==item.id ? ParadiseTheme.focus:ParadiseTheme.border).setStroke();path.lineWidth=selected==item.id ? 2:1;path.stroke()
             NSGraphicsContext.saveGraphicsState();NSBezierPath(rect:f.insetBy(dx:4,dy:4)).addClip()
-            let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:12,weight:.semibold),.foregroundColor:NSColor.labelColor]
+            let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold),.foregroundColor:ParadiseTheme.text]
             (item.title as NSString).draw(in:f.insetBy(dx:6,dy:6),withAttributes:attrs)
             NSGraphicsContext.restoreGraphicsState()
-            if selected==item.id {NSColor.controlAccentColor.setFill();NSBezierPath(rect:handle(f)).fill()}
+            if selected==item.id {ParadiseTheme.focus.setFill();NSBezierPath(rect:handle(f)).fill()}
         }
     }
+    override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+    override func becomeFirstResponder()->Bool{let accepted=super.becomeFirstResponder();if accepted{needsDisplay=true};return accepted}
+    override func resignFirstResponder()->Bool{let accepted=super.resignFirstResponder();if accepted{needsDisplay=true};return accepted}
     override func mouseDown(with event:NSEvent){
         guard enabled,let revision=revision,viewport.width>0,viewport.height>0 else{return}
         let point=convert(event.locationInWindow,from:nil)
@@ -330,7 +337,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var last:ToolReply?,publicationReview:ToolReply?,installedId:String?
     init(bridge:ToolBridge,root:URL,route:WorkspaceRoute = .catalog){
         self.bridge=bridge;self.root=root;super.init()
-        window.title="Paradise · Workspace";window.delegate=self;window.contentMinSize=NSSize(width:760,height:810)
+        window.title="Paradise · Tools";window.delegate=self;window.contentMinSize=NSSize(width:760,height:650);window.backgroundColor=ParadiseTheme.background
         search.placeholderString="Name or description";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title";remixIndex.placeholderString="Block index";remixText.placeholderString="New literal text"
         search.widthAnchor.constraint(greaterThanOrEqualToConstant:200).isActive=true
         for field in [forkID,forkTitle,templateID,templateTitle]{field.widthAnchor.constraint(greaterThanOrEqualToConstant:150).isActive=true}
@@ -380,25 +387,25 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         output.isEditable=false;output.isSelectable=true;output.isRichText=false
         output.isVerticallyResizable=true;output.isHorizontallyResizable=false;output.autoresizingMask=[.width]
         output.textContainer?.widthTracksTextView=true
-        output.textContainerInset=NSSize(width:10,height:8)
-        output.font=NSFont.systemFont(ofSize:13)
+        output.textContainerInset=NSSize(width:ParadiseTheme.spaceMD,height:ParadiseTheme.spaceSM)
+        output.font=NSFont.systemFont(ofSize:ParadiseTheme.bodySize);output.textColor=ParadiseTheme.text;output.backgroundColor=ParadiseTheme.surface;output.setAccessibilityLabel("Exact action details")
         let scroll=NSScrollView();scroll.documentView=output;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true
         scroll.borderType = .bezelBorder
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:180).isActive=true
         scroll.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
         player.controlsStyle = .inline;player.heightAnchor.constraint(equalToConstant:170).isActive=true;player.widthAnchor.constraint(greaterThanOrEqualToConstant:650).isActive=true
-        func line(_ views:[NSView])->NSStackView{let s=NSStackView(views:views);s.orientation = .horizontal;s.spacing=8;return s}
-        func tab(_ label:String,_ views:[NSView],scrollable:Bool=false){
+        func line(_ views:[NSView])->NSStackView{let s=NSStackView(views:views);s.orientation = .horizontal;s.spacing=ParadiseTheme.spaceSM;return s}
+        func tab(_ label:String,_ views:[NSView],scrollable:Bool=true){
             let item=NSTabViewItem(identifier:label);item.label=label
-            let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=10
-            content.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
-            if scrollable{let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc}else{item.view=content};tabs.addTabViewItem(item)
+            let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
+            content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+            if scrollable{let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc}else{item.view=content};tabs.addTabViewItem(item)
         }
         func heading(_ title:String)->NSTextField{
-            let label=NSTextField(labelWithString:title);label.font=NSFont.systemFont(ofSize:16,weight:.semibold);return label
+            let label=NSTextField(labelWithString:title);label.font=NSFont.systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);label.textColor=ParadiseTheme.text;return label
         }
         func note(_ title:String)->NSTextField{
-            let label=NSTextField(wrappingLabelWithString:title);label.textColor = .secondaryLabelColor
+            let label=NSTextField(wrappingLabelWithString:title);label.textColor=ParadiseTheme.secondary;label.font=NSFont.systemFont(ofSize:ParadiseTheme.bodySize)
             label.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true;return label
         }
         tab("Discover",[heading("Discover tools"),note("Browse a saved Blood Watch catalog. Review each signed tool before installing."),
@@ -426,12 +433,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
         tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
-        tabs.heightAnchor.constraint(equalToConstant:475).isActive=true
+        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:280).isActive=true
+        tabs.setContentHuggingPriority(.defaultLow,for:.vertical)
+        scroll.setContentHuggingPriority(.defaultHigh,for:.vertical)
+        let title=NSTextField(labelWithString:"Tools");title.font=NSFont.systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);title.textColor=ParadiseTheme.heading
+        title.setAccessibilityLabel("Canvas tools")
         let outputLabel=NSTextField(labelWithString:"Action details")
-        outputLabel.font=NSFont.systemFont(ofSize:13,weight:.semibold)
-        status.widthAnchor.constraint(lessThanOrEqualToConstant:700).isActive=true
-        let stack=NSStackView(views:[tabs,outputLabel,scroll,status])
-        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8;stack.edgeInsets=NSEdgeInsets(top:12,left:16,bottom:12,right:16)
+        outputLabel.font=NSFont.systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);outputLabel.textColor=ParadiseTheme.text
+        status.font=NSFont.systemFont(ofSize:ParadiseTheme.labelSize);status.textColor=ParadiseTheme.secondary;status.setAccessibilityLabel("Tools status")
+        let stack=NSStackView(views:[title,tabs,outputLabel,scroll,status])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceSM;stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+        for view in [tabs,scroll,status] as [NSView]{view.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
         window.contentView=stack;window.center()
         tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self
         refresh()
@@ -564,8 +576,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func previewTheme(){
         let light=appearances.indexOfSelectedItem==1
         themePreview.drawsBackground=true
-        themePreview.backgroundColor=NSColor(calibratedRed:light ? 1:0.13,green:light ? 0.97:0.11,blue:light ? 0.97:0.13,alpha:1)
-        themePreview.textColor=light ? NSColor(calibratedRed:0.55,green:0.11,blue:0.17,alpha:1):NSColor(calibratedRed:0.98,green:0.96,blue:0.97,alpha:1)
+        themePreview.backgroundColor=ParadiseTheme.explicit(.surface,light:light)
+        themePreview.textColor=ParadiseTheme.explicit(.heading,light:light)
     }
     @objc func loadTheme(){
         request(["kind":"theme-status"]){r in
@@ -986,6 +998,8 @@ func installRemixRoutePipe(_ panel:ToolPanel)->Bool {
     return true
 }
 
+@main struct ToolPanelEntry {
+static func main(){
 let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==9 && args[0]=="--smoke"
 let routePipe = !smoke && args.last=="--route-pipe"
 let a=smoke ? Array(args.dropFirst()) : (routePipe ? Array(args.dropLast()):args)
@@ -1115,3 +1129,6 @@ if smoke {
     }}
 }};app.run()}
 
+
+}
+}

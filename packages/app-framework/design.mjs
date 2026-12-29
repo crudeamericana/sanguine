@@ -12,9 +12,11 @@ function check(condition, message) { if (!condition) throw new Error(message); }
 function fields(object, allowed) {
   check(object !== null && typeof object === 'object' && !Array.isArray(object) &&
     [Object.prototype,null].includes(Object.getPrototypeOf(object)), 'plain preferences or values required');
-  for (const key of Object.keys(object)) check(allowed.includes(key), 'unknown field: '+key);
-  for (const key of Object.keys(object)) check(Object.getOwnPropertyDescriptor(object,key).get===undefined &&
-    Object.getOwnPropertyDescriptor(object,key).set===undefined, 'accessors not supported');
+  for (const key of Reflect.ownKeys(object)) {
+    check(typeof key==='string' && allowed.includes(key), 'unknown field: '+String(key));
+    const descriptor=Object.getOwnPropertyDescriptor(object,key);
+    check(descriptor && Object.hasOwn(descriptor,'value'), 'accessors not supported');
+  }
 }
 function hex(value) {
   check(typeof value === 'string' && /^#[0-9A-Fa-f]{6}$/.test(value), 'expected six-digit RGB color');
@@ -55,6 +57,34 @@ export function resolveTheme(preferences={}) {
     radius:12,
     minimumControlSize:44,
     motionMs:reducedMotion?0:140
+  });
+}
+
+// Native shell chrome is a trusted projection of the same fixed default palette.
+// User-authored profile and widget styling must never mutate these shell tokens.
+// Preserve resolveTheme's existing v1 return shape and template byte semantics.
+export const NATIVE_THEME_VERSION = 1;
+const NATIVE_STATUS = Object.freeze({
+  dark:Object.freeze({success:'#A0D6AE',warning:'#F2CE86',error:'#F9A7A1',info:'#9BC8EA'}),
+  light:Object.freeze({success:'#23683A',warning:'#78520D',error:'#A72E2A',info:'#1E5D91'})
+});
+const NATIVE_TYPE = Object.freeze({family:'system',body:14,label:14,title:20,heading:28,metadata:12});
+const NATIVE_MOTION = Object.freeze({crossfadeMs:150,overlayMs:200});
+const NATIVE_NO_MOTION = Object.freeze({crossfadeMs:0,overlayMs:0});
+
+/** Shell-only fixed colors, geometry and motion defaults. No content or authority input. */
+export function resolveNativeTheme(preferences={}) {
+  fields(preferences,['appearance','reducedMotion']);
+  const appearance=own(preferences,'appearance')?preferences.appearance:'dark';
+  const reducedMotion=own(preferences,'reducedMotion')?preferences.reducedMotion:true;
+  const base=resolveTheme({appearance,reducedMotion});
+  const heading=appearance==='dark'?base.colors.focus:base.colors.accent;
+  return Object.freeze({
+    version:NATIVE_THEME_VERSION, appearance, reducedMotion,
+    colors:Object.freeze({...base.colors,accentText:heading,heading,...NATIVE_STATUS[appearance]}),
+    spacing:Object.freeze({...base.spacing,xxl:32}),
+    type:NATIVE_TYPE, radius:base.radius, minimumControlSize:base.minimumControlSize,
+    motion:reducedMotion?NATIVE_NO_MOTION:NATIVE_MOTION
   });
 }
 

@@ -30,11 +30,37 @@ private final class RelayMailbox {
     }
 }
 enum LauncherArea:Int {case workspace=0,agent=1,community=2}
+
+// Presentation only. A card never reads or mutates workspace state, launches a
+// child or adds authority. Draw semantic colors in the view's effective
+// appearance rather than freezing a dark/light CGColor in a layer.
+private final class ParadiseCard:NSStackView {
+    private let emphasized:Bool
+    init(_ views:[NSView],emphasized:Bool=false){
+        self.emphasized=emphasized
+        super.init(frame:.zero)
+        orientation = .vertical;alignment = .leading;spacing=ParadiseTheme.spaceSM
+        edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+        for view in views{addArrangedSubview(view)}
+    }
+    required init?(coder:NSCoder){fatalError("Paradise cards are constructed locally")}
+    override func draw(_ dirtyRect:NSRect){
+        let rect=bounds.insetBy(dx:0.5,dy:0.5)
+        guard rect.width>0,rect.height>0 else{return}
+        let path=NSBezierPath(roundedRect:rect,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+        ParadiseTheme.surface.setFill();path.fill()
+        (emphasized ? ParadiseTheme.accent : ParadiseTheme.border).setStroke()
+        path.lineWidth=1;path.stroke()
+        super.draw(dirtyRect)
+    }
+    override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+}
+private final class ParadiseScrollDocument:NSView {override var isFlipped:Bool{true}}
+
 final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
-    let signature=NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
     let status=NSTextField(wrappingLabelWithString:"You're working locally. The network is off.")
     let startCanvas=NSButton(title:"Open Canvas",target:nil,action:nil)
     let startTemplate=NSButton(title:"Choose a template",target:nil,action:nil)
@@ -62,9 +88,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let settingsDisclosure=NSButton(title:"Settings & help",target:nil,action:nil)
     let developerDisclosure=NSButton(title:"Developer tools",target:nil,action:nil)
     let pageHost=NSStackView()
+    let routeScroll=NSScrollView()
+    private var routeOffsets:[LauncherArea:CGFloat]=[:]
     var pages:[LauncherArea:NSView]=[:]
     var settingsPage:NSView?,developerPage:NSView?
-    var pageWidths:[NSLayoutConstraint]=[]
+    var pageWidths:[ObjectIdentifier:NSLayoutConstraint]=[:]
     var area:LauncherArea = .workspace
     var settingsOpen=false,developerOpen=false
     let root:URL, resources:URL
@@ -125,6 +153,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // Only reached on the supervised social child's pipe from a confirmed
         // local Remix action. Tools independently validates exact handoff bytes.
         guard children["local social workspace"]?.isRunning==true else{return}
+        // A verified Remix handoff returns the primary shell to its Canvas
+        // route. Opening the isolated editor below remains the same trusted
+        // handoff and independently reviewed draft; it is not publication.
+        showArea(.workspace)
         if let existing=children["workspace tools"],existing.isRunning{
             _=NSRunningApplication(processIdentifier:existing.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
             if let pipe=toolsRoute,!boundedWrite(Data("remix\n".utf8),to:pipe){try? pipe.fileHandleForWriting.close();toolsRoute=nil}
@@ -138,81 +170,172 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         try privateDir(root)
         try privateDir(root.appendingPathComponent("workspace"))
         window.title="Paradise";window.isReleasedWhenClosed=false;window.delegate=self
-        wordmark.font = .systemFont(ofSize:30,weight:.semibold);wordmark.textColor = .white
-        tagline.textColor = .white
-        let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=3
-        brand.edgeInsets=NSEdgeInsets(top:12,left:14,bottom:12,right:14);brand.wantsLayer=true;brand.layer?.backgroundColor=signature.cgColor
-        brand.layer?.cornerRadius=12
+        window.backgroundColor=ParadiseTheme.background
+        wordmark.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);wordmark.textColor=ParadiseTheme.accentText
+        tagline.font = .systemFont(ofSize:ParadiseTheme.metadataSize);tagline.textColor=ParadiseTheme.secondary
+        let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=ParadiseTheme.spaceXS
+        brand.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceSM,left:ParadiseTheme.spaceSM,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceSM)
         for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(terminal,#selector(openTerminal)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
-        // Navigation changes visible controls only. Opening a child always requires its own button.
-        let primaryNavigation=[workspaceNav,agentNav,communityNav]
-        for (index,button) in primaryNavigation.enumerated(){
-            button.tag=index;button.setButtonType(.toggle);button.bezelStyle = .rounded
+        // Three fixed primary routes. Switching route changes presentation
+        // only; the supervised renderer/host starts on its explicit action.
+        // No cross-process view embedding or new mutation/permission pathway.
+        let primaryNavigation:[(NSButton,LauncherArea,String)]=[(workspaceNav,.workspace,"1"),(communityNav,.community,"2"),(agentNav,.agent,"3")]
+        for (button,route,key) in primaryNavigation{
+            button.tag=route.rawValue;button.setButtonType(.toggle);button.bezelStyle = .rounded
             button.target=self;button.action=#selector(selectArea(_:));button.setAccessibilityLabel(button.title)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true
+            button.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium)
+            button.keyEquivalent=key;button.keyEquivalentModifierMask = .command
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
         }
         for (button,action) in [(settingsDisclosure,#selector(toggleSettings)),(developerDisclosure,#selector(toggleDeveloper))]{
             button.setButtonType(.toggle);button.bezelStyle = .rounded;button.target=self;button.action=action
-            button.setAccessibilityLabel(button.title);button.heightAnchor.constraint(greaterThanOrEqualToConstant:36).isActive=true
+            button.setAccessibilityLabel(button.title)
+            if button===settingsDisclosure{button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true}
         }
         terminal.toolTip="Open Terminal. No shell starts until you choose Start Shell."
-        func page(_ title:String,_ hint:String,_ buttons:[NSButton],primary:Bool=false)->NSStackView{
-            let heading=NSTextField(labelWithString:title);heading.font = .systemFont(ofSize:24,weight:.semibold)
-            let explanation=NSTextField(wrappingLabelWithString:hint);explanation.font = .systemFont(ofSize:14);explanation.textColor = .secondaryLabelColor
-            let v=NSStackView(views:([heading as NSView,explanation as NSView]+buttons.map{$0 as NSView}))
-            v.orientation = .vertical;v.alignment = .leading;v.spacing=10
-            v.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
-            v.wantsLayer=true;v.layer?.cornerRadius=12;v.layer?.borderWidth=1;v.layer?.borderColor=NSColor.separatorColor.cgColor
-            explanation.widthAnchor.constraint(equalTo:v.widthAnchor,constant:-28).isActive=true
-            for (index,button) in buttons.enumerated(){
-                button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
-                button.widthAnchor.constraint(equalTo:v.widthAnchor,constant:-28).isActive=true
-                button.heightAnchor.constraint(greaterThanOrEqualToConstant:(primary && index==0) ? 48:36).isActive=true
+        func description(_ text:String)->NSTextField{
+            let field=NSTextField(wrappingLabelWithString:text)
+            field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=ParadiseTheme.secondary
+            field.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+            return field
+        }
+        func tile(_ button:NSButton,_ detail:String,primary:Bool)->ParadiseCard{
+            button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
+            button.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:primary ? .semibold : .medium)
+            if primary{button.bezelColor=ParadiseTheme.accent;button.contentTintColor=ParadiseTheme.onAccent}
+            let caption=description(detail)
+            let card=ParadiseCard([button,caption],emphasized:primary)
+            let inset=ParadiseTheme.spaceLG*2
+            caption.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-inset).isActive=true
+            button.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-inset).isActive=true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
+            return card
+        }
+        func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)])->NSStackView{
+            let heading=NSTextField(labelWithString:title)
+            heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.text
+            let explanation=description(hint)
+            let v=NSStackView(views:[heading,explanation]);v.orientation = .vertical;v.alignment = .leading;v.spacing=ParadiseTheme.spaceLG
+            explanation.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
+            if let (button,detail)=primary{
+                let primaryCard=tile(button,detail,primary:true)
+                v.addArrangedSubview(primaryCard)
+                primaryCard.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
+            }
+            // Secondary actions use a quiet two-column bento arrangement. At
+            // the minimum supported shell width captions wrap, not truncate.
+            for offset in stride(from:0,to:secondary.count,by:2){
+                let group=secondary[offset..<min(offset+2,secondary.count)]
+                let cards:[NSView]=group.map{tile($0.0,$0.1,primary:false)}
+                let row=NSStackView(views:cards);row.orientation = .horizontal
+                row.alignment = .top;row.distribution = .fillEqually;row.spacing=ParadiseTheme.spaceMD
+                v.addArrangedSubview(row);row.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
             }
             return v
         }
-        pages[.workspace]=page("Canvas","Make this space your own. Your work stays private until you share it.",[startCanvas,startTemplate,phase3,browser,media,terminal],primary:true)
-        pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",[startAgent,recall],primary:true)
-        pages[.community]=page("Community","See what people are making. Join in whenever you're ready.",[socialLocal,repos,rooms,appearance],primary:true)
-        settingsPage=page("Settings & help","Manage your local node or read the Blood guide offline.",[node,manual])
-        developerPage=page("Developer tools","Try local developer tools. Nothing runs until you open it.",[sample,companion,code,cleanup])
-        let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure,developerDisclosure])
-        rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=10
-        rail.widthAnchor.constraint(equalToConstant:190).isActive=true
+        pages[.workspace]=page("Canvas","Make this space your own. Your work stays private until you share it.",
+            primary:(startCanvas,"Pick up where you left off. Your Canvas opens in its own window."),
+            secondary:[(startTemplate,"Start with an editable layout."),(phase3,"Make, arrange and manage your tools."),(browser,"Open the browser tools."),(media,"Work with your local media."),(terminal,"Open Terminal when you need it.")])
+        pages[.community]=page("Community","See what people are making. Join in whenever you're ready.",
+            primary:(socialLocal,"Explore your local feed, people and shared creations."),
+            secondary:[(repos,"See creations and their history."),(rooms,"Open your private rooms."),(appearance,"Make your profile your own.")])
+        pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",
+            primary:(startAgent,"Connect or chat with your existing AI."),
+            secondary:[(recall,"Choose what you want your AI to remember.")])
+        settingsPage=page("Settings & help","Local controls and help, available when you need them.",
+            secondary:[(node,"Manage your local node explicitly."),(manual,"Read the bundled Blood guide offline."),(developerDisclosure,"Show optional local development tools.")])
+        developerPage=page("Developer tools","Nothing runs until you open or approve it.",
+            secondary:[(sample,"Install the bundled sample only when you choose."),(companion,"Preview the optional companion."),(code,"Open the local coding preview."),(cleanup,"Review the local cleanup preview.")])
+        let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure])
+        rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=ParadiseTheme.spaceSM
+        rail.widthAnchor.constraint(equalToConstant:180).isActive=true
         for view in rail.arrangedSubviews{view.widthAnchor.constraint(equalTo:rail.widthAnchor).isActive=true}
         if let separator=rail.arrangedSubviews[4] as? NSBox{separator.boxType = .separator}
-        pageHost.orientation = .vertical;pageHost.alignment = .leading;pageHost.spacing=14
-        let columns=NSStackView(views:[rail,pageHost]);columns.orientation = .horizontal;columns.alignment = .top;columns.spacing=20
-        let stack=NSStackView(views:[columns,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=14
-        stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
-        let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
-        let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+        pageHost.orientation = .vertical;pageHost.alignment = .leading;pageHost.spacing=ParadiseTheme.spaceXXL
+        let scroll=routeScroll;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
+        let content=ParadiseScrollDocument();content.addSubview(pageHost);pageHost.translatesAutoresizingMaskIntoConstraints=false
+        NSLayoutConstraint.activate([pageHost.leadingAnchor.constraint(equalTo:content.leadingAnchor),pageHost.trailingAnchor.constraint(equalTo:content.trailingAnchor),pageHost.topAnchor.constraint(equalTo:content.topAnchor),pageHost.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
-        columns.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true
-        pageHost.widthAnchor.constraint(equalTo:columns.widthAnchor,constant:-210).isActive=true
-        status.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40).isActive=true
-        window.contentView=scroll;window.minSize=NSSize(width:720,height:500);window.center()
+        // The primary rail and truthful status footer stay visible while only
+        // the current route scrolls. No second launcher or modal setup maze.
+        let shell=NSView()
+        let footer=NSBox();footer.boxType = .separator
+        for view in [rail,scroll,footer,status] as [NSView]{shell.addSubview(view);view.translatesAutoresizingMaskIntoConstraints=false}
+        let margin=ParadiseTheme.spaceXL
+        status.font = .systemFont(ofSize:ParadiseTheme.metadataSize);status.textColor=ParadiseTheme.secondary
+        NSLayoutConstraint.activate([
+            rail.leadingAnchor.constraint(equalTo:shell.leadingAnchor,constant:margin),rail.topAnchor.constraint(equalTo:shell.topAnchor,constant:margin),
+            scroll.leadingAnchor.constraint(equalTo:rail.trailingAnchor,constant:margin),scroll.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),
+            scroll.topAnchor.constraint(equalTo:shell.topAnchor,constant:margin),scroll.bottomAnchor.constraint(equalTo:footer.topAnchor,constant:-ParadiseTheme.spaceMD),
+            footer.leadingAnchor.constraint(equalTo:shell.leadingAnchor,constant:margin),footer.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),footer.heightAnchor.constraint(equalToConstant:1),
+            status.topAnchor.constraint(equalTo:footer.bottomAnchor,constant:ParadiseTheme.spaceSM),status.leadingAnchor.constraint(equalTo:shell.leadingAnchor,constant:margin),
+            status.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),status.bottomAnchor.constraint(equalTo:shell.bottomAnchor,constant:-ParadiseTheme.spaceSM),
+            rail.bottomAnchor.constraint(lessThanOrEqualTo:footer.topAnchor,constant:-ParadiseTheme.spaceSM)
+        ])
+        window.contentView=shell;window.minSize=NSSize(width:760,height:520);window.center()
         renderNavigation()
+        window.initialFirstResponder=workspaceNav
+        window.recalculateKeyViewLoop()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
-    @objc func selectArea(_ sender:NSButton){guard let next=LauncherArea(rawValue:sender.tag) else{return};area=next;renderNavigation()}
-    @objc func toggleSettings(){settingsOpen.toggle();renderNavigation()}
-    @objc func toggleDeveloper(){developerOpen.toggle();renderNavigation()}
+    private func showArea(_ next:LauncherArea){
+        let changed=area != next
+        if changed{
+            routeOffsets[area]=routeScroll.contentView.bounds.minY
+            area=next;settingsOpen=false;developerOpen=false
+        }
+        renderNavigation()
+        if changed{
+            routeScroll.layoutSubtreeIfNeeded()
+            let clip=routeScroll.contentView
+            let limit=max(0,(routeScroll.documentView?.bounds.height ?? 0)-clip.bounds.height)
+            clip.scroll(to:NSPoint(x:0,y:min(max(0,routeOffsets[next] ?? 0),limit)))
+            routeScroll.reflectScrolledClipView(clip)
+        }
+    }
+    @objc func selectArea(_ sender:NSButton){
+        guard [workspaceNav,communityNav,agentNav].contains(where:{$0===sender}),let next=LauncherArea(rawValue:sender.tag) else{return}
+        showArea(next)
+        // If full keyboard access permits this button to take focus, restore
+        // it to the still-mounted navigation rather than a detached page.
+        _=window.makeFirstResponder(sender)
+    }
+    @objc func toggleSettings(){
+        settingsOpen.toggle();if !settingsOpen{developerOpen=false};renderNavigation()
+        if settingsOpen,let panel=settingsPage{routeScroll.layoutSubtreeIfNeeded();panel.scrollToVisible(panel.bounds)}
+        else{_=window.makeFirstResponder(settingsDisclosure)}
+    }
+    @objc func toggleDeveloper(){
+        guard settingsOpen else{return};developerOpen.toggle();renderNavigation()
+        if developerOpen,let panel=developerPage{routeScroll.layoutSubtreeIfNeeded();panel.scrollToVisible(panel.bounds)}
+    }
     func renderNavigation(){
-        // Reattach a single selected page plus any explicitly disclosed secondary panels.
-        NSLayoutConstraint.deactivate(pageWidths);pageWidths.removeAll()
-        for view in pageHost.arrangedSubviews{pageHost.removeArrangedSubview(view);view.removeFromSuperview()}
+        // Keep the selected page mounted when only a disclosure changes.
+        // Detach absent views and their exact constraints, never duplicate a
+        // route or create child processes from navigation.
         var visible:[NSView]=[]
         if let selected=pages[area]{visible.append(selected)}
         if settingsOpen,let settings=settingsPage{visible.append(settings)}
-        if developerOpen,let developer=developerPage{visible.append(developer)}
-        for view in visible{
-            pageHost.addArrangedSubview(view)
-            let width=view.widthAnchor.constraint(equalTo:pageHost.widthAnchor);width.isActive=true;pageWidths.append(width)
+        if settingsOpen,developerOpen,let developer=developerPage{visible.append(developer)}
+        for view in pageHost.arrangedSubviews where !visible.contains(where:{$0===view}){
+            let key=ObjectIdentifier(view)
+            pageWidths.removeValue(forKey:key)?.isActive=false
+            pageHost.removeArrangedSubview(view);view.removeFromSuperview()
         }
-        for button in [workspaceNav,agentNav,communityNav]{button.state=button.tag==area.rawValue ? .on:.off}
+        for view in visible{
+            let key=ObjectIdentifier(view)
+            if pageWidths[key] != nil{continue}
+            pageHost.addArrangedSubview(view)
+            let width=view.widthAnchor.constraint(equalTo:pageHost.widthAnchor);width.isActive=true;pageWidths[key]=width
+        }
+        for button in [workspaceNav,agentNav,communityNav]{
+            let active=button.tag==area.rawValue
+            button.state=active ? .on:.off
+            button.bezelColor=active ? ParadiseTheme.accent : nil
+            button.contentTintColor=active ? ParadiseTheme.onAccent : ParadiseTheme.text
+        }
         settingsDisclosure.state=settingsOpen ? .on:.off;developerDisclosure.state=developerOpen ? .on:.off
+        window.recalculateKeyViewLoop()
     }
     func privateDir(_ url:URL)throws{
         let fm=FileManager.default
@@ -435,53 +558,75 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     func applicationWillTerminate(_ notification:Notification){shutdown()}
     func windowShouldClose(_ sender:NSWindow)->Bool{shutdown();NSApp.terminate(nil);return false}
 }
-let app=NSApplication.shared;app.setActivationPolicy(.regular)
-let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
-guard args.isEmpty || smoke,let resources=Bundle.main.resourceURL else{exit(2)}
-let root:URL
-if smoke{root=URL(fileURLWithPath:args[1],isDirectory:true)}
-else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}
-let l:Launcher
-do{l=try Launcher(root:root,resources:resources)}catch{exit(3)}
-app.delegate=l
-defer{l.shutdown()}
-l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
-if smoke{
-    func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-    guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
-    guard l.startCanvas.title=="Open Canvas",l.startTemplate.title=="Choose a template",l.startAgent.title=="Connect your AI",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
-    guard l.area == .workspace,l.workspaceNav.state == .on,!l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(39)}
-    l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty else{exit(40)}
-    l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty else{exit(41)}
-    l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty else{exit(42)}
-    l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty else{exit(43)}
-    l.settingsDisclosure.performClick(nil);guard !l.settingsOpen,l.pageHost.arrangedSubviews.count==1 else{exit(44)}
-    let projection=root.appendingPathComponent("workspace/approved-widget.txt")
-    if l.sample.isEnabled{
-        l.developerDisclosure.performClick(nil);guard l.developerOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty else{exit(45)}
-        l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
-        l.developerDisclosure.performClick(nil);guard !l.developerOpen else{exit(46)}
+@main
+struct LauncherEntry {
+    static func main(){
+        let app=NSApplication.shared;app.setActivationPolicy(.regular)
+        let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
+        guard args.isEmpty || smoke,let resources=Bundle.main.resourceURL else{exit(2)}
+        let root:URL
+        if smoke{root=URL(fileURLWithPath:args[1],isDirectory:true)}
+        else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}
+        let l:Launcher
+        do{l=try Launcher(root:root,resources:resources)}catch{exit(3)}
+        app.delegate=l
+        defer{l.shutdown()}
+        l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
+        if smoke{
+            func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
+            guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
+            guard l.startCanvas.title=="Open Canvas",l.startTemplate.title=="Choose a template",l.startAgent.title=="Connect your AI",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+            guard l.area == .workspace,l.workspaceNav.state == .on,!l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
+                  l.pageHost.arrangedSubviews.first===l.pages[.workspace],l.pageWidths.count==1 else{exit(39)}
+            let shell=l.window.contentView
+            guard l.workspaceNav.keyEquivalent=="1",l.communityNav.keyEquivalent=="2",l.agentNav.keyEquivalent=="3",
+                  [l.workspaceNav,l.communityNav,l.agentNav].allSatisfy({$0.keyEquivalentModifierMask == .command}) else{exit(50)}
+            l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty,
+                  l.pageHost.arrangedSubviews.first===l.pages[.agent],l.window.contentView===shell else{exit(40)}
+            l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty,
+                  l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{exit(41)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{exit(42)}
+            let originalPage=l.pageHost.arrangedSubviews.first
+            l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(51)}
+            l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty,
+                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==2 else{exit(43)}
+            l.developerDisclosure.performClick(nil);guard l.settingsOpen,l.developerOpen,l.pageHost.arrangedSubviews.count==3,
+                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==3,l.children.isEmpty else{exit(45)}
+            l.communityNav.performClick(nil);guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
+                  l.pageWidths.count==1,l.area == .community,l.children.isEmpty else{exit(52)}
+            l.workspaceNav.performClick(nil)
+            let projection=root.appendingPathComponent("workspace/approved-widget.txt")
+            if l.sample.isEnabled{
+                l.settingsDisclosure.performClick(nil);l.developerDisclosure.performClick(nil)
+                guard l.settingsOpen,l.developerOpen,l.children.isEmpty else{exit(45)}
+                l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
+                l.settingsDisclosure.performClick(nil);guard !l.settingsOpen,!l.developerOpen,
+                      l.pageHost.arrangedSubviews.count==1,l.pageWidths.count==1 else{exit(46)}
+            }
+            guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
+                  l.pageWidths.count==1,l.area == .workspace,l.window.contentView===shell else{exit(44)}
+            guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
+            l.startCanvas.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
+            guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
+            l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
+            guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{exit(38)}
+            let terminalPath=ownerPath+"/terminal",cliPath=resourcePath+"/bin/paradise"
+            let terminalRoot=URL(fileURLWithPath:terminalPath,isDirectory:true)
+            guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalPath,cliPath],
+                  terminalProcess.currentDirectoryURL.flatMap({canonicalPath($0.path)})==terminalPath,
+                  terminalProcess.environment?["HOME"]==terminalPath,
+                  terminalProcess.environment?["PARADISE_HOME"]==ownerPath,
+                  Set(terminalProcess.environment?.keys.map{$0} ?? [])==Set(["PATH","HOME","BLOOD_OFFLINE","BLOOD_TOOLCHAIN_AUTO","PYTHONNOUSERSITE","PARADISE_HOME"]),
+                  l.children["local node settings"]==nil else{exit(38)}
+            // Verify the same packaged terminal actually creates its stopped native window,
+            // not merely that Process.isRunning was true before startup guards executed.
+            guard let terminalExecutable=terminalProcess.executableURL else{exit(47)}
+            let probe=l.process(terminalExecutable,["--window-smoke",terminalPath,cliPath],cwd:terminalRoot)
+            probe.standardError=FileHandle.standardError;probe.standardOutput=FileHandle.standardOutput
+            do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
+            guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
+            l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{exit(49)}
+            print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
+        }else{app.run()}
     }
-    guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
-    l.startCanvas.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
-    guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
-    l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
-    guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{exit(38)}
-    let terminalPath=ownerPath+"/terminal",cliPath=resourcePath+"/bin/paradise"
-    let terminalRoot=URL(fileURLWithPath:terminalPath,isDirectory:true)
-    guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalPath,cliPath],
-          terminalProcess.currentDirectoryURL.flatMap({canonicalPath($0.path)})==terminalPath,
-          terminalProcess.environment?["HOME"]==terminalPath,
-          terminalProcess.environment?["PARADISE_HOME"]==ownerPath,
-          Set(terminalProcess.environment?.keys.map{$0} ?? [])==Set(["PATH","HOME","BLOOD_OFFLINE","BLOOD_TOOLCHAIN_AUTO","PYTHONNOUSERSITE","PARADISE_HOME"]),
-          l.children["local node settings"]==nil else{exit(38)}
-    // Verify the same packaged terminal actually creates its stopped native window,
-    // not merely that Process.isRunning was true before startup guards executed.
-    guard let terminalExecutable=terminalProcess.executableURL else{exit(47)}
-    let probe=l.process(terminalExecutable,["--window-smoke",terminalPath,cliPath],cwd:terminalRoot)
-    probe.standardError=FileHandle.standardError;probe.standardOutput=FileHandle.standardOutput
-    do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
-    guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
-    l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{exit(49)}
-    print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
-}else{app.run()}
+}

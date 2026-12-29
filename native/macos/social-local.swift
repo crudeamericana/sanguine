@@ -248,6 +248,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let message=NSTextField(),feedQuery=NSTextField(),postID=NSComboBox(),replyText=NSTextField()
     let feedMode=NSPopUpButton()
     let communityRows=NSStackView(),communityContext=NSStackView()
+    private let communityCreationSection=NSStackView()
     private let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
     private let creationWidgetPicker=NSPopUpButton()
     private let creationBoardSketch=CommunityBoardSketch(frame:.zero)
@@ -285,9 +286,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         appearancePipe=AppearancePipe(enabled:appearancePipeEnabled)
         self.bridge=bridge;self.desiredRoute=route;super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(applicationHidden(_:)),name:NSApplication.didHideNotification,object:nil)
-        window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
-        let heading=NSTextField(labelWithString:"PARADISE / written in blood.");heading.font = .systemFont(ofSize:22,weight:.semibold);heading.textColor = .labelColor
-        let notice=NSTextField(wrappingLabelWithString:"Your workspace stays here unless you choose to share. A local key identifies an account, not a verified person.");notice.textColor = .secondaryLabelColor
+        window.title="Paradise · Community";window.delegate=self;window.minSize=NSSize(width:740,height:580);window.backgroundColor=ParadiseTheme.background
+        let heading=NSTextField(labelWithString:"Community");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading;heading.setAccessibilityLabel("Community")
+        let notice=NSTextField(wrappingLabelWithString:"Find people and creations on this device. Your work stays private until you share it. A local key identifies an account, not a verified person.");notice.font = .systemFont(ofSize:ParadiseTheme.bodySize);notice.textColor=ParadiseTheme.secondary
         pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");pass.setAccessibilityLabel("Vault passphrase");profileName.placeholderString="Display name (80 UTF-8 bytes maximum)";profileBio.placeholderString="Short bio (256 UTF-8 bytes maximum)";message.placeholderString="What's on your mind?"
         reviewerKey.placeholderString="Independently verified reviewer key fingerprint";reviewLicense.placeholderString="License identifier";reviewNotice.placeholderString="Exact license notice";reviewAttribution.placeholderString="Author attribution";reviewDigest.placeholderString="Exact reviewed composer digest";repository.placeholderString="Repository name";descriptionField.placeholderString="Description";repositoryID.placeholderString="Repository ID";draftID.placeholderString="Reviewed draft ID";reviewID.placeholderString="Independent review ID";approvalDigest.placeholderString="Exact review digest"
         roomName.placeholderString="Room name";roomID.placeholderString="Room ID";roomText.placeholderString="Private room message";releaseID.placeholderString="Exact release ID";widgetID.placeholderString="Local tool ID (lowercase)";widgetTitle.placeholderString="Tool title";widgetText.placeholderString="Literal text for your tool"
@@ -298,9 +299,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             preview.setAccessibilityLabel("Local cosmetic companion appearance preview");preview.isHidden=true
         }
         livingCompanionDetails.isHidden=true;livingAchievementDetails.isHidden=true
-        communityRows.orientation = .vertical;communityRows.alignment = .leading;communityRows.spacing=10
-        communityContext.orientation = .vertical;communityContext.alignment = .leading;communityContext.spacing=8
-        communitySelectionLabel.font = .systemFont(ofSize:13,weight:.semibold)
+        communityRows.orientation = .vertical;communityRows.alignment = .leading;communityRows.spacing=ParadiseTheme.spaceMD
+        communityContext.orientation = .vertical;communityContext.alignment = .leading;communityContext.spacing=ParadiseTheme.spaceMD
+        communitySelectionLabel.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);communitySelectionLabel.textColor=ParadiseTheme.heading
         communityPortfolio.setAccessibilityLabel("Creator portfolio work")
         let likeButton=button("Like…",#selector(toggleCommunityLike)),repostButton=button("Repost…",#selector(repost)),repliesButton=button("Read replies",#selector(thread)),replyButton=button("Reply…",#selector(replyPost))
         communityPostActions=[likeButton,repostButton,repliesButton,replyButton];communityLike=likeButton
@@ -319,11 +320,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityUse=useButton;communityRemix=remixButton;communityDownload=downloadButton
         let revealButton=button("Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
         configureRaster(communityRasterView,width:240,height:180,label:"Selected creation image preview")
-        communityLayoutPreview.font = .systemFont(ofSize:15,weight:.medium)
+        communityLayoutPreview.font = .systemFont(ofSize:ParadiseTheme.bodySize,weight:.medium)
         communityLayoutPreview.maximumNumberOfLines=10;communityLayoutPreview.isHidden=true
         communityLayoutPreview.setAccessibilityLabel("Literal layout preview")
         communityLayoutPreview.wantsLayer=true
-        communityLayoutPreview.layer?.cornerRadius=8
+        communityLayoutPreview.layer?.cornerRadius=ParadiseTheme.radius
         creationWidgetPicker.target=self;creationWidgetPicker.action=#selector(selectCreationPreviewWidget);creationWidgetPicker.isHidden=true
         creationWidgetPicker.setAccessibilityLabel("Inspect creation widget")
         creationBoardSketch.widthAnchor.constraint(equalToConstant:420).isActive=true;creationBoardSketch.heightAnchor.constraint(equalToConstant:160).isActive=true;creationBoardSketch.isHidden=true
@@ -333,14 +334,20 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let bannerButton=button("Use as banner…",#selector(setProfileBanner))
         communityMediaButtons=[avatarButton,bannerButton]
         let audioButton=button("Use as profile audio…",#selector(setProfileAudio));profileAudioSet=audioButton
+        // The same protected actions remain reachable. Ordinary posts do not display
+        // unrelated creation controls; an available saved-file location stays separate.
+        communityCreationSection.orientation = .vertical;communityCreationSection.alignment = .leading;communityCreationSection.spacing=ParadiseTheme.spaceSM
+        let creationViews:[NSView]=[section("Creation"),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
+            communityLayoutPreview,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),
+            rowButtons([seedButton,unseedButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
+        for view in creationViews{communityCreationSection.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true}}
+        communityCreationSection.isHidden=true
         let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
-            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
-            communityLayoutPreview,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
+            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),communityCreationSection,revealButton]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
-        let homeViews:[NSView]=[section("Community"),label("See posts and creations stored on this device."),
-            row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("New post"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
+        let homeViews:[NSView]=[section("Your feed"),row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("Share something"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
             communityContext,section("Posts"),communityRows,communityNext]
         let home=stack(homeViews)
         livingTitle.placeholderString="Profile canvas title"
@@ -379,7 +386,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard let self=self,self.unlocked,self.livingLoaded,!self.busy,self.selectedActor != nil else{return}
             self.undoLivingStroke()
         })
-        livingIdentity.font = .systemFont(ofSize:12);livingIdentity.textColor = .secondaryLabelColor
+        livingIdentity.font = .systemFont(ofSize:ParadiseTheme.metadataSize);livingIdentity.textColor=ParadiseTheme.secondary
         let previewDraft=button("Preview draft",#selector(previewLiving))
         let savePrivate=button("Save privately…",#selector(saveLivingPrivate))
         let publishPublic=button("Publish profile…",#selector(publishLivingPublic))
@@ -423,21 +430,21 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
         let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
         lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
-        accountTitle.font = .systemFont(ofSize:20,weight:.semibold)
-        profileTitle.font = .systemFont(ofSize:16,weight:.semibold)
-        accountGuide.textColor = .secondaryLabelColor;profileGuide.textColor = .secondaryLabelColor
+        accountTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);accountTitle.textColor=ParadiseTheme.text
+        profileTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);profileTitle.textColor=ParadiseTheme.text
+        accountGuide.textColor=ParadiseTheme.secondary;profileGuide.textColor=ParadiseTheme.secondary
         let account=stack([accountTitle,accountGuide,label("Vault passphrase"),pass,rowButtons([create,open,close]),section("Identity"),button("Refresh identities",#selector(accountStatus),false),createIdentity,label("Choose an active local key"),actor,rowButtons([select,registerKey]),profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile)),section("Recovery"),label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
         for (route,name,content) in [("account","Account",account),("feed","Feed",home),("profile","Profile",profile),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
         tabs.delegate=self
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true
-        output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:13);output.textColor = .textColor;output.backgroundColor = .textBackgroundColor;output.textContainerInset=NSSize(width:12,height:10);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:13,weight:.medium);status.textColor = .labelColor
+        output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:ParadiseTheme.bodySize);output.textColor=ParadiseTheme.text;output.backgroundColor=ParadiseTheme.surface;output.textContainerInset=NSSize(width:ParadiseTheme.spaceMD,height:ParadiseTheme.spaceSM);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Community status")
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
-        let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=10;all.edgeInsets=NSEdgeInsets(top:16,left:18,bottom:18,right:18);all.translatesAutoresizingMaskIntoConstraints=false
-        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-36),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
+        let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=ParadiseTheme.spaceMD;all.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG);all.translatesAutoresizingMaskIntoConstraints=false
+        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
     }
-    func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.textColor = .labelColor;return field}
-    func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:16,weight:.semibold);f.textColor = .labelColor;return f}
+    func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=ParadiseTheme.text;return field}
+    func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);f.textColor=ParadiseTheme.text;return f}
     func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);b.setAccessibilityLabel(title);if protected{mutators.append(b)};return b}
     func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=10;control.setAccessibilityLabel(title);return s}
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
@@ -662,6 +669,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let hasPost=active && communitySelected != nil
         let hasCreation=active && communityCreation != nil
         communityContext.isHidden = communitySelected == nil
+        communityCreationSection.isHidden = communityCreation == nil
+        // Preserve previously saved-file access even when another ordinary post is selected.
+        communityReveal?.isHidden = communityExportPath == nil
         for b in communityPostActions{b.isEnabled=hasPost}
         communityLike?.title=(communitySelected?["liked"] as? Bool)==true ? "Unlike…":"Like…"
         communityLike?.setAccessibilityLabel(communityLike?.title ?? "Like")
@@ -710,16 +720,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let text=item["text"] as? String ?? title ?? "Shared reference"
         let likes=item["likes"] as? Int ?? 0
         let heading=NSTextField(wrappingLabelWithString:"\(name) · \(kind)")
-        heading.font = .systemFont(ofSize:15,weight:.semibold)
-        let body=NSTextField(wrappingLabelWithString:String(text.prefix(1024)))
-        let activity=NSTextField(wrappingLabelWithString:"\(max(0,likes)) likes · Local signed key")
-        activity.textColor = .secondaryLabelColor
+        heading.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);heading.textColor=ParadiseTheme.text
+        let body=NSTextField(wrappingLabelWithString:String(text.prefix(1024)));body.font = .systemFont(ofSize:ParadiseTheme.bodySize);body.textColor=ParadiseTheme.text
+        let activity=NSTextField(wrappingLabelWithString:"\(max(0,likes)) likes · Local signed key");activity.font = .systemFont(ofSize:ParadiseTheme.metadataSize)
+        activity.textColor=ParadiseTheme.secondary
         let select=NSButton(title:"Open post",target:self,action:#selector(selectCommunityCard(_:)))
         select.tag=index;select.setAccessibilityLabel("Open \(kind) by \(name)")
         let card=NSStackView(views:[heading,body,activity,select])
-        card.orientation = .vertical;card.alignment = .leading;card.spacing=8
-        card.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8)
-        for field in [heading,body,activity]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-16).isActive=true}
+        card.orientation = .vertical;card.alignment = .leading;card.spacing=ParadiseTheme.spaceSM
+        card.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceMD,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceMD,right:ParadiseTheme.spaceMD)
+        for field in [heading,body,activity]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
         return card
     }
     private func renderCommunityCards(_ items:[[String:Any]]){
@@ -749,17 +759,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         _=RunLoop.current.run(mode:.default,before:Date().addingTimeInterval(0.05))
         let rendered=window.isVisible && routeName()=="feed" && communityRows.arrangedSubviews.count==items.count*2
         let cards=communityRows.arrangedSubviews.compactMap{$0 as? NSStackView}
-        guard rendered,cards.count==items.count,communityContext.isHidden else{return false}
+        guard rendered,cards.count==items.count,communityContext.isHidden,communityCreationSection.isHidden else{return false}
         for (index,card) in cards.enumerated(){
             guard let button=card.arrangedSubviews.last as? NSButton,button.isEnabled else{return false}
             button.performClick(nil)
             guard let expected=items[index]["id"] as? String,postID.stringValue==expected,
-                communitySelected?["id"] as? String==expected,!communityContext.isHidden else{return false}
+                communitySelected?["id"] as? String==expected,!communityContext.isHidden,
+                communityCreationSection.isHidden==(cardCreation(items[index])==nil) else{return false}
         }
         window.orderOut(nil);clearPrivateViews();unlocked=false;refreshButtons()
         return communityRows.arrangedSubviews.isEmpty && communitySelected==nil &&
             communityCreation==nil && postID.stringValue.isEmpty && profileAudioPlayer==nil &&
-            routeName()=="account" && !communityNext.isEnabled && communityContext.isHidden
+            routeName()=="account" && !communityNext.isEnabled && communityContext.isHidden && communityCreationSection.isHidden
     }
     @objc func selectCommunityCard(_ sender:NSButton){
         guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
@@ -905,8 +916,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                         let body=String((preview["text"] as? String ?? "").prefix(1024))
                         let layoutName=expanded ? "Expanded" : "Compact"
                         self.communityLayoutPreview.stringValue=title+" · "+layoutName+"\n"+widget+(body.isEmpty ? "" : "\n"+body)
-                        self.communityLayoutPreview.textColor=appearance=="dark" ? .white : NSColor(srgbRed:0.15,green:0.13,blue:0.13,alpha:1)
-                        self.communityLayoutPreview.layer?.backgroundColor=(appearance=="dark" ? NSColor(srgbRed:0.16,green:0.15,blue:0.18,alpha:1) : NSColor(srgbRed:0.96,green:0.94,blue:0.91,alpha:1)).cgColor
+                        let light=appearance=="light"
+                        self.communityLayoutPreview.textColor=ParadiseTheme.explicit(.text,light:light)
+                        self.communityLayoutPreview.layer?.backgroundColor=ParadiseTheme.explicit(.surface,light:light).cgColor
                         self.communityLayoutPreview.isHidden=false
                         self.showCreationPreviewWidgets([["title":widget,"text":body,"size":expanded ? "expanded":"compact"]],id:id)
                     }

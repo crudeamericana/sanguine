@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const launcher=readFileSync(new URL('../../native/macos/launcher.swift',import.meta.url),'utf8');
+const section=(begin,end)=>{
+ const start=launcher.indexOf(begin),stop=launcher.indexOf(end,start+begin.length);
+ assert.ok(start>=0&&stop>start,begin+' section present');return launcher.slice(start,stop);
+};
+
+// These are portable source/authority contract checks, not proof that an
+// AppKit window has rendered or that keyboard/scroll behavior works on Mac.
+test('primary shell has one stable host and exactly three primary routes',()=>{
+ assert.match(launcher,/var area:LauncherArea = \.workspace/);
+ assert.match(launcher,/let primaryNavigation:\[\(NSButton,LauncherArea,String\)\]=\[\(workspaceNav,\.workspace,"1"\),\(communityNav,\.community,"2"\),\(agentNav,\.agent,"3"\)\]/);
+ assert.match(launcher,/button\.keyEquivalent=key;button\.keyEquivalentModifierMask = \.command/);
+ assert.equal([...launcher.matchAll(/window\.contentView=(?!=)/g)].length,1);
+ assert.match(launcher,/window\.contentView=shell/);
+ assert.match(launcher,/content\.addSubview\(pageHost\)/);
+ assert.match(launcher,/scroll\.bottomAnchor\.constraint\(equalTo:footer\.topAnchor/);
+ assert.match(launcher,/@main\s+struct LauncherEntry/);
+ assert.doesNotMatch(section('func renderNavigation()', 'func privateDir('),/window\.contentView\s*=/);
+});
+
+test('route/disclosure changes are presentation-only and do not start any process',()=>{
+ const init=section('init(root:URL,resources:URL)throws{','private func showArea(');
+ assert.doesNotMatch(init,/\b(?:child|openWorkspace|openLocalAgent|openSocial|openTools|installSample|openNode|openTerminal)\s*\(/);
+ const nav=section('private func showArea(','func privateDir(');
+ assert.doesNotMatch(nav,/\b(?:Process|child|openWorkspace|openLocalAgent|openSocial|openTools|installSample|openNode|openTerminal|FileHandle|URLSession)\s*\(/);
+ assert.match(nav,/guard \[workspaceNav,communityNav,agentNav\]\.contains\(where:\{\$0===sender\}\)/);
+ assert.match(nav,/routeOffsets\[area\]=routeScroll\.contentView\.bounds\.minY/);
+ assert.match(nav,/area=next;settingsOpen=false;developerOpen=false/);
+ assert.match(nav,/pageWidths\.removeValue\(forKey:key\)\?\.isActive=false/);
+ assert.match(nav,/if pageWidths\[key\] != nil\{continue\}/);
+ assert.match(nav,/window\.recalculateKeyViewLoop\(\)/);
+});
+
+test('developer actions remain nested under explicit Settings disclosure',()=>{
+ assert.match(launcher,/let rail=NSStackView\(views:\[brand,workspaceNav,communityNav,agentNav,NSBox\(\),settingsDisclosure\]\)/);
+ assert.match(launcher,/settingsPage=page\([\s\S]*?\(developerDisclosure,"Show optional local development tools\."\)\]\)/);
+ assert.match(launcher,/developerPage=page\([\s\S]*?\(sample,/);
+ assert.match(launcher,/func toggleDeveloper\(\)\{\s*guard settingsOpen else\{return\}/);
+ assert.match(launcher,/if settingsOpen,developerOpen,let developer=developerPage/);
+ assert.match(launcher,/settingsOpen\.toggle\(\);if !settingsOpen\{developerOpen=false\}/);
+ assert.match(launcher,/guard !shuttingDown,!busy,sample\.isEnabled else\{return\}/);
+});
+
+test('every existing feature route still has an explicit control',()=>{
+ const pages=section('pages[.workspace]=page(', 'let rail=NSStackView');
+ for(const button of ['startCanvas','startTemplate','phase3','browser','media','terminal','startAgent','recall','socialLocal','repos','rooms','appearance','node','manual','developerDisclosure','sample','companion','code','cleanup']){
+  assert.ok(pages.includes('('+button+','),button+' missing from route presentation');
+ }
+ assert.match(launcher,/func openWorkspace\(\)\{child\("workspace",bin\("blood-canvas"\),\[\],cwd:root\.appendingPathComponent\("workspace"\)\)\}/);
+ assert.match(launcher,/func openApprovedRemix\(\)\{[\s\S]*?guard children\["local social workspace"\]\?\.isRunning==true else\{return\}\s*[\s\S]*?showArea\(\.workspace\)/);
+ assert.match(launcher,/Your Canvas opens in its own window\./);
+ assert.match(launcher,/No cross-process view embedding/);
+});
+
+test('cards use semantic dynamic theme and native accessible controls',()=>{
+ assert.match(launcher,/ParadiseTheme\.surface\.setFill\(\)/);
+ assert.match(launcher,/NSBezierPath\(roundedRect:rect,xRadius:ParadiseTheme\.radius,yRadius:ParadiseTheme\.radius\)/);
+ assert.match(launcher,/viewDidChangeEffectiveAppearance\(\)\{super\.viewDidChangeEffectiveAppearance\(\);needsDisplay=true\}/);
+ assert.match(launcher,/button\.bezelColor=ParadiseTheme\.accent;button\.contentTintColor=ParadiseTheme\.onAccent/);
+ assert.match(launcher,/button\.setAccessibilityLabel\(button\.title\)/);
+ assert.match(launcher,/button\.heightAnchor\.constraint\(greaterThanOrEqualToConstant:ParadiseTheme\.minControl\)/);
+ assert.doesNotMatch(section('private final class ParadiseCard','final class Launcher:'),/\b(?:Process|JSONSerialization|FileHandle|URLSession|child)\s*\(/);
+});

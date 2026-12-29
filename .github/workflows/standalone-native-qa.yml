@@ -14,12 +14,12 @@ jobs:
           persist-credentials: false
       - name: Verify exact source checkout
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Typecheck every native Swift wrapper first
-        shell: bash
-        run: bash native/macos/check-swift.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.24.0'
+      - name: Verify generated design tokens and typecheck native Swift wrappers
+        shell: bash
+        run: bash native/macos/check-swift.sh
       - name: Actual private Unix ACP fixture on standard native runner
         shell: bash
         run: |

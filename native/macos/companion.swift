@@ -315,43 +315,55 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let response=NSTextField(wrappingLabelWithString:"Choose an AI to start chatting. You can use Paradise without one.")
     fileprivate let advancedToggle=NSButton(checkboxWithTitle:"Advanced connections",target:nil,action:nil)
     fileprivate let advancedConnections=NSStackView()
+    fileprivate let connectionMode=NSSegmentedControl(labels:["Local","ChatGPT","API key"],trackingMode:.selectOne,target:nil,action:nil)
+    fileprivate let localConnections=NSStackView(),planConnections=NSStackView(),apiConnections=NSStackView()
     let bridge:DemoBridge
     var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self
+        window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self;window.backgroundColor=ParadiseTheme.background
         for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion)),(scanSpecs,#selector(scanHardware)),(reviewDownload,#selector(reviewModelDownload)),(downloadStatus,#selector(checkDownload)),(cancelDownload,#selector(cancelModelDownload)),(providerInfo,#selector(showProviderOptions)),(mcpConnect,#selector(connectMCP)),(mcpList,#selector(listMCP)),(mcpReview,#selector(reviewMCP)),(mcpClose,#selector(disconnectMCP)),(externalSetup,#selector(showExternalSetup)),(planStatus,#selector(readPlanStatus)),(planSignIn,#selector(beginPlan)),(planCancel,#selector(cancelPlan)),(planLoad,#selector(loadPlanModels)),(planUse,#selector(usePlanModel)),(planSignOut,#selector(signOutPlan)),(planUsage,#selector(openPlanUsage)),(providerAgentInfo,#selector(showProviderAgents))]{b.target=self;b.action=a}
         prompt.placeholderString="Message your agent";prompt.target=self;prompt.action=#selector(turn);prompt.setAccessibilityLabel("Message your agent")
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
         provider.addItems(withTitles:["OpenAI","Anthropic","Google Gemini","OpenRouter"]);provider.selectItem(at:0)
         cloudModel.placeholderString="Provider model ID";mcpPort.placeholderString="Local MCP port";mcpProtocol.addItems(withTitles:["2026-07-28","2025-11-25"]);mcpName.placeholderString="Exact tool name from list";mcpArgs.placeholderString="JSON object arguments";mcpArgs.stringValue="{}";cloudKey.placeholderString="API key for this turn (not saved)"
-        let heading=NSTextField(labelWithString:"Agent");heading.font = .systemFont(ofSize:20,weight:.semibold)
-        let hint=NSTextField(wrappingLabelWithString:"Use an AI you already have, or choose a local model. You approve any paid requests.");hint.textColor = .secondaryLabelColor;hint.font = .systemFont(ofSize:14)
-        func section(_ title:String)->NSTextField{let label=NSTextField(labelWithString:title);label.font = .systemFont(ofSize:15,weight:.semibold);return label}
-        advancedConnections.orientation = .vertical;advancedConnections.alignment = .leading;advancedConnections.spacing=8
+        let heading=NSTextField(labelWithString:"Agent");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading;heading.setAccessibilityLabel("Agent")
+        let hint=NSTextField(wrappingLabelWithString:"Chat with an AI you already have, or connect one below. Paradise works without an agent. You approve any paid requests.");hint.textColor=ParadiseTheme.secondary;hint.font = .systemFont(ofSize:ParadiseTheme.bodySize)
+        func section(_ title:String)->NSTextField{let label=NSTextField(labelWithString:title);label.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);label.textColor=ParadiseTheme.text;return label}
+        advancedConnections.orientation = .vertical;advancedConnections.alignment = .leading;advancedConnections.spacing=ParadiseTheme.spaceSM
         for view in [section("Existing local service"),compatiblePort,compatibleModel,compatible,section("Existing agent (ACP)"),acpSocket,acpDirectory,acp,section("Local tools (MCP)"),mcpPort,mcpProtocol,mcpConnect,mcpList,mcpName,mcpArgs,mcpReview,mcpClose,externalSetup,providerAgentInfo] as [NSView]{advancedConnections.addArrangedSubview(view)}
         advancedToggle.target=self;advancedToggle.action=#selector(toggleAdvancedConnections);advancedToggle.setAccessibilityLabel("Advanced connections");advancedConnections.isHidden=true
-        let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=8
-        let stack=NSStackView(views:[heading,hint,prompt,grant,cloudKey,chatActions,response,section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload,section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage,section("Use an API key"),provider,providerInfo,cloudModel,cloud,advancedToggle,advancedConnections])
-        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
-        stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18)
+        // Selecting a connection category changes only the visible form, never
+        // connects a provider, downloads a model, or grants tool permissions.
+        for group in [localConnections,planConnections,apiConnections]{
+            group.orientation = .vertical;group.alignment = .leading;group.spacing=ParadiseTheme.spaceSM
+        }
+        for view in [section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload] as [NSView]{localConnections.addArrangedSubview(view)}
+        for view in [section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage] as [NSView]{planConnections.addArrangedSubview(view)}
+        for view in [section("Use an API key"),provider,providerInfo,cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
+        connectionMode.setAccessibilityLabel("AI connection type");connectionMode.selectedSegment=0
+        connectionMode.target=self;connectionMode.action=#selector(selectConnectionMode)
+        selectConnectionMode()
+        let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=ParadiseTheme.spaceSM
+        let divider=NSBox();divider.boxType = .separator
+        let stack=NSStackView(views:[heading,hint,prompt,grant,cloudKey,chatActions,response,divider,section("AI connections"),connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
+        stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
         let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
-        hint.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
-        response.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
-        prompt.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
-        cloudKey.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-36).isActive=true
+        for view in [hint,response,prompt,cloudKey,connectionMode,divider] as [NSView]{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+        response.font = .systemFont(ofSize:ParadiseTheme.bodySize);response.textColor=ParadiseTheme.text;response.setAccessibilityLabel("Agent response")
         cloudKey.setAccessibilityLabel("API key for this message")
         for b in [discover,connect,compatible,acp,cloud,send,stop,showPet,scanSpecs,reviewDownload,downloadStatus,cancelDownload,providerInfo,mcpConnect,mcpList,mcpReview,mcpClose,externalSetup,planStatus,planSignIn,planCancel,planLoad,planUse,planSignOut,planUsage,providerAgentInfo]{b.setAccessibilityLabel(b.title)}
         window.contentView=scroll;window.center()
-        pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.hidesOnDeactivate=false;pet.level = .normal
+        pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.hidesOnDeactivate=false;pet.level = .normal;pet.backgroundColor=ParadiseTheme.background
         petView.widthAnchor.constraint(equalToConstant:260).isActive=true
         petView.heightAnchor.constraint(equalToConstant:126).isActive=true
-        petStatus.font = .systemFont(ofSize:13,weight:.semibold);petStatus.setAccessibilityLabel("Agent activity status")
+        petStatus.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);petStatus.textColor=ParadiseTheme.text;petStatus.setAccessibilityLabel("Agent activity status")
         petStatus.widthAnchor.constraint(equalToConstant:260).isActive=true
         petReduced.state = .on;petReduced.target=self;petReduced.action=#selector(updatePetAppearance)
         petColor.addItems(withTitles:CompanionPetView.freeColors.map{$0.0});petColor.target=self;petColor.action=#selector(updatePetAppearance)
@@ -362,7 +374,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         let colors=NSStackView(views:[NSTextField(labelWithString:"Color"),petColor,NSTextField(labelWithString:"Accessory"),petAccessory])
         colors.orientation = .horizontal;colors.spacing=6
         let motion=NSStackView(views:[NSTextField(labelWithString:"Animation"),petAnimation,petReduced]);motion.orientation = .horizontal;motion.spacing=6
-        appearanceLabel.font = .systemFont(ofSize:11);appearanceLabel.textColor = .secondaryLabelColor
+        appearanceLabel.font = .systemFont(ofSize:ParadiseTheme.metadataSize);appearanceLabel.textColor=ParadiseTheme.secondary
         appearanceLabel.widthAnchor.constraint(equalToConstant:260).isActive=true
         let ps=NSStackView(views:[petView,petStatus,petChat,appearanceLabel,colors,motion,petPin,petHide])
         ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=7;ps.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);pet.contentView=ps
@@ -370,6 +382,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.agentTransportLost()}}
         refresh()
         if !bridge.child.isRunning{agentTransportLost()}
+    }
+    @objc fileprivate func selectConnectionMode(){
+        localConnections.isHidden=connectionMode.selectedSegment != 0
+        planConnections.isHidden=connectionMode.selectedSegment != 1
+        apiConnections.isHidden=connectionMode.selectedSegment != 2
     }
     @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on}
     func refresh(){
@@ -726,10 +743,16 @@ if agentSmoke {
     let p=LocalAgentPanel(bridge:b);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !p.send.isEnabled,!p.cloudKey.isEnabled,!p.pet.isVisible,p.pet.level == .normal,p.provider.numberOfItems==4,!p.mcpList.isEnabled,!p.reviewDownload.isEnabled else{exit(52)}
-    guard p.advancedConnections.isHidden,p.cloudKey.isHidden else{exit(64)}
+    guard p.advancedConnections.isHidden,p.cloudKey.isHidden,!p.localConnections.isHidden,p.planConnections.isHidden,p.apiConnections.isHidden else{exit(64)}
+    p.connectionMode.selectedSegment=1;p.selectConnectionMode()
+    guard p.localConnections.isHidden,!p.planConnections.isHidden,p.apiConnections.isHidden,!p.busy,!p.connected,p.last==nil else{exit(71)}
+    p.connectionMode.selectedSegment=0;p.selectConnectionMode()
+    guard !p.localConnections.isHidden,p.planConnections.isHidden,p.apiConnections.isHidden,!p.busy,!p.connected else{exit(72)}
     p.advancedToggle.performClick(nil);guard !p.advancedConnections.isHidden else{exit(65)}
     p.advancedToggle.performClick(nil);guard p.advancedConnections.isHidden else{exit(66)}
     p.scanSpecs.performClick(nil);guard p.petLifecycleState != "working",wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
+    p.connectionMode.selectedSegment=2;p.selectConnectionMode()
+    guard p.localConnections.isHidden,p.planConnections.isHidden,!p.apiConnections.isHidden,!p.busy,!p.connected else{exit(73)}
     p.providerInfo.performClick(nil);guard wait({!p.busy}),p.last?.text.contains("ChatGPT plan sign-in")==true else{exit(63)}
     p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
     p.petChat.performClick(nil);guard p.window.isVisible else{exit(59)}

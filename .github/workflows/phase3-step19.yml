@@ -55,5 +55,5 @@ jobs:
           persist-credentials: false
       - name: Compile native panels
         run: |
-          swiftc -typecheck native/macos/companion.swift
-          swiftc -typecheck native/macos/launcher.swift
+          swiftc -typecheck native/macos/paradise-theme.swift native/macos/companion-pet-view.swift native/macos/companion.swift
+          swiftc -typecheck native/macos/paradise-theme.swift native/macos/launcher.swift
