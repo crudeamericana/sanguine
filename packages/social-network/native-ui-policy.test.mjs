@@ -53,3 +53,31 @@ test('native workspace tool bridge bounds both pipe directions and closes serial
  assert.match(source,/func close\(\)\{queue\.async/);
  assert.match(source,/stalled native workspace tool transport times out/);
 });
+
+test('interactive layout sketch remains literal and reviewed remix navigation sends no payload',()=>{
+ const social=read('social-local.swift');
+ const sketch=social.slice(social.indexOf('final class CommunityBoardSketch'),social.indexOf('final class LocalSocialPanel'));
+ assert.match(sketch,/onSelect\?\(sender.tag\)/);assert.doesNotMatch(sketch,/(?:mutate|call|Process|URLSession|FileHandle)\(/);
+ assert.match(social,/if ready\{let routed=self.appearancePipe.openRemix\(\)/);assert.match(social,/func openRemix\(\)->Bool\{emit\(kind:"remix",cosmetics:nil\)\}/);assert.doesNotMatch(social,/io.paradise.open-approved-remix/);
+ assert.match(social,/creationPreviewID=nil;creationPreviewWidgets=\[\];creationBoardSketch.clear\(\)/);
+ assert.match(social,/CommunityBoardSketch.selfTest\(\)/);
+});
+test('earned appearance pipe is opt-in, bounded and clearable',()=>{
+ const social=read('social-local.swift');
+ assert.match(social,/a.last=="--appearance-pipe"/);assert.match(social,/mode_t\(S_IFIFO\)/);assert.match(social,/F_SETNOSIGPIPE/);assert.match(social,/bytes.count<2048/);
+ assert.match(social,/if count != bytes.count\{live=false;Darwin.close\(STDOUT_FILENO\)/);
+ assert.match(social,/func clearPrivateViews\(\)\{\s*appearancePipe.clear/);
+});
+test('launcher only relays bounded supervised UI appearance and fixed remix markers',async()=>{
+ const fs=await import('node:fs/promises');
+ const launcher=await fs.readFile(new URL('../../native/macos/launcher.swift',import.meta.url),'utf8');
+ const social=await fs.readFile(new URL('../../native/macos/social-local.swift',import.meta.url),'utf8');
+ assert.match(launcher,/children\["local social workspace"\]===source/);
+ assert.match(launcher,/seq.intValue==sourceSequence\+1/);
+ assert.match(launcher,/data.count<=2048/);
+ assert.match(launcher,/p.standardOutput=pipe;socialPipe=pipe/);
+ assert.match(launcher,/p.standardInput=pipe;agentPipe=pipe/);
+ assert.match(launcher,/p.standardInput=pipe;routePipe=pipe/);
+ assert.match(launcher,/stopSocialRelay\(\)/);
+ assert.doesNotMatch(social,/DistributedNotificationCenter/);
+});

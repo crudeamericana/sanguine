@@ -140,6 +140,68 @@ private func communityRasterSelfTest()->Bool{
         communityRaster(["width":1,"height":2,"rgbaBase64":pixel])==nil &&
         communityRaster(["width":1,"height":1,"rgbaBase64":"!!!!!!!!"])==nil
 }
+// Supervised by the launcher. No named socket, filesystem capability or credential transfer.
+final class AppearancePipe {
+    private var live:Bool
+    private var sequence=0
+    init(enabled:Bool){
+        var info=stat()
+        live=enabled && fstat(STDOUT_FILENO,&info)==0 && (info.st_mode & mode_t(S_IFMT))==mode_t(S_IFIFO)
+        if live{live=fcntl(STDOUT_FILENO,F_SETFL,O_NONBLOCK) != -1 && fcntl(STDOUT_FILENO,F_SETNOSIGPIPE,1) != -1}
+    }
+    func send(_ cosmetics:[String:Any]?)->Bool{emit(kind:cosmetics==nil ? "clear":"appearance",cosmetics:cosmetics)}
+    func openRemix()->Bool{emit(kind:"remix",cosmetics:nil)}
+    private func emit(kind:String,cosmetics:[String:Any]?)->Bool{
+        guard live,sequence<Int.max-1 else{return false}
+        sequence+=1
+        var frame:[String:Any]=["version":1,"kind":kind,"sequence":sequence]
+        if let cosmetics=cosmetics{frame["cosmetics"]=cosmetics}
+        guard var bytes=try? JSONSerialization.data(withJSONObject:frame,options:[.sortedKeys]),bytes.count<2048 else{return false}
+        bytes.append(10)
+        let count=bytes.withUnsafeBytes{Darwin.write(STDOUT_FILENO,$0.baseAddress,bytes.count)}
+        if count != bytes.count{live=false;Darwin.close(STDOUT_FILENO);return false}
+        return true
+    }
+    func clear(){_ = send(nil)}
+}
+// A local, inert layout sketch. Controls only select a validated literal widget.
+final class CommunityBoardSketch:NSView {
+    private var cards:[NSButton]=[]
+    private var positions:[NSRect]=[]
+    var onSelect:((Int)->Void)?
+    override var isFlipped:Bool{true}
+    func clear(){for card in cards{card.removeFromSuperview()};cards=[];positions=[];isHidden=true}
+    func setWidgets(_ widgets:[[String:Any]]){
+        clear()
+        guard (1...4).contains(widgets.count) else{return}
+        for (index,item) in widgets.enumerated(){
+            let title=item["title"] as? String ?? "Widget"
+            let card=NSButton(title:title,target:self,action:#selector(selectCard(_:)))
+            card.tag=index;card.setAccessibilityLabel("Inspect widget "+String(index+1)+": "+title);card.lineBreakMode = .byTruncatingTail
+            let fallback=NSRect(x:CGFloat(index%2)*0.5,y:CGFloat(index/2)*0.5,width:0.5,height:0.5)
+            if let r=item["rect"] as? [String:Int],let x=r["x"],let y=r["y"],let w=r["w"],let h=r["h"]{positions.append(NSRect(x:CGFloat(x)/1000,y:CGFloat(y)/1000,width:CGFloat(w)/1000,height:CGFloat(h)/1000))}else{positions.append(fallback)}
+            cards.append(card);addSubview(card)
+        }
+        isHidden=false;needsLayout=true
+    }
+    override func layout(){
+        super.layout()
+        for (index,card) in cards.enumerated(){
+            let r=positions[index]
+            card.frame=NSRect(x:r.minX*bounds.width+2,y:r.minY*bounds.height+2,width:max(1,r.width*bounds.width-4),height:max(1,r.height*bounds.height-4))
+        }
+    }
+    @objc private func selectCard(_ sender:NSButton){guard cards.indices.contains(sender.tag),cards[sender.tag]===sender else{return};onSelect?(sender.tag)}
+    static func selfTest()->Bool{
+        let sketch=CommunityBoardSketch(frame:NSRect(x:0,y:0,width:420,height:160))
+        sketch.setWidgets([["title":"One","rect":["x":0,"y":0,"w":500,"h":500]],["title":"Two","rect":["x":500,"y":500,"w":500,"h":500]]])
+        sketch.layout()
+        var selected:Int?;sketch.onSelect={selected=$0}
+        guard sketch.cards.count==2,sketch.cards[0].frame.maxX<sketch.cards[1].frame.minX,sketch.cards[0].frame.maxY<sketch.cards[1].frame.minY else{return false}
+        sketch.selectCard(sketch.cards[1]);guard selected==1 else{return false}
+        sketch.clear();return sketch.cards.isEmpty && sketch.isHidden
+    }
+}
 final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudioPlayerDelegate{
     static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
@@ -150,6 +212,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var vaultButtons:[NSButton]=[],lockedButtons:[NSButton]=[]
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let bridge:LocalSocialBridge
+    private let appearancePipe:AppearancePipe
     let status=NSTextField(wrappingLabelWithString:"Locked. Your workspace is private.")
     let accountTitle=NSTextField(labelWithString:"Unlock your workspace")
     let accountGuide=NSTextField(wrappingLabelWithString:"Create a vault on your first visit, or unlock your existing vault.")
@@ -159,6 +222,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let livingTitle=NSTextField(),livingSignature=NSTextField(),livingOtherActor=NSTextField()
     let livingAccent=NSColorWell(frame:.zero),livingBackground=NSColorWell(frame:.zero),livingStrokeColor=NSColorWell(frame:.zero)
     let livingLayout=NSPopUpButton(),livingLicense=NSPopUpButton(),livingWidth=NSTextField(),livingPoints=NSTextField()
+    let livingAnimation=NSPopUpButton(),livingDuration=NSPopUpButton()
+    private var livingAnimationExplicit=false
     let livingReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
     let livingPreview=LivingProfileView(frame:.zero)
     private let livingDraftPreview=LivingProfileView(frame:.zero)
@@ -184,6 +249,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let feedMode=NSPopUpButton()
     let communityRows=NSStackView(),communityContext=NSStackView()
     private let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
+    private let creationWidgetPicker=NSPopUpButton()
+    private let creationBoardSketch=CommunityBoardSketch(frame:.zero)
+    private let creationWidgetDetail=NSTextField(wrappingLabelWithString:"")
+    private var creationPreviewWidgets:[[String:Any]]=[]
+    private var creationPreviewID:String?
     let communitySelectionLabel=NSTextField(wrappingLabelWithString:"Select a post to see its creator and available actions.")
     let communityPortfolio=NSPopUpButton()
     private let communityNext=NSButton(title:"Next page",target:nil,action:nil)
@@ -211,7 +281,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let reduced=NSButton(checkboxWithTitle:"Reduced motion",target:nil,action:nil),hide=NSButton(checkboxWithTitle:"Hide companion",target:nil,action:nil),hideCosmetics=NSButton(checkboxWithTitle:"Hide cosmetics",target:nil,action:nil),publicProfile=NSButton(checkboxWithTitle:"Show cosmetic profile locally",target:nil,action:nil)
     private var busy=false,unlocked=false,closing=false
     private var mutators:[NSButton]=[]
-    init(bridge:LocalSocialBridge,route:String="feed"){
+    init(bridge:LocalSocialBridge,route:String="feed",appearancePipeEnabled:Bool=false){
+        appearancePipe=AppearancePipe(enabled:appearancePipeEnabled)
         self.bridge=bridge;self.desiredRoute=route;super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(applicationHidden(_:)),name:NSApplication.didHideNotification,object:nil)
         window.title="Paradise — Local workspace";window.delegate=self;window.minSize=NSSize(width:740,height:580)
@@ -253,13 +324,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityLayoutPreview.setAccessibilityLabel("Literal layout preview")
         communityLayoutPreview.wantsLayer=true
         communityLayoutPreview.layer?.cornerRadius=8
+        creationWidgetPicker.target=self;creationWidgetPicker.action=#selector(selectCreationPreviewWidget);creationWidgetPicker.isHidden=true
+        creationWidgetPicker.setAccessibilityLabel("Inspect creation widget")
+        creationBoardSketch.widthAnchor.constraint(equalToConstant:420).isActive=true;creationBoardSketch.heightAnchor.constraint(equalToConstant:160).isActive=true;creationBoardSketch.isHidden=true
+        creationBoardSketch.onSelect={[weak self] index in guard let self=self,self.creationPreviewWidgets.indices.contains(index) else{return};self.creationWidgetPicker.selectItem(at:index);self.selectCreationPreviewWidget()}
+        creationWidgetDetail.isHidden=true;creationWidgetDetail.maximumNumberOfLines=16;creationWidgetDetail.setAccessibilityLabel("Read-only widget content")
         let avatarButton=button("Use as avatar…",#selector(setProfileAvatar))
         let bannerButton=button("Use as banner…",#selector(setProfileBanner))
         communityMediaButtons=[avatarButton,bannerButton]
         let audioButton=button("Use as profile audio…",#selector(setProfileAudio));profileAudioSet=audioButton
         let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
             row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
-            communityLayoutPreview,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
+            communityLayoutPreview,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),rowButtons([seedButton,unseedButton,revealButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
@@ -273,6 +349,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingWidth.placeholderString="Stroke width 1–24";livingWidth.stringValue="4"
         livingPoints.placeholderString="Points: 100,500; 400,250; 850,650"
         livingLayout.addItems(withTitles:["classic","studio","compact"])
+        livingAnimation.addItems(withTitles:["draw","wipe","still"]);livingDuration.addItems(withTitles:["400","800","1600"]);livingDuration.selectItem(withTitle:"1600")
+        for control in [livingAnimation,livingDuration]{control.target=self;control.action=#selector(changeLivingAnimation)}
         livingLicense.addItems(withTitles:["CC-BY-4.0","CC0-1.0"])
         for control:NSControl in [livingTitle,livingSignature,livingAccent,livingBackground,livingLayout,livingReduced]{control.target=self;control.action=#selector(refreshLivingDraftAction)}
         livingAccent.color=NSColor(srgbRed:0.55,green:0.11,blue:0.17,alpha:1)
@@ -327,7 +405,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio]),
             livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails]
         profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
-        let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),livingReduced]
+        let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),row("Animation",livingAnimation),row("Duration (ms)",livingDuration),button("Replay draft",#selector(replayLivingDraft)),livingReduced]
         profileViews.append(contentsOf:editViews)
         let strokeViews:[NSView]=[section("Draw a signature"),livingDraftPreview,livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Drag to draw. Undo removes one stroke. You can also add a flourish or type coordinates from 0–1000."),rowButtons([addStroke,flourish,undoStroke])]
         profileViews.append(contentsOf:strokeViews)
@@ -341,7 +419,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         reduced.state = .on
         let saveCosmetics=button("Save cosmetic preferences…",#selector(saveAppearance)),saveEvidence=button("Save achievement visibility…",#selector(saveAchievementVisibility))
         appearanceSave=saveCosmetics;achievementSave=saveEvidence
-        let companion=stack([section("Companion appearance"),label("Your choices are optional and cosmetic. They do not change identity, AI access or permissions."),button("My achievements & companion",#selector(recognition)),companionPreview,companionDetails,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,saveCosmetics,section("Contribution evidence"),achievementDetails,achievementPublic,saveEvidence,label("No points, streaks or required activity. Evidence scope is labeled; badges do not establish human identity or trust.")])
+        let companion=stack([section("Companion appearance"),label("Your choices are optional and cosmetic. They do not change identity, AI access or permissions."),button("My achievements & companion",#selector(recognition)),button("Preview earned appearance",#selector(previewEarnedAppearance)),button("Wear in Agent",#selector(wearEarnedAppearance)),companionPreview,companionDetails,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,saveCosmetics,section("Contribution evidence"),achievementDetails,achievementPublic,saveEvidence,label("No points, streaks or required activity. Evidence scope is labeled; badges do not establish human identity or trust.")])
         let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
         let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
         lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
@@ -383,7 +461,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let canEdit=active && livingLoaded && !busy
         if !canEdit{livingDraftPreview.cancelDrawing();drawingActor=nil}
         for b in livingActions{b.isEnabled=canEdit}
-        let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced]
+        let editor:[NSControl]=[livingTitle,livingSignature,livingAccent,livingBackground,livingStrokeColor,livingLayout,livingLicense,livingWidth,livingPoints,livingReduced,livingAnimation,livingDuration]
         for control in editor{control.isEnabled=canEdit}
         livingLicense.isEnabled=canEdit && livingAttachedLicense==nil
         livingOtherActor.isEnabled=active && !busy
@@ -443,6 +521,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if route=="account"{accountStatus()}else{refreshRoute(route)}
     }
     private func clearPrivateViews(){
+        appearancePipe.clear()
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
         clearCommunity()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
@@ -545,7 +624,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 case "creation-download","creation-use","creation-remix":
                     let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
                     if let path=path,self.allowedCommunityExport(path){self.communityExportPath=path}
-                    if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;let ready=(data?["handoff"] as? [String:Any])?["ready"] as? Bool == true;self.status.stringValue=ready ? "Private remix draft ready. In Canvas Tools, choose Open shared draft. Nothing has been installed or published." : "Recipe saved locally. Another draft may be waiting; open the saved file in Canvas if needed."}
+                    if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;let ready=(data?["handoff"] as? [String:Any])?["ready"] as? Bool == true;if ready{let routed=self.appearancePipe.openRemix();self.status.stringValue=routed ? "Private remix ready. Opening Canvas to review; nothing installed or published." : "Private remix ready. In Canvas Tools choose Open shared draft. Nothing installed or published."}else{self.status.stringValue="Recipe saved locally. Another draft may be waiting; open the saved file in Canvas if needed."}}
                     else if command=="creation-use"{self.status.stringValue="Reviewed layout saved for Canvas editor. No automatic projection."}
                     else{self.status.stringValue="Exact file downloaded locally. No ongoing retention started."}
                 case "creation-seed","creation-unseed":self.communityCreationQuery(previewOnly:false)
@@ -563,7 +642,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                     if let id=data?["id"] as? String{self.roomID.stringValue=id}
                     self.roomName.stringValue="";self.roomsRead()
                 case "room-message":self.roomText.stringValue="";self.roomView()
-                case "cosmetics-select","recognition-display":self.recognition()
+                case "cosmetics-select","recognition-display":self.appearancePipe.clear();self.recognition()
                 case "profile":self.profileName.stringValue="";self.profileBio.stringValue="";self.status.stringValue="Local profile saved."
                 default:break
                 }
@@ -574,11 +653,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     @objc func saveProfile(){let name=profileName.stringValue,bio=profileBio.stringValue;guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,name.utf8.count<=80,bio.utf8.count<=256 else{status.stringValue="Enter a display name (up to 80 UTF-8 bytes) and bio (up to 256).";return};mutate(["command":"profile","name":name,"bio":bio])}
     @objc func createVault(){login(true)}
     @objc func unlock(){login(false)}
-    @objc func lock(){call(["command":"lock"])}
+    @objc func lock(){appearancePipe.clear();call(["command":"lock"])}
     @objc func accountStatus(){call(["command":"status"])}
     @objc func register(){mutate(["command":"register","type":"paradise-human"])}
     @objc func registerExisting(){mutate(["command":"register-existing","actor":actor.stringValue])}
-    @objc func selectActor(){guard confirm("Select this local identity?",actor.stringValue) else{return};call(["command":"select","actor":actor.stringValue,"approved":true])}
+    @objc func selectActor(){guard confirm("Select this local identity?",actor.stringValue) else{return};appearancePipe.clear();call(["command":"select","actor":actor.stringValue,"approved":true])}
     private func refreshCommunityControls(active:Bool){
         let hasPost=active && communitySelected != nil
         let hasCreation=active && communityCreation != nil
@@ -790,7 +869,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         refreshButtons();viewCommunityCreation()
     }
     private func communityCreationQuery(previewOnly:Bool){
-        guard let c=communityCreation,let id=c["id"] as? String else{return}
+        guard let owner=selectedActor,let c=communityCreation,let id=c["id"] as? String else{return}
         clearCommunityRaster()
         let kind=c["kind"] as? String ?? ""
         if previewOnly && kind=="image"{loadCommunityRaster(id:id);return}
@@ -799,6 +878,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             return
         }
         call(["command":"community-creation","creationId":id]){r in
+            guard self.unlocked,self.selectedActor==owner,self.communityCreation?["id"] as? String==id else{return}
             self.show(r)
             guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{return}
             self.communityAvailable=data["available"] as? Bool
@@ -810,7 +890,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             var lines:[String]=[title,actualKind+" · "+version+" · "+license]
             if self.communityAvailable==false{lines.append("Exact local bytes are not available.")}
             if let preview=data["preview"] as? [String:Any]{
-                if actualKind=="layout"{
+                if actualKind=="layout",preview["kind"] as? String=="board-layout"{
+                    lines.append("Board layout · inspect each widget locally")
+                    if self.communityAvailable==true,let widgets=preview["widgets"] as? [[String:Any]]{self.showCreationPreviewWidgets(widgets,id:id)}
+                }else if actualKind=="layout"{
                     let appearance=preview["theme"] as? String ?? "unknown"
                     let swapped=(preview["swapped"] as? Bool)==true
                     let expanded=(preview["expanded"] as? Bool)==true
@@ -825,6 +908,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                         self.communityLayoutPreview.textColor=appearance=="dark" ? .white : NSColor(srgbRed:0.15,green:0.13,blue:0.13,alpha:1)
                         self.communityLayoutPreview.layer?.backgroundColor=(appearance=="dark" ? NSColor(srgbRed:0.16,green:0.15,blue:0.18,alpha:1) : NSColor(srgbRed:0.96,green:0.94,blue:0.91,alpha:1)).cgColor
                         self.communityLayoutPreview.isHidden=false
+                        self.showCreationPreviewWidgets([["title":widget,"text":body,"size":expanded ? "expanded":"compact"]],id:id)
                     }
                 }else{lines.append("Only safe structural metadata is shown. No media decoder or playback starts here.")}
             }
@@ -847,7 +931,25 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         view.setAccessibilityLabel(label)
         view.isHidden=true
     }
-    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true;communityLayoutPreview.stringValue="";communityLayoutPreview.isHidden=true}
+    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true;communityLayoutPreview.stringValue="";communityLayoutPreview.isHidden=true;creationPreviewID=nil;creationPreviewWidgets=[];creationBoardSketch.clear();creationWidgetPicker.removeAllItems();creationWidgetPicker.isHidden=true;creationWidgetDetail.stringValue="";creationWidgetDetail.isHidden=true}
+    private func showCreationPreviewWidgets(_ widgets:[[String:Any]],id:String){
+        guard unlocked,communityCreation?["id"] as? String==id,(1...4).contains(widgets.count),widgets.allSatisfy({w in
+            guard let title=w["title"] as? String,title.utf8.count<=128,let content=w["text"] as? String,content.utf8.count<=1024,let size=w["size"] as? String,["compact","expanded"].contains(size) else{return false}
+            if let r=w["rect"] as? [String:Int]{guard Set(r.keys)==Set(["x","y","w","h"]),let x=r["x"],let y=r["y"],let width=r["w"],let height=r["h"],(0...1000).contains(x),(0...1000).contains(y),(100...1000).contains(width),(100...1000).contains(height),x+width<=1000,y+height<=1000 else{return false}}
+            else if w["rect"] != nil{return false}
+            return true
+        }) else{return}
+        creationPreviewID=id;creationPreviewWidgets=widgets;creationWidgetPicker.removeAllItems()
+        for (index,widget) in widgets.enumerated(){creationWidgetPicker.addItem(withTitle:"\(index+1). "+(widget["title"] as? String ?? "Widget"))}
+        creationWidgetPicker.selectItem(at:0);creationWidgetPicker.isHidden=false;creationBoardSketch.setWidgets(widgets);selectCreationPreviewWidget()
+    }
+    @objc private func selectCreationPreviewWidget(){
+        guard unlocked,let id=creationPreviewID,communityCreation?["id"] as? String==id,creationPreviewWidgets.indices.contains(creationWidgetPicker.indexOfSelectedItem) else{return}
+        let item=creationPreviewWidgets[creationWidgetPicker.indexOfSelectedItem]
+        let title=item["title"] as? String ?? "",body=item["text"] as? String ?? "",size=item["size"] as? String ?? ""
+        creationWidgetDetail.stringValue=title+" · "+size.capitalized+"\n"+body
+        creationWidgetDetail.isHidden=false
+    }
     private func loadCommunityRaster(id:String){
         guard let owner=selectedActor else{return}
         clearCommunityRaster()
@@ -1084,10 +1186,33 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         clearRecognitionState();refreshButtons()
         call(["command":"recognition"]){r in
             guard self.selectedActor==owner,r["ok"] as? Bool==true,let data=r["data"] as? [String:Any],self.applyRecognition(data) else{
-                self.clearRecognitionState();self.status.stringValue="Saved appearance unavailable; controls held.";self.output.string="No cosmetic or achievement evidence was loaded.";return
+                self.appearancePipe.clear();self.clearRecognitionState();self.status.stringValue="Saved appearance unavailable; controls held.";self.output.string="No cosmetic or achievement evidence was loaded.";return
             }
             self.status.stringValue="Saved appearance and local contribution evidence loaded."
             self.output.string="Only currently available cosmetic choices are offered. Nothing changes until you explicitly save."
+        }
+    }
+    @objc func previewEarnedAppearance(){
+        guard unlocked,let owner=selectedActor else{return}
+        call(["command":"recognition"]){r in
+            guard self.unlocked,self.selectedActor==owner,r["ok"] as? Bool==true,let data=r["data"] as? [String:Any],self.applyRecognition(data),let c=data["cosmetics"] as? [String:Any],self.renderCosmeticPreview(c,view:self.companionPreview,details:self.companionDetails,animate:true) else{self.clearRecognitionState();return}
+            self.status.stringValue="Your current earned appearance. This preview does not change the running agent."
+        }
+    }
+    @objc func wearEarnedAppearance(){
+        guard unlocked,let owner=selectedActor else{return}
+        call(["command":"recognition"]){r in
+            guard self.unlocked,self.selectedActor==owner,r["ok"] as? Bool==true,
+                let data=r["data"] as? [String:Any],self.applyRecognition(data),let c=data["cosmetics"] as? [String:Any],
+                c["format"] as? String=="paradise.cosmetics.v1",c["scope"] as? String=="cosmetic-only",
+                let hidden=c["hidden"] as? Bool,let petHidden=c["petHidden"] as? Bool,
+                let selected=c["selected"] as? [String:Any],let reduced=selected["reducedMotion"] as? Bool,
+                let assets=c["assets"] as? [String:Any],let fill=(assets["petColor"] as? [String:Any])?["fill"] as? String,["#8C1D2C","#C75B79","#365F86","#398054"].contains(fill),
+                let shape=(assets["accessory"] as? [String:Any])?["shape"] as? String,["none","bow","cap","glasses","scarf","link"].contains(shape),
+                let motion=(assets["animation"] as? [String:Any])?["kind"] as? String,["still","blink","bounce"].contains(motion) else{self.appearancePipe.clear();self.status.stringValue="Appearance unavailable.";return}
+            if hidden || petHidden{self.appearancePipe.clear();self.status.stringValue="Appearance hidden by your current preference.";return}
+            let cosmetic:[String:Any]=["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":reduced ? "still":motion]]
+            self.status.stringValue=self.appearancePipe.send(cosmetic) ? "Appearance requested in the local Agent." : "Agent appearance connection unavailable. Your local preview remains available."
         }
     }
     @objc func saveAchievementVisibility(){
@@ -1123,7 +1248,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if lines.isEmpty{return own ? "No achievement evidence yet. All free appearance choices remain available.":"No shared achievement evidence."}
         return lines.joined(separator:"\n")
     }
-    private func renderCosmeticPreview(_ c:[String:Any],view:CompanionPetView,details:NSTextField)->Bool{
+    private func renderCosmeticPreview(_ c:[String:Any],view:CompanionPetView,details:NSTextField,animate:Bool=false)->Bool{
         guard c["format"] as? String=="paradise.cosmetics.v1",c["scope"] as? String=="cosmetic-only",
             let assets=c["assets"] as? [String:Any],let hidden=c["hidden"] as? Bool,let petHidden=c["petHidden"] as? Bool else{return false}
         let paletteNames=["#191317":"Sanguine","#FFF9F7":"Paper","#101820":"Ink"]
@@ -1145,7 +1270,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 let shape=(assets["accessory"] as? [String:Any])?["shape"] as? String,let accessoryName=accessoryNames[shape],
                 let motion=(assets["animation"] as? [String:Any])?["kind"] as? String,let animationName=animationNames[motion] else{return false}
             // Appearance-only preview, not a running agent lifecycle. Never animate automatically here.
-            view.setDecorativeAppearance(cosmetics:["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":"still"]])
+            let selected=c["selected"] as? [String:Any]
+            let mayAnimate=animate && selected?["reducedMotion"] as? Bool==false && !hidden
+            guard view.setDecorativeAppearance(cosmetics:["petColor":["fill":fill],"accessory":["shape":shape],"animation":["kind":mayAnimate ? motion:"still"]],animate:mayAnimate) else{return false}
             lines.append("Companion: "+petName+" · Accessory: "+accessoryName+" · Saved animation: "+animationName)
         }
         lines.append("Appearance preview only · No AI session or trust status.")
@@ -1196,6 +1323,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         return String(format:"#%02X%02X%02X",red,green,blue)
     }
     @objc func refreshLivingDraftAction(){refreshLivingDraft()}
+    @objc func changeLivingAnimation(){livingAnimationExplicit=true;refreshLivingDraft()}
+    @objc func replayLivingDraft(){guard unlocked,livingLoaded else{return};refreshLivingDraft();livingDraftPreview.replay()}
     private func refreshLivingDraft(){
         guard unlocked,livingLoaded,selectedActor != nil,let design=livingDesign(),livingDraftPreview.setDesign(design,animate:false) else{livingDraftPreview.clear();livingDraftPreview.isHidden=true;return}
         livingDraftPreview.isHidden=false
@@ -1205,7 +1334,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingTitle.stringValue="My Paradise";livingSignature.stringValue=""
         livingAccent.color=livingColor("#8C1D2C")!;livingBackground.color=livingColor("#FAF2F2")!
         livingStrokeColor.color=livingAccent.color;livingLayout.selectItem(withTitle:"classic")
-        livingLicense.selectItem(withTitle:"CC-BY-4.0");livingReduced.state = .on
+        livingLicense.selectItem(withTitle:"CC-BY-4.0");livingReduced.state = .on;livingAnimationExplicit=false;livingAnimation.selectItem(withTitle:"draw");livingDuration.selectItem(withTitle:"1600")
         livingWidth.stringValue="4";livingPoints.stringValue="";livingStrokes=[];strokeCount()
     }
     private func clearLivingState(){
@@ -1216,7 +1345,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingPreview.clear();livingDraftPreview.clear();livingDraftPreview.isHidden=true;drawingActor=nil;livingIdentity.stringValue="No local profile selected."
     }
     private func loadLivingEditor(_ design:[String:Any])->Bool{
-        guard Set(design.keys)==Set(["title","signature","accent","background","layout","strokes","reducedMotion"]),
+        let legacy=Set(["title","signature","accent","background","layout","strokes","reducedMotion"])
+        guard Set(design.keys)==legacy || Set(design.keys)==legacy.union(["animation"]),
             let title=design["title"] as? String,!title.isEmpty,title.utf8.count<=80,
             let signature=design["signature"] as? String,signature.utf8.count<=160,
             let accent=design["accent"] as? String,let a=livingColor(accent),
@@ -1238,6 +1368,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         }
         livingTitle.stringValue=title;livingSignature.stringValue=signature;livingAccent.color=a;livingBackground.color=b
         livingStrokeColor.color=a;livingLayout.selectItem(withTitle:layout);livingReduced.state=reduced ? .on:.off
+        if let animation=design["animation"] as? [String:Any]{guard Set(animation.keys)==Set(["kind","durationMs"]),let kind=animation["kind"] as? String,["draw","wipe","still"].contains(kind),let duration=animation["durationMs"] as? Int,[400,800,1600].contains(duration) else{return false};livingAnimation.selectItem(withTitle:kind);livingDuration.selectItem(withTitle:String(duration));livingAnimationExplicit=true}else{livingAnimation.selectItem(withTitle:"draw");livingDuration.selectItem(withTitle:"1600");livingAnimationExplicit=false}
         livingStrokes=strokes;strokeCount();return true
     }
     private func livingDesign()->[String:Any]?{
@@ -1245,7 +1376,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard title.utf8.allSatisfy({(32...126).contains($0)}),signature.utf8.allSatisfy({(32...126).contains($0)}),!title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=80,
             signature.utf8.count<=160,let accent=colorLiteral(livingAccent.color),let background=colorLiteral(livingBackground.color),
             let layout=livingLayout.titleOfSelectedItem else{status.stringValue="Enter a title, short signature and two opaque colors.";return nil}
-        return ["title":title,"signature":signature,"accent":accent,"background":background,"layout":layout,"strokes":livingStrokes,"reducedMotion":livingReduced.state == .on]
+        var result:[String:Any]=["title":title,"signature":signature,"accent":accent,"background":background,"layout":layout,"strokes":livingStrokes,"reducedMotion":livingReduced.state == .on]
+        if livingAnimationExplicit{guard let kind=livingAnimation.titleOfSelectedItem,let duration=Int(livingDuration.titleOfSelectedItem ?? ""),[400,800,1600].contains(duration) else{return nil};result["animation"]=["kind":kind,"durationMs":duration]}
+        return result
     }
     private func profileRecord(_ r:[String:Any])->[String:Any]?{
         guard let data=r["data"] as? [String:Any] else{return nil}
@@ -1537,15 +1670,16 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
 }
 @main struct LocalSocialEntry {
     static func main(){
-        let a=Array(CommandLine.arguments.dropFirst())
+        var a=Array(CommandLine.arguments.dropFirst())
+        let appearanceEnabled=a.last=="--appearance-pipe";if appearanceEnabled{a.removeLast()}
         let app=NSApplication.shared
-        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest(),communityRasterSelfTest(),profilePCMSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
+        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest(),CommunityBoardSketch.selfTest(),communityRasterSelfTest(),profilePCMSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
         if a.first=="--living-profile-smoke"{app.setActivationPolicy(.regular);guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
         guard (3...5).contains(a.count) else{exit(2)}
         let route=a.count>=4 ? a[3]:"feed"
         guard LocalSocialPanel.routes.contains(route),let bridge=try? LocalSocialBridge(node:a[0],script:a[1],root:a[2],appStoreRoot:a.count==5 ? a[4]:nil) else{exit(2)}
         app.setActivationPolicy(.regular)
-        let panel=LocalSocialPanel(bridge:bridge,route:route)
+        let panel=LocalSocialPanel(bridge:bridge,route:route,appearancePipeEnabled:appearanceEnabled)
         panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
     }
 }

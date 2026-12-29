@@ -71,3 +71,17 @@ test('closed literal design bounds reject executable fields, Unicode spoof, malf
  // Literal punctuation stays literal; renderer must never interpret it.
  assert.equal(state.preview(a,payload({design:{...d,title:'<script>literal</script>'}})).design.title,'<script>literal</script>');
 });
+
+test('animation recipes are optional, signed exactly, bounded and inert across remix',()=>{
+ const {state,actors:[a,b],sign,payload,d}=fixture();
+ const legacy=payload();assert.deepEqual(state.preview(a,legacy),legacy);
+ for(const kind of ['draw','wipe','still'])for(const durationMs of [400,800,1600]){
+  const design={...d,animation:{kind,durationMs}};assert.deepEqual(state.preview(a,payload({design})).design,design);
+ }
+ for(const animation of [{kind:'script',durationMs:400},{kind:'draw',durationMs:401},{kind:'draw',durationMs:1600,repeats:100},{kind:'wipe',durationMs:true},null,[]])assert.throws(()=>state.preview(a,payload({design:{...d,animation}})),/animation/);
+ const design={...d,animation:{kind:'wipe',durationMs:800}};
+ const source=state.apply(sign(0,payload({visibility:'public',license:'CC-BY-4.0',design})));
+ assert.deepEqual(state.view(a,b).design,design);
+ const remix=payload({visibility:'private',license:'CC-BY-4.0',origin:{actor:a,id:source},design:{...design,animation:{kind:'still',durationMs:400}}});
+ assert.deepEqual(state.preview(b,remix),remix);
+});

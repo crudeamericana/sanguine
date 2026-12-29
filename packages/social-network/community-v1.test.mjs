@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {deflateSync} from 'node:zlib';
 import {createNativeLocalService} from './native-local-bridge.mjs';
 import {createPortableLayout,remixPortableLayout} from '../app-framework/portable-layout.mjs';
+import {createPortableBoard} from '../app-framework/portable-board.mjs';
 import {makePackage} from '../app-framework/protocol.mjs';
 import {canonical} from './core.mjs';
 const passphrase='synthetic local test passphrase';
@@ -68,4 +69,16 @@ test('profile audio is exact owner-provided PCM silence and only exported after 
  const profile=(await ok(s,{command:'community-profile-media',actor:f.actor})).data;assert.equal(profile.audio.creationId,r);assert.deepEqual(Object.keys(profile.audio).sort(),['creationId','title']);
  const prep=await prepare(s,{command:'profile-audio-play',actor:f.actor});assert.equal(prep.data.noAutoplay,true);const played=(await confirm(s,prep)).data;assert.equal(played.size,b.length);assert.deepEqual(await readFile(played.exportPath),b);assert.equal((await s.perform({command:'confirm',token:prep.token,digest:prep.digest,approved:true})).ok,false);
  await action(s,{command:'profile-media-set',slot:'audio',creationId:null});assert.equal((await s.perform({command:'prepare',action:{command:'profile-audio-play',actor:f.actor}})).ok,false);
+});
+
+test('board publication supplies bounded literal widget details and exact reviewed remix only',async t=>{
+ const f=await fixture(t),s=f.s,p=join(f.root,'board.json');
+ const widgets=['first','second'].map((title,i)=>{const widget=makePackage({id:'sample-'+title,version:'1.0.0',title,license:'CC0-1.0',blocks:[{type:'text',text:'Literal '+title}]});return {id:String(i+1).repeat(32),size:i?'expanded':'compact',digest:'',widget}});
+ // Package digest is the verified canonical aggregate, not a manifest field.
+ const {inspectPackage}=await import('../app-framework/protocol.mjs');for(const w of widgets)w.digest=inspectPackage(w.widget).digest;
+ const board=createPortableBoard({format:'paradise.layout.v2',title:'Board',description:'Local fixture',author:'Synthetic creator',license:'CC0-1.0',rightsConfirmed:true,widgets});await writeFile(p,board.bytes,{mode:0o600});
+ const creationId=(await action(s,pub(p,'layout','board.json'))).data.creationId;
+ const view=(await ok(s,{command:'community-creation',creationId})).data;assert.equal(view.preview.widgetCount,2);assert.deepEqual(view.preview.widgets.map(w=>w.text),['Literal first','Literal second']);assert.deepEqual(Object.keys(view.descriptor.preview).sort(),['kind','widgetCount']);
+ const preview=await prepare(s,{command:'creation-use',creationId,licenseReviewed:true});assert.equal(preview.data.installWidget,false);await ok(s,{command:'cancel'});
+ const remix=(await action(s,{command:'creation-remix',creationId,licenseReviewed:true})).data;assert.equal(remix.installed,false);assert.equal(remix.handoff.ready,true);assert.equal(await readFile(remix.exportPath,'utf8'),board.bytes);assert.equal((await ok(s,{command:'local-widgets'})).data.length,0);
 });

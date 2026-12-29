@@ -5,10 +5,18 @@ namespace sanguine_desktop
 @derive(Copy, Eq) pub struct Layout { pub swapped: bool = false, pub expanded: bool = false }
 
 // Board records are literal display values projected by the trusted host.
+@derive(Copy, Eq) pub struct BoardRect {
+    pub x: u64,
+    pub y: u64,
+    pub w: u64,
+    pub h: u64,
+}
+
 pub struct BoardCard {
     pub slot_id: str,
     pub manifest_digest: str,
     pub expanded: bool,
+    pub rect: Option<BoardRect>,
     pub text: str,
 }
 
@@ -138,12 +146,42 @@ fn board_text(bytes: [u8]) -> Option<str> {
     try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None }
 }
 
+pub fn decode_board_rect(bytes: [u8]) -> Option<BoardRect> {
+    let values: Vec<u64> = []
+    let start = 0u64
+    let end = bytes.len()
+    if end == 0 || end > 19 { return .None }
+    while start < end {
+        if values.len() >= 4 { return .None }
+        let stop = bytes.find_byte(start, end, 44u8)
+        if stop == start || stop - start > 4 { return .None }
+        if stop - start > 1 && bytes[start] == 48u8 { return .None }
+        let value = 0u64
+        for b in bytes[start..stop] {
+            if b < 48u8 || b > 57u8 { return .None }
+            value = value * 10 + b.to_u64() - 48
+        }
+        if value > 1000 { return .None }
+        values.push(value)
+        if stop == end { start = end } else {
+            start = stop + 1
+            if start == end { return .None }
+        }
+    }
+    if values.len() != 4 { return .None }
+    let r = BoardRect { x: values[0], y: values[1], w: values[2], h: values[3] }
+    if r.w < 100 || r.h < 100 || r.x + r.w > 1000 || r.y + r.h > 1000 { return .None }
+    .Some(r)
+}
+
 pub fn decode_board(bytes: [u8]) -> Option<Vec<BoardCard>> {
     let header = "paradise-canvas-board-v2\n"
+    let spatial_header = "paradise-canvas-board-v3\n"
     let end = bytes.len()
     if end < header.len() || end > 5000 { return .None }
     let .Some(prefix) = board_text(bytes[..header.len()]) else { return .None }
-    if prefix != header { return .None }
+    if prefix != header && prefix != spatial_header { return .None }
+    let spatial = prefix == spatial_header
     let cards: Vec<BoardCard> = []
     let at = header.len()
     while at < end {
@@ -164,10 +202,18 @@ pub fn decode_board(bytes: [u8]) -> Option<Vec<BoardCard>> {
         let .Some(size) = board_text(bytes[at..size_end]) else { return .None }
         if size != "compact" && size != "expanded" { return .None }
         at = size_end + 1
+        let rect: Option<BoardRect> = .None
+        if spatial {
+            let rect_end = bytes.find_byte(at, end, 10u8)
+            if rect_end == end { return .None }
+            let .Some(parsed) = decode_board_rect(bytes[at..rect_end]) else { return .None }
+            rect = .Some(parsed)
+            at = rect_end + 1
+        }
         let text_end = bytes.find_byte(at, end, 30u8)
         if text_end == end || text_end - at > 1024 || !projection_bytes_ok(bytes[at..text_end]) { return .None }
         let .Some(text) = board_text(bytes[at..text_end]) else { return .None }
-        cards.push(BoardCard { slot_id: move id, manifest_digest: move digest, expanded: size == "expanded", text: move text })
+        cards.push(BoardCard { slot_id: move id, manifest_digest: move digest, expanded: size == "expanded", rect: rect, text: move text })
         at = text_end + 1
     }
     .Some(move cards)
@@ -217,7 +263,7 @@ pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
     if !board_ok {
         state.refresh_status = "Couldn't refresh Canvas. Keeping your last view."
     } else if state.board_active {
-        state.refresh_status = "Canvas up to date. Arrange in Tools."
+        state.refresh_status = "Canvas up to date. Drag and resize in Tools."
     } else if status != state.refresh_status { state.refresh_status = move status }
 }
 // Shared arrangement comes from the trusted host's reviewed import. Only the
@@ -269,6 +315,40 @@ fn panel(mut v: ui.View<Msg>, key: str, title: str, height: f32, value: str, det
     }
 }
 
+// Read-only spatial map uses the pinned v0.0.23 native canvas API.
+pub fn board_map_scale(value: u64) -> f32 {
+    4.0 + value.to_f64().to_f32() * 0.232
+}
+
+fn board_map_ink(index: u64, alpha: f32) -> ui.Color {
+    if index == 0 { return ui.Color.srgb(216u8,86u8,121u8,alpha) }
+    if index == 1 { return ui.Color.srgb(70u8,151u8,205u8,alpha) }
+    if index == 2 { return ui.Color.srgb(181u8,139u8,58u8,alpha) }
+    ui.Color.srgb(97u8,169u8,114u8,alpha)
+}
+
+fn board_map_title(index: u64) -> str {
+    if index == 0 { return "1 · Rose" }
+    if index == 1 { return "2 · Blue" }
+    if index == 2 { return "3 · Gold" }
+    "4 · Green"
+}
+
+fn paint_board_card(rect: BoardRect, index: u64, mut c: ui.canvas.Ctx) {
+    let a = ui.canvas.Pt.new(board_map_scale(rect.x), board_map_scale(rect.y))
+    let b = ui.canvas.Pt.new(board_map_scale(rect.x + rect.w), board_map_scale(rect.y))
+    let d = ui.canvas.Pt.new(board_map_scale(rect.x), board_map_scale(rect.y + rect.h))
+    let e = ui.canvas.Pt.new(board_map_scale(rect.x + rect.w), board_map_scale(rect.y + rect.h))
+    let fill = board_map_ink(index,0.18)
+    c.tri_solid(a,b,e,fill,0u32)
+    c.tri_solid(a,e,d,fill,0u32)
+    let stroke = ui.canvas.StrokeStyle { width: 2.0, ink: board_map_ink(index,1.0) }
+    c.line(a,b,stroke)
+    c.line(b,e,stroke)
+    c.line(e,d,stroke)
+    c.line(d,a,stroke)
+}
+
 pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
     let light = s.appearance is .Light
     let background = if light { ui.Color.srgb(255u8,248u8,248u8,1.0) } else { ui.Color.srgb(21u8,18u8,21u8,1.0) }
@@ -287,7 +367,7 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
             v.text("subtitle", "Paradise", secondary)
         }
         if s.board_active {
-            v.text("arrange-label", "Arrange in Tools. Refresh to see your changes.", secondary)
+            v.text("arrange-label", "Drag or resize in Tools. Refresh to see your changes.", secondary)
         } else if s.layout_held { v.text("arrange-label", "Saved layout couldn't be read. Reset before saving changes.", secondary) } else { v.text("arrange-label", "Make it work your way.", secondary) }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
             if !s.board_active {
@@ -306,8 +386,24 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
                 if s.board.len() == 0 {
                     panel(mut v, "empty-board", "Make it yours", 136.0, "Your Canvas is empty.", "Add a tool in Tools, or ask your AI to make one.", s.appearance)
                 }
+                let spatial = false
                 for card in s.board {
-                    panel(mut v, card.slot_id, "Your tool", if card.expanded { 208.0 } else { 136.0 }, card.text, "", s.appearance)
+                    if card.rect is .Some(_) { spatial = true }
+                }
+                if spatial {
+                    v.text("spatial-heading", "Your layout · drag or resize in Tools", secondary)
+                    v.canvas("spatial-map", ui.Size { w: 240.0, h: 240.0 }) { mut c, _ =>
+                        let index = 0u64
+                        for card in s.board {
+                            if card.rect is .Some(rect) { paint_board_card(rect,index,mut c) }
+                            index += 1
+                        }
+                    }
+                }
+                let index = 0u64
+                for card in s.board {
+                    panel(mut v, card.slot_id, if spatial { board_map_title(index) } else { "Your tool" }, if card.expanded { 208.0 } else { 136.0 }, card.text, "", s.appearance)
+                    index += 1
                 }
                 panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
             } else if s.layout.swapped {

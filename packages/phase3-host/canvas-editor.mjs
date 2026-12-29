@@ -9,6 +9,7 @@ import {canonical,inspectPackage,makePackage} from "../app-framework/protocol.mj
 import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
+import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -108,11 +109,13 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     const h=JSON.parse(raw),t=now();
     check(raw===enc(h)&&exact(h,["format","path","digest","parent","actor","issuedAt","expiresAt"])&&h.format==="paradise.canvas-remix-handoff.v1"&&[h.digest,h.parent,h.actor].every(x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x))&&Number.isSafeInteger(t)&&Number.isSafeInteger(h.issuedAt)&&Number.isSafeInteger(h.expiresAt)&&t>=h.issuedAt&&t<=h.expiresAt&&h.expiresAt-h.issuedAt<=120000,"expired or invalid shared draft");
     check(typeof h.path==="string"&&dirname(h.path)===exports&&/^[a-f0-9]{16}-[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(basename(h.path)),"invalid remix path");
-    const bytes=await privateRead(h.path,128*1024),portable=inspectPortableLayout(bytes);
-    check(portable.digest===h.digest,"reviewed shared draft changed");
-    const result=await stage(portable.recipe.widget,portable,"community:"+h.parent);
+    const bytes=await privateRead(h.path,128*1024);
+    check(sha(bytes)===h.digest,"reviewed shared draft changed");
+    let portable,boardRecipe=null;try{portable=inspectPortableLayout(bytes)}catch{boardRecipe=inspectPortableBoard(bytes)}
+    const result=boardRecipe?board.stageRemix(boardRecipe,h.parent):await stage(portable.recipe.widget,portable,"community:"+h.parent);
     check(await privateRead(handoff,8192,true)===raw,"shared draft handoff changed");
     await unlink(handoff);await syncDir(social);
+    if(boardRecipe)return result;
     return {...result,text:"From Community · signed source "+h.parent+"\n"+result.text,draftTitle:portable.recipe.widget?inspectPackage(portable.recipe.widget).manifest.title:null,draftText:portable.recipe.widget?inspectPackage(portable.recipe.widget).widget.blocks.map(x=>x.text).join("\n"):null};
    }
    case "canvas-edit-remix":{

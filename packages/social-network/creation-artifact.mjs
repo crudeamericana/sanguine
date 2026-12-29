@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {inflateSync} from 'node:zlib';
 import path from 'node:path';
 import {canonical} from '../app-framework/protocol.mjs';
+import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 const H=/^[a-f0-9]{64}$/, MAX=4*1024*1024, TOTAL=64*1024*1024, COUNT=128;
 const check=(v,m='invalid creation descriptor')=>{if(!v)throw Error(m)};
@@ -20,7 +21,8 @@ export function validateCreationDescriptor(d){
  check(Number.isSafeInteger(d.size)&&d.size>0&&d.size<=MAX&&typeof d.digest==='string'&&H.test(d.digest));
  check(d.previous===null||typeof d.previous==='string'&&H.test(d.previous));
  const p=d.preview;
- if(d.kind==='layout'){shape(p,['kind','theme','swapped','expanded','widgetTitle']);check(p.kind==='layout'&&['light','dark'].includes(p.theme)&&typeof p.swapped==='boolean'&&typeof p.expanded==='boolean'&&d.filename.endsWith('.json'));if(p.widgetTitle!==null)literal(p.widgetTitle,128)}
+ if(d.kind==='layout'&&p?.kind==='board-layout'){shape(p,['kind','widgetCount']);check(Number.isSafeInteger(p.widgetCount)&&p.widgetCount>=1&&p.widgetCount<=4&&d.filename.endsWith('.json'))}
+ else if(d.kind==='layout'){shape(p,['kind','theme','swapped','expanded','widgetTitle']);check(p.kind==='layout'&&['light','dark'].includes(p.theme)&&typeof p.swapped==='boolean'&&typeof p.expanded==='boolean'&&d.filename.endsWith('.json'));if(p.widgetTitle!==null)literal(p.widgetTitle,128)}
  else if(d.kind==='image'){shape(p,['kind','width','height']);check(p.kind==='image-held'&&validDim(p.width)&&validDim(p.height)&&p.width*p.height<=8_000_000&&d.filename.endsWith('.png'))}
  else if(d.kind==='video'){shape(p,['kind','container']);check(p.kind==='video-held'&&['mp4','webm'].includes(p.container)&&d.filename.endsWith('.'+p.container))}
  else if(d.kind==='audio'){shape(p,['kind','channels','sampleRate','frames']);check(p.kind==='audio-held'&&[1,2].includes(p.channels)&&[22050,44100,48000].includes(p.sampleRate)&&Number.isSafeInteger(p.frames)&&p.frames>0&&p.frames<=30*p.sampleRate&&d.size===44+p.frames*p.channels*2&&d.filename.endsWith('.wav'))}
@@ -62,7 +64,7 @@ function video(b,filename){
 export function inspectCreation({bytes,kind,filename,title,description,license,rightsConfirmed,version='1.0.0',previous=null}){
  check(rightsConfirmed===true&&license==='CC0-1.0','explicit CC0 rights claim required');const b=bytesOf(bytes);
  let preview;
- if(kind==='layout'){const r=inspectPortableLayout(b).recipe;check(r.license===license&&r.rightsConfirmed===true,'layout rights mismatch');preview={kind:'layout',...r.layout,widgetTitle:r.widget?inspectWidgetTitle(r.widget.manifest):null}}
+ if(kind==='layout'){let r;try{r=inspectPortableLayout(b).recipe}catch{const board=inspectPortableBoard(b).recipe;check(board.license===license&&board.rightsConfirmed===true,'board rights mismatch');preview={kind:'board-layout',widgetCount:board.widgets.length}}if(r){check(r.license===license&&r.rightsConfirmed===true,'layout rights mismatch');preview={kind:'layout',...r.layout,widgetTitle:r.widget?inspectWidgetTitle(r.widget.manifest):null}}}
  else if(kind==='image')preview=png(b);
  else if(kind==='video')preview=video(b,filename);
  else if(kind==='audio')preview=wav(b);

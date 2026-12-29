@@ -58,6 +58,9 @@ final class CompanionPetView:NSView {
             return Appearance(fill:fill,accessory:accessory,animation:animation)
         }
     }
+    static func validSharedAppearance(_ raw:[String:Any])->Bool{
+        Set(raw.keys)==["petColor","accessory","animation"] && Appearance.parse(raw) != nil
+    }
     static let freeColors=[("Sanguine","#8C1D2C"),("Rose","#C75B79"),("Ink","#365F86")]
     static let freeAccessories=[("None","none"),("Bow","bow"),("Cap","cap")]
     static let freeAnimations=[("Still","still"),("Blink","blink")]
@@ -103,18 +106,20 @@ final class CompanionPetView:NSView {
         if transitioned && (next == .working || next == .done) && canAnimate{beginBurst()}
         return true
     }
-    @discardableResult func setDecorativeAppearance(cosmetics:[String:Any])->Bool{
+    @discardableResult func setDecorativeAppearance(cosmetics:[String:Any],animate:Bool=false)->Bool{
         // Decorative profile previews are never an agent state source.
-        stopBurst();decorative=true;state = .idle;reducedMotion=true
+        stopBurst();decorative=true;state = .idle;reducedMotion = !animate
         setAccessibilityLabel("Companion appearance")
         guard let appearance=Appearance.parse(cosmetics) else{petAppearance = .initial;setAccessibilityValue("Appearance unavailable");needsDisplay=true;return false}
-        petAppearance=appearance;setAccessibilityValue("Appearance preview, not live status");needsDisplay=true;return true
+        petAppearance=appearance;setAccessibilityValue("Appearance preview, not live status");needsDisplay=true
+        if animate && canAnimate{beginBurst()}
+        return true
     }
     func clear(){stopBurst();decorative=false;state = .disconnected;petAppearance = .initial;reducedMotion=true;setAccessibilityLabel("Agent companion");setAccessibilityValue(state.label);needsDisplay=true}
     private var canAnimate:Bool{
-        guard !decorative,petAppearance.animation != "still",!reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,!isHiddenOrHasHiddenAncestor,
+        guard petAppearance.animation != "still",!reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,!isHiddenOrHasHiddenAncestor,
               let window=window,window.isVisible,!window.isMiniaturized,window.occlusionState.contains(.visible) else{return false}
-        return state == .working || state == .done
+        return decorative || state == .working || state == .done
     }
     private func stopBurst(){timer?.invalidate();timer=nil;burstFrame=0}
     private func stopIfUnavailable(){if !canAnimate{stopBurst();needsDisplay=true}}
@@ -228,6 +233,7 @@ final class CompanionPetView:NSView {
         guard !v.setState("working",cosmetics:["url":"file:///secret"]),v.state == .unknown,v.timer==nil else{return false}
         guard !v.setState("working",cosmetics:["animation":["kind":"bounce","durationMs":10000,"maxRepeats":1]]) else{return false}
         guard v.setDecorativeAppearance(cosmetics:good),v.decorative,v.timer==nil,v.petAppearance.fill=="#C75B79",!v.canAnimate else{return false}
+        guard v.setDecorativeAppearance(cosmetics:good,animate:true),v.decorative,v.timer==nil,!v.canAnimate else{return false}
         guard !v.setDecorativeAppearance(cosmetics:["status":"working"]),v.decorative,v.timer==nil else{return false}
         let free=freeRecipe(color:Int.max,accessory:-1,animation:2)
         guard Appearance.parse(free) == Appearance.initial else{return false}

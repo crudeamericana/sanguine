@@ -16,7 +16,9 @@ const same=(a,b)=>canonical(a)===canonical(b);
 export const LIVING_PROFILE_LIMITS=Object.freeze({title:80,signature:160,strokes:16,pointsPerStroke:64,totalPoints:256,maxProfiles:256,maxEvents:2048});
 
 function checkedDesign(d){
- check(exact(d,['title','accent','background','signature','layout','strokes','reducedMotion']),'unexpected living profile design fields');
+ const keys=['title','accent','background','signature','layout','strokes','reducedMotion'];
+ check(exact(d,keys)||exact(d,[...keys,'animation']),'unexpected living profile design fields');
+ if(Object.hasOwn(d,'animation')){const a=d.animation;check(exact(a,['kind','durationMs'])&&['draw','wipe','still'].includes(a.kind)&&[400,800,1600].includes(a.durationMs),'invalid bounded profile animation');}
  check(ascii(d.title,LIVING_PROFILE_LIMITS.title,1)&&ascii(d.signature,LIVING_PROFILE_LIMITS.signature),'bounded printable ASCII text required');
  check(rgb(d.accent)&&rgb(d.background)&&LAYOUTS.has(d.layout)&&typeof d.reducedMotion==='boolean','invalid profile appearance');
  check(Array.isArray(d.strokes)&&d.strokes.length<=LIVING_PROFILE_LIMITS.strokes,'stroke limit');

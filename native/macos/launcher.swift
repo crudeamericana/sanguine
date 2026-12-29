@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Darwin
+import CoreFoundation
 
 private func canonicalPath(_ path:String)->String? {
     guard path.hasPrefix("/") else{return nil}
@@ -11,6 +12,23 @@ private func canonicalPath(_ path:String)->String? {
     }
 }
 
+// Bounded handoff from FileHandle callback to main UI. At most one queued
+// delivery per child generation; overflow closes the optical/route channel.
+private final class RelayMailbox {
+    private let lock=NSLock()
+    private var pending=Data(),scheduled=false,eof=false,overflow=false
+    func offer(_ data:Data)->Bool{
+        lock.lock();defer{lock.unlock()}
+        if data.isEmpty{eof=true}
+        else if pending.count+data.count<=8192 && !overflow{pending.append(data)}
+        else{overflow=true;pending.removeAll()}
+        if scheduled{return false};scheduled=true;return true
+    }
+    func drain()->(Data,Bool,Bool){
+        lock.lock();defer{lock.unlock()}
+        let result=(pending,eof,overflow);pending.removeAll();scheduled=false;return result
+    }
+}
 enum LauncherArea:Int {case workspace=0,agent=1,community=2}
 final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let window=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:730),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
@@ -54,6 +72,66 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     var busy=false,lastOK=false
     private var shuttingDown=false
     private var operation:Process?
+    // Anonymous UI-only pipes. No network, credentials, persistent appearance
+    // cache or general command channel. The launcher owns both generations.
+    private var socialOutput:Pipe?,agentAppearance:Pipe?,toolsRoute:Pipe?
+    private var relayBuffer=Data(),sourceSequence=0,appearanceSequence=0
+    private func prepareWriter(_ p:Pipe)->Bool{
+        let fd=p.fileHandleForWriting.fileDescriptor
+        return fcntl(fd,F_SETFL,O_NONBLOCK) != -1 && fcntl(fd,F_SETNOSIGPIPE,1) != -1
+    }
+    private func boundedWrite(_ data:Data,to p:Pipe)->Bool{
+        guard data.count>0,data.count<=2048 else{return false}
+        let fd=p.fileHandleForWriting.fileDescriptor
+        return data.withUnsafeBytes{Darwin.write(fd,$0.baseAddress,data.count)}==data.count
+    }
+    private func emitAppearance(_ cosmetics:[String:Any]?){
+        guard let pipe=agentAppearance,children["local agent"]?.isRunning==true,appearanceSequence<Int(Int32.max)-1 else{return}
+        appearanceSequence+=1
+        var value:[String:Any]=["version":1,"kind":cosmetics==nil ? "clear":"appearance","sequence":appearanceSequence]
+        if let cosmetics=cosmetics{value["cosmetics"]=cosmetics}
+        guard var line=try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]),line.count<2048 else{return}
+        line.append(10)
+        if !boundedWrite(line,to:pipe){try? pipe.fileHandleForWriting.close();agentAppearance=nil}
+    }
+    private func stopSocialRelay(){
+        socialOutput?.fileHandleForReading.readabilityHandler=nil
+        try? socialOutput?.fileHandleForReading.close();socialOutput=nil
+        relayBuffer.removeAll();sourceSequence=0;emitAppearance(nil)
+    }
+    private func relay(_ data:Data,source:Process){
+        guard !shuttingDown,children["local social workspace"]===source,socialOutput != nil else{return}
+        if data.isEmpty{stopSocialRelay();return}
+        relayBuffer.append(data)
+        while let end=relayBuffer.firstIndex(of:10){
+            let line=Data(relayBuffer[..<end]);relayBuffer.removeSubrange(...end)
+            guard line.count>0,line.count<2048,let value=(try? JSONSerialization.jsonObject(with:line)) as? [String:Any],
+                let version=value["version"] as? NSNumber,CFGetTypeID(version) != CFBooleanGetTypeID(),version.intValue==1,version.doubleValue==1,
+                let seq=value["sequence"] as? NSNumber,CFGetTypeID(seq) != CFBooleanGetTypeID(),seq.doubleValue==Double(seq.intValue),seq.intValue==sourceSequence+1,seq.intValue<=Int(Int32.max),
+                let kind=value["kind"] as? String else{stopSocialRelay();return}
+            sourceSequence=seq.intValue
+            if kind=="remix",Set(value.keys)==["version","kind","sequence"]{openApprovedRemix();continue}
+            if kind=="clear",Set(value.keys)==["version","kind","sequence"]{emitAppearance(nil);continue}
+            if kind=="appearance",Set(value.keys)==["version","kind","sequence","cosmetics"],let cosmetics=value["cosmetics"] as? [String:Any],
+               Set(cosmetics.keys)==["petColor","accessory","animation"]{
+                if children["local agent"]?.isRunning != true{openLocalAgent()}
+                emitAppearance(cosmetics);continue
+            }
+            stopSocialRelay();return
+        }
+        if relayBuffer.count>=2048{stopSocialRelay()}
+    }
+    private func openApprovedRemix(){
+        // Only reached on the supervised social child's pipe from a confirmed
+        // local Remix action. Tools independently validates exact handoff bytes.
+        guard children["local social workspace"]?.isRunning==true else{return}
+        if let existing=children["workspace tools"],existing.isRunning{
+            _=NSRunningApplication(processIdentifier:existing.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
+            if let pipe=toolsRoute,!boundedWrite(Data("remix\n".utf8),to:pipe){try? pipe.fileHandleForWriting.close();toolsRoute=nil}
+            status.stringValue="Canvas editor open. Review your private draft.";return
+        }
+        openTools("remix")
+    }
     init(root:URL,resources:URL)throws{
         self.root=root;self.resources=resources
         super.init()
@@ -174,6 +252,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
         do{
             let p=process(executable,args,cwd:cwd)
+            var socialPipe:Pipe?,agentPipe:Pipe?,routePipe:Pipe?
+            if id=="local social workspace"{
+                stopSocialRelay();let pipe=Pipe();p.standardOutput=pipe;socialPipe=pipe
+                p.arguments=args+["--appearance-pipe"]
+            }else if id=="local agent"{
+                let pipe=Pipe();guard prepareWriter(pipe) else{throw NSError(domain:"Paradise",code:1)}
+                p.standardInput=pipe;agentPipe=pipe;p.arguments=args+["--appearance-pipe"]
+            }else if id=="workspace tools"{
+                let pipe=Pipe();guard prepareWriter(pipe) else{throw NSError(domain:"Paradise",code:1)}
+                p.standardInput=pipe;routePipe=pipe;p.arguments=args+["--route-pipe"]
+            }
             if let terminalRoot=terminalRoot{
                 var env=p.environment ?? [:]
                 guard let terminalPath=canonicalPath(terminalRoot.path) else{throw NSError(domain:"Sanguine",code:1)}
@@ -188,10 +277,31 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                     if finished.terminationStatus != 0,self.status.stringValue=="Opened "+label{
                         self.status.stringValue="Couldn't open "+label+". Try opening it again."
                     }
+                    if id=="local social workspace"{self.stopSocialRelay()}
+                    if id=="local agent"{try? self.agentAppearance?.fileHandleForWriting.close();self.agentAppearance=nil}
+                    if id=="workspace tools"{try? self.toolsRoute?.fileHandleForWriting.close();self.toolsRoute=nil}
                     self.children.removeValue(forKey:id)
                 }
             }
-            try p.run();children[id]=p;status.stringValue="Opened "+label
+            try p.run();children[id]=p
+            if let pipe=socialPipe{
+                socialOutput=pipe;sourceSequence=0;relayBuffer.removeAll()
+                let mailbox=RelayMailbox()
+                pipe.fileHandleForReading.readabilityHandler={[weak self,weak p] handle in
+                    let data=handle.readData(ofLength:4096)
+                    if data.isEmpty{handle.readabilityHandler=nil}
+                    if mailbox.offer(data){DispatchQueue.main.async{
+                        guard let self=self,let source=p,self.children["local social workspace"]===source else{return}
+                        let (bytes,eof,overflow)=mailbox.drain()
+                        if overflow{self.stopSocialRelay();return}
+                        if !bytes.isEmpty{self.relay(bytes,source:source)}
+                        if eof{self.stopSocialRelay()}
+                    }}
+                }
+            }
+            if let pipe=agentPipe{agentAppearance=pipe;appearanceSequence=0}
+            if let pipe=routePipe{toolsRoute=pipe}
+            status.stringValue="Opened "+label
         }
         catch{status.stringValue="Couldn't open "+label+". Try opening it again."}
     }
@@ -314,6 +424,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     func shutdown(){
         guard !shuttingDown else{return};shuttingDown=true
+        stopSocialRelay();try? agentAppearance?.fileHandleForWriting.close();agentAppearance=nil;try? toolsRoute?.fileHandleForWriting.close();toolsRoute=nil
         let running=Array(children.values)+(operation.map{[$0]} ?? [])
         for p in running where p.isRunning{p.terminate()}
         // Terminal performs bounded child-group shutdown on SIGTERM. Give it

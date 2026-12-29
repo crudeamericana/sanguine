@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import Darwin
+import CoreFoundation
 
 struct AgentHeartbeat: Decodable,Equatable { let state:String;let activity:String;let sequence:Int;let connected:Bool }
 struct DemoReply: Decodable { let ok: Bool; let text: String; let count: Int; let details: String?;let heartbeat:AgentHeartbeat? }
@@ -206,6 +208,67 @@ final class CleanupPanel:NSObject {
     @objc func revert(){request("undo"){r in if r.ok{self.applied=false}}}
 }
 
+// Private supervised launcher pipe: data-only optical preference, never an
+// account credential, agent status, authorization, or executable instruction.
+private final class AppearancePipeReader {
+    private var sequence=0
+    private var running=false
+    private let handle:FileHandle
+    init(handle:FileHandle = .standardInput){self.handle=handle}
+    private static func number(_ value:Any?)->Int?{
+        guard let n=value as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),
+            n.doubleValue.isFinite,n.doubleValue.rounded()==n.doubleValue,
+            n.doubleValue>=1,n.doubleValue<=Double(Int32.max) else{return nil}
+        return n.intValue
+    }
+    private func decode(_ bytes:Data)->(Bool,[String:Any]?) {
+        guard bytes.count>0,bytes.count<=2048,
+              let row=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
+              Self.number(row["version"])==1,let next=Self.number(row["sequence"]),
+              next==sequence+1,let kind=row["kind"] as? String else{return (false,nil)}
+        if kind=="clear",Set(row.keys)==["version","kind","sequence"]{sequence=next;return (true,nil)}
+        if kind=="appearance",Set(row.keys)==["version","kind","sequence","cosmetics"],
+           let recipe=row["cosmetics"] as? [String:Any],CompanionPetView.validSharedAppearance(recipe){
+            sequence=next;return (true,recipe)
+        }
+        return (false,nil)
+    }
+    func start(_ deliver:@escaping ([String:Any]?)->Void){
+        var info=stat()
+        guard !running,fstat(handle.fileDescriptor,&info)==0,(info.st_mode&S_IFMT)==S_IFIFO else{deliver(nil);return}
+        running=true
+        DispatchQueue.global(qos:.utility).async{[self] in
+            var pending=Data()
+            defer{try? handle.close();DispatchQueue.main.sync{deliver(nil)}}
+            do{
+                while let chunk=try handle.read(upToCount:2048),!chunk.isEmpty{
+                    for byte in chunk{
+                        if byte==10{
+                            let (valid,recipe)=decode(pending);pending.removeAll(keepingCapacity:true)
+                            guard valid else{return}
+                            DispatchQueue.main.sync{deliver(recipe)}
+                        }else{
+                            guard pending.count<2048 else{return}
+                            pending.append(byte)
+                        }
+                    }
+                }
+            }catch{return}
+        }
+    }
+    static func selfTest()->Bool{
+        let reader=AppearancePipeReader()
+        func encode(_ value:[String:Any])->Data{(try? JSONSerialization.data(withJSONObject:value)) ?? Data()}
+        let recipe=CompanionPetView.freeRecipe(color:1,accessory:1,animation:0)
+        let result=reader.decode(encode(["version":1,"kind":"appearance","sequence":1,"cosmetics":recipe]))
+        guard result.0,result.1 != nil else{return false}
+        guard !reader.decode(encode(["version":1,"kind":"clear","sequence":1])).0 else{return false}
+        guard !reader.decode(encode(["version":1,"kind":"appearance","sequence":2,"cosmetics":["status":"working"]])).0 else{return false}
+        let clear=reader.decode(encode(["version":1,"kind":"clear","sequence":2]))
+        return clear.0 && clear.1==nil && !reader.decode(Data(repeating:65,count:2049)).0
+    }
+}
+
 final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let window=NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
     let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:300,height:340),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
@@ -221,6 +284,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     private var heartbeatState="disconnected",heartbeatTransient:String?
     private var heartbeatTimer:Timer?
     private var transportLost=false
+    private var sharedAppearance:[String:Any]?
+    private var appearanceReader:AppearancePipeReader?
+    private let appearanceLabel=NSTextField(wrappingLabelWithString:"Free appearance · Customize earned looks in Community")
     var petLifecycleState:String{closed ? "disconnected" : heartbeatTransient ?? heartbeatState}
     let scanSpecs=NSButton(title:"Find models for this Mac",target:nil,action:nil)
     let recommendations=NSPopUpButton(),reviewDownload=NSButton(title:"Review download…",target:nil,action:nil)
@@ -296,7 +362,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         let colors=NSStackView(views:[NSTextField(labelWithString:"Color"),petColor,NSTextField(labelWithString:"Accessory"),petAccessory])
         colors.orientation = .horizontal;colors.spacing=6
         let motion=NSStackView(views:[NSTextField(labelWithString:"Animation"),petAnimation,petReduced]);motion.orientation = .horizontal;motion.spacing=6
-        let ps=NSStackView(views:[petView,petStatus,petChat,colors,motion,petPin,petHide])
+        appearanceLabel.font = .systemFont(ofSize:11);appearanceLabel.textColor = .secondaryLabelColor
+        appearanceLabel.widthAnchor.constraint(equalToConstant:260).isActive=true
+        let ps=NSStackView(views:[petView,petStatus,petChat,appearanceLabel,colors,motion,petPin,petHide])
         ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=7;ps.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);pet.contentView=ps
         petChat.setAccessibilityLabel("Talk to your agent")
         bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.agentTransportLost()}}
@@ -328,9 +396,19 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             "idle":"Agent selected · idle","working":"Request sent · awaiting reply","waiting-approval":"Waiting for your approval",
             "done":"Last request completed","failed":"Last request failed","unknown":"Status unknown · no progress reported"]
         petStatus.stringValue=labels[state] ?? labels["unknown"]!
-        let cosmetics=CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
-        petAnimation.isEnabled = petReduced.state != .on
+        let cosmetics=sharedAppearance ?? CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
+        petColor.isEnabled=sharedAppearance==nil;petAccessory.isEnabled=sharedAppearance==nil
+        petAnimation.isEnabled = sharedAppearance==nil && petReduced.state != .on
         _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
+    }
+    func startAppearancePipe(){
+        let reader=AppearancePipeReader();appearanceReader=reader
+        reader.start{[weak self] recipe in
+            guard let self=self else{return}
+            self.sharedAppearance=recipe
+            self.appearanceLabel.stringValue=recipe == nil ? "Free appearance · Customize earned looks in Community":"Community appearance · Selected in your unlocked profile"
+            self.refreshHeartbeatAppearance()
+        }
     }
     @objc func updatePetAppearance(){refreshHeartbeatAppearance()}
     @objc func hidePet(){pet.orderOut(nil)}
@@ -609,8 +687,10 @@ final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
 static func main(){
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
-let args=Array(CommandLine.arguments.dropFirst())
-if args==["--companion-pet-self-test"]{guard CompanionPetView.selfTest() else{exit(70)};print("PASS: native companion bounded renderer state self-test");exit(0)}
+let rawArgs=Array(CommandLine.arguments.dropFirst())
+let appearancePipe=rawArgs.first=="--local-agent" && rawArgs.last=="--appearance-pipe"
+let args=appearancePipe ? Array(rawArgs.dropLast()):rawArgs
+if args==["--companion-pet-self-test"]{guard CompanionPetView.selfTest(),AppearancePipeReader.selfTest() else{exit(70)};print("PASS: native companion bounded renderer state self-test");exit(0)}
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let demoNormal = args.count == 3 && args[0] == "--local-demo"
 let agentNormal = (args.count == 3 || args.count == 5) && args[0] == "--local-agent"
@@ -669,6 +749,7 @@ if agentSmoke {
     let b:DemoBridge
     do{b=try DemoBridge(executable:args[1],script:args[2],extra:args.count==5 ? ["11434",args[3],args[4]]:[])}catch{exit(2)}
     let p=LocalAgentPanel(bridge:b)
+    if appearancePipe{p.startAppearancePipe()}
     if let item=actions.item(withTitle:"Show companion"){item.target=p;item.action=#selector(LocalAgentPanel.showCompanion)}
     if let item=actions.item(withTitle:"Quit"){item.target=p;item.action=#selector(LocalAgentPanel.quitAgent)}
     p.window.makeKeyAndOrderFront(nil);app.run()

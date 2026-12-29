@@ -126,3 +126,38 @@ test "board rejects excess records and oversized content" {
     b.push_byte(30u8)
     assert sanguine_desktop.decode_board(b.view_of()) is .None
 }
+
+
+test "spatial rectangle clamps by rejecting invalid host geometry" {
+    assert sanguine_desktop.decode_board_rect("100,200,400,500") == .Some(sanguine_desktop.BoardRect { x: 100, y: 200, w: 400, h: 500 })
+    assert sanguine_desktop.decode_board_rect("0,0,1000,1000") is .Some(_)
+    assert sanguine_desktop.decode_board_rect("900,900,100,100") is .Some(_)
+    assert sanguine_desktop.decode_board_rect("901,900,100,100") is .None
+    assert sanguine_desktop.decode_board_rect("0,0,99,100") is .None
+    assert sanguine_desktop.decode_board_rect("00,0,100,100") is .None
+    assert sanguine_desktop.decode_board_rect("-1,0,100,100") is .None
+    assert sanguine_desktop.decode_board_rect("0,0,100,100,") is .None
+}
+
+test "v3 board reads exact spatial projection and retains v2 compatibility" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("paradise-canvas-board-v3\n11111111111111111111111111111111\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\n100,200,400,500\nSpatial tool")
+    b.push_byte(30u8)
+    let .Some(cards) = sanguine_desktop.decode_board(b.view_of()) else { assert false; return }
+    assert cards.len() == 1
+    assert cards[0].rect == .Some(sanguine_desktop.BoardRect { x: 100, y: 200, w: 400, h: 500 })
+    assert cards[0].text == "Spatial tool"
+    b.clear()
+    b.push_str("paradise-canvas-board-v3\n11111111111111111111111111111111\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncompact\n900,900,101,100\nbad")
+    b.push_byte(30u8)
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+}
+
+
+test "spatial map scales normalized coordinates to bounded drawable extent" {
+    assert sanguine_desktop.board_map_scale(0) == 4.0
+    assert sanguine_desktop.board_map_scale(1000) > 235.9
+    assert sanguine_desktop.board_map_scale(1000) < 236.1
+    assert sanguine_desktop.board_map_scale(500) > 119.9
+    assert sanguine_desktop.board_map_scale(500) < 120.1
+}

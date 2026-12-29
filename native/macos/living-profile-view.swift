@@ -14,6 +14,7 @@ private struct LivingProfileDesign {
     let title:String, signature:String, layout:String
     let accent:NSColor, background:NSColor, reducedMotion:Bool
     let strokes:[LivingProfileStroke]
+    let animationKind:String, animationFrames:Int
     var pointCount:Int{strokes.reduce(0){$0+$1.points.count}}
     static func literal(_ value:Any?,limit:Int)->String?{
         guard let s=value as? String,s.utf8.count<=limit,s.utf8.allSatisfy({$0>=32 && $0<=126}) else{return nil}
@@ -32,7 +33,14 @@ private struct LivingProfileDesign {
         return NSColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
     }
     init?(_ value:[String:Any]){
-        guard Set(value.keys)==Set(["title","accent","background","signature","layout","strokes","reducedMotion"]),
+        let keys:Set<String>=["title","accent","background","signature","layout","strokes","reducedMotion"]
+        guard Set(value.keys)==keys || Set(value.keys)==keys.union(["animation"]) else{return nil}
+        var kind="draw",frames=32
+        if let raw=value["animation"]{
+            guard let a=raw as? [String:Any],Set(a.keys)==["kind","durationMs"],let k=a["kind"] as? String,["draw","wipe","still"].contains(k),let ms=Self.integer(a["durationMs"],range:400...1600),[400,800,1600].contains(ms) else{return nil}
+            kind=k;frames=ms/50
+        }
+        guard
               let title=Self.literal(value["title"],limit:80),!title.trimmingCharacters(in:.whitespaces).isEmpty,
               let signature=Self.literal(value["signature"],limit:160),
               let layout=value["layout"] as? String,["classic","studio","compact"].contains(layout),
@@ -55,7 +63,7 @@ private struct LivingProfileDesign {
             strokes.append(LivingProfileStroke(color:color,width:width,points:validated))
         }
         self.title=title;self.signature=signature;self.layout=layout;self.accent=accent;self.background=background
-        self.reducedMotion=motion.boolValue;self.strokes=strokes
+        self.reducedMotion=motion.boolValue;self.strokes=strokes;self.animationKind=kind;self.animationFrames=frames
     }
 }
 
@@ -117,7 +125,7 @@ final class LivingProfileView:NSView {
             let point=Self.normalized(convert(event.locationInWindow,from:nil),in:drawingRect(design),clamp:false) else{
             super.mouseDown(with:event);return
         }
-        cancelDrawing();stopTimer();frameIndex=Self.frameLimit
+        cancelDrawing();stopTimer();frameIndex=finalFrame
         activeRevision=drawingRevision;activeBrush=brush;activeStrokeColor=color;activePoints=[point]
         window?.makeFirstResponder(self);needsDisplay=true
     }
@@ -136,6 +144,7 @@ final class LivingProfileView:NSView {
         if !points.isEmpty{commitDrawing?(points,brush)}
     }
     private static let frameLimit=32 // Maximum 1.6 seconds, no unbounded looping.
+    private var finalFrame:Int{design?.animationFrames ?? Self.frameLimit}
     override var isFlipped:Bool{true}
     override var intrinsicContentSize:NSSize{NSSize(width:300,height:170)}
     override init(frame:NSRect){
@@ -165,7 +174,7 @@ final class LivingProfileView:NSView {
         guard let next=LivingProfileDesign(value) else{clear();return false}
         cancelDrawing();drawingRevision &+= 1;stopTimer();design=next
         setAccessibilityValue(next.title+" · "+next.signature+" · decorative strokes "+String(next.strokes.count))
-        if animate{replay()}else{frameIndex=Self.frameLimit;needsDisplay=true}
+        if animate{replay()}else{frameIndex=finalFrame;needsDisplay=true}
         return true
     }
     func clear(){
@@ -173,7 +182,7 @@ final class LivingProfileView:NSView {
         setAccessibilityValue("No selected design")
     }
     private var canAnimate:Bool{
-        guard let design=design,!design.reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        guard let design=design,design.animationKind != "still",!design.reducedMotion,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let window=window,window.isVisible,!window.isMiniaturized,window.occlusionState.contains(.visible),
               !isHiddenOrHasHiddenAncestor,design.pointCount>0 || !design.signature.isEmpty else{return false}
         return true
@@ -181,13 +190,13 @@ final class LivingProfileView:NSView {
     private func stopTimer(){timer?.invalidate();timer=nil}
     private func refreshMotion(){
         // On hide or reduced motion, complete the same static design and stop all timers.
-        guard canAnimate else{cancelDrawing();stopTimer();frameIndex=Self.frameLimit;needsDisplay=true;return}
-        if frameIndex<Self.frameLimit,timer==nil{startTimer()}
+        guard canAnimate else{cancelDrawing();stopTimer();frameIndex=finalFrame;needsDisplay=true;return}
+        if frameIndex<finalFrame,timer==nil{startTimer()}
     }
     func replay(){
         stopTimer()
-        frameIndex=canAnimate ? 0:Self.frameLimit;needsDisplay=true
-        if frameIndex<Self.frameLimit{startTimer()}
+        frameIndex=canAnimate ? 0:finalFrame;needsDisplay=true
+        if frameIndex<finalFrame{startTimer()}
     }
     private func startTimer(){
         guard canAnimate,timer==nil else{return}
@@ -195,7 +204,7 @@ final class LivingProfileView:NSView {
             guard let self=self else{return}
             guard self.canAnimate else{self.refreshMotion();return}
             self.frameIndex += 1;self.needsDisplay=true
-            if self.frameIndex>=Self.frameLimit{self.stopTimer()}
+            if self.frameIndex>=self.finalFrame{self.stopTimer()}
         }
         tick.tolerance=0.01;timer=tick
         RunLoop.main.add(tick,forMode:.common)
@@ -258,12 +267,13 @@ final class LivingProfileView:NSView {
         d.accent.setFill();NSBezierPath(rect:NSRect(x:outer.minX,y:outer.minY,width:4,height:outer.height)).fill()
         let fg=Self.foreground(d.background)
         text(d.title,in:titleRect,color:fg,font:.systemFont(ofSize:d.layout=="compact" ? 14:18,weight:.semibold))
-        let progress=min(1,CGFloat(frameIndex)/CGFloat(Self.frameLimit))
+        let progress=min(1,CGFloat(frameIndex)/CGFloat(finalFrame))
         let shown=Int((CGFloat(d.signature.count)*progress).rounded(.down))
         text(String(d.signature.prefix(shown)),in:sigRect,color:fg,font:.monospacedSystemFont(ofSize:12,weight:.regular))
-        var remaining=Int((CGFloat(d.pointCount)*progress).rounded(.down))
+        var remaining=d.animationKind=="wipe" ? d.pointCount:Int((CGFloat(d.pointCount)*progress).rounded(.down))
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect:drawing).addClip()
+        if d.animationKind=="wipe" && progress<1{NSBezierPath(rect:NSRect(x:drawing.minX,y:drawing.minY,width:drawing.width*progress,height:drawing.height)).addClip()}
         for stroke in d.strokes{
             let n=min(remaining,stroke.points.count);remaining-=n
             guard n>0 else{continue}
@@ -313,6 +323,10 @@ final class LivingProfileView:NSView {
         guard LivingProfileDesign(invalid)==nil else{return false}
         invalid=valid;invalid["strokes"]=[["color":"#FFFFFF","width":2,"points":[["x":1001,"y":0]]]]
         guard LivingProfileDesign(invalid)==nil else{return false}
+        var animated=valid;animated["animation"]=["kind":"wipe","durationMs":400]
+        guard let parsedAnimation=LivingProfileDesign(animated),parsedAnimation.animationKind=="wipe",parsedAnimation.animationFrames==8 else{return false}
+        animated["animation"]=["kind":"script","durationMs":400];guard LivingProfileDesign(animated)==nil else{return false}
+        animated["animation"]=["kind":"draw","durationMs":401];guard LivingProfileDesign(animated)==nil else{return false}
         let view=LivingProfileView(frame:NSRect(x:0,y:0,width:300,height:170))
         guard view.setDesign(valid),view.timer==nil,view.frameIndex==Self.frameLimit else{return false}
         let rect=NSRect(x:10,y:20,width:200,height:80)
