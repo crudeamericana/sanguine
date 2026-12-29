@@ -5,11 +5,11 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-elevated-experience).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-elevation-complete).
 
 ## Canvas · Community · Agent
 
-**Latest elevation candidate:** [implementation and verification](docs/paradise-elevation-implementation.md) — four reviewed Canvas cards, private editable Community Remix handoff, portable selected board v2, direct profile drawing and common companion appearance, optional floating snapshot views. 315/315 selected portable tests and 5/5 independent protocol tests passed; actual native Mac acceptance/private installer still pending. No new dependencies. The native results below are historical, not proof of this exact candidate.
+**Latest elevation completion candidate:** [implementation and verification](docs/paradise-elevation-completion.md) — spatial v3 Canvas, direct reviewed Community board Remix, editable signed profile animation, supervised earned-companion appearance, interactive literal previews and synchronized floating snapshots. 328/328 selected portable and 5/5 independent protocol tests passed. Actual native Mac acceptance and private installer still pending. No new dependencies. Native results below are historical.
 
 The current cohesive design candidate gives these three areas a calm navigation rail and contextual controls. Start locally at your canvas; connect an AI only if useful; preview and explicitly add an agent-created tool or starter; share only when you choose. [Design and performance evidence](docs/cohesive-workspace.md). [Apple Silicon installer QA passed](https://github.com/crudeamericana/sanguine/actions/runs/52218033140), including actual terminal PTY and reinstall persistence. Measured signed DMG: 235.3 MB; private beta delivery still pending.
 
