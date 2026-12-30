@@ -433,23 +433,119 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var canLeaveHostedRoute:Bool{!closing && !busy && !reviewModalActive}
     var canReceiveHostedRemix:Bool{canLeaveHostedRoute && !boardDraftMode && canvasSource != "community"}
     var onSearchInvalidated:(()->Void)?
-    // Only current live, visible, accepted board titles. Drafts and widget
-    // text are deliberately not included in the navigation search snapshot.
-    func hostedSearchRevision()->String?{
-        guard hosted,canLeaveHostedRoute,visibleTab==WorkspaceRoute.canvas.index,!boardDraftMode,boardIsActive,bridge.child.isRunning else{return nil}
-        return boardRevision
+    // Search is only the current mounted accepted Canvas presentation. A
+    // complete successful host response supplies board titles, and the
+    // paired publication-list response supplies enabled installed tool labels.
+    // Drafts, widget bodies, review content, and other tabs are never indexed.
+    private var searchGeneration:UInt64=0
+    private var searchBoardReady=false,searchToolsReady=false,searchVisible=false
+    private var searchRefreshInFlight=false
+    private var searchRefreshCompletion:((Bool)->Void)?
+    private func invalidateCanvasSearch(){
+        searchGeneration &+= 1
+        onSearchInvalidated?()
     }
-    func hostedSearchEntries()->[(id:String,title:String)]{
-        guard hostedSearchRevision() != nil else{return []}
-        return boardItems.itemArray.compactMap{item in
-            guard let id=item.representedObject as? String,let row=visibleBoard[id] else{return nil}
-            return (id:id,title:row.title)
+    // The shell supplies explicit visibility on mount/hide. A return to
+    // Canvas refreshes its existing local view once, not the hidden route.
+    func setHostedSearchVisible(_ visible:Bool){
+        guard hosted,searchVisible != visible else{return}
+        searchVisible=visible
+        searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
+        if visible{refreshHostedSearchSnapshot()}
+    }
+    // An explicit open/return can re-read the exact two fixed local status
+    // operations. Reserve the same busy boundary for both reads; no review,
+    // network, installation, or mutation is introduced by the palette.
+    // While the pair runs, static shell rows remain available. Its completion
+    // may tell the still-open palette to rerank; only one callback is retained.
+    func refreshHostedSearchSnapshot(after:((Bool)->Void)?=nil){
+        guard hosted,searchVisible,contentSurface.window===window,!contentSurface.isHiddenOrHasHiddenAncestor,
+              visibleTab==WorkspaceRoute.canvas.index,!closing,!reviewModalActive,!boardDraftMode,
+              canvasReview==nil,templateReview==nil,canvasSource.isEmpty,bridge.child.isRunning else{after?(false);return}
+        if searchRefreshInFlight{if let after=after{searchRefreshCompletion=after};return}
+        guard !busy else{after?(false);return}
+        searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
+        searchRefreshInFlight=true;searchRefreshCompletion=after;busy=true;refresh()
+        let generation=searchGeneration
+        let current={ [weak self] in
+            guard let self=self else{return false}
+            return self.searchRefreshInFlight && self.searchGeneration==generation &&
+                self.searchVisible && self.contentSurface.window===self.window &&
+                !self.contentSurface.isHiddenOrHasHiddenAncestor &&
+                self.visibleTab==WorkspaceRoute.canvas.index && !self.closing &&
+                !self.reviewModalActive && !self.boardDraftMode &&
+                self.canvasReview==nil && self.templateReview==nil && self.canvasSource.isEmpty &&
+                self.bridge.child.isRunning
+        }
+        bridge.request(["kind":"publication-list","approved":true]){[weak self] list in
+            guard let self=self else{return}
+            guard current(),let list=list,list.ok,let items=list.items else{self.finishHostedSearchRefresh(false);return}
+            self.bridge.request(["kind":"canvas-board-status","approved":true]){[weak self] board in
+                guard let self=self else{return}
+                guard current(),let board=board,board.ok,board.boardDraft != true,
+                      board.boardItems != nil,board.boardRevision != nil else{self.finishHostedSearchRefresh(false);return}
+                let selected=self.boardApps.selectedItem?.representedObject as? String
+                self.boardApps.removeAllItems()
+                for item in items{self.boardApps.addItem(withTitle:item.id+" · "+item.version);self.boardApps.itemArray.last?.representedObject=item.id}
+                if let selected=selected,let index=self.boardApps.itemArray.firstIndex(where:{$0.representedObject as? String==selected}){self.boardApps.selectItem(at:index)}
+                self.displayBoard(board)
+                self.searchToolsReady=self.searchBoardReady
+                self.finishHostedSearchRefresh(self.searchBoardReady)
+            }
         }
     }
-    @discardableResult func selectHostedSearchEntry(_ id:String)->Bool{
-        guard hostedSearchRevision() != nil,visibleBoard[id] != nil,
-              let index=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==id}) else{return false}
-        boardItems.selectItem(at:index);selectSpatialBoard();spatialBoard.scrollToVisible(spatialBoard.bounds);return true
+    private func finishHostedSearchRefresh(_ ready:Bool){
+        guard searchRefreshInFlight else{return}
+        searchRefreshInFlight=false
+        if !ready{searchBoardReady=false;searchToolsReady=false}
+        if !closing{busy=false;refresh()}
+        let completion=searchRefreshCompletion;searchRefreshCompletion=nil
+        completion?(ready && !closing)
+    }
+    func hostedSearchRevision()->String?{
+        guard hosted,searchVisible,contentSurface.window===window,!contentSurface.isHiddenOrHasHiddenAncestor,
+              canLeaveHostedRoute,visibleTab==WorkspaceRoute.canvas.index,!boardDraftMode,
+              bridge.child.isRunning,searchBoardReady,let revision=boardRevision else{return nil}
+        // Presentation generation also covers the installed tool list and
+        // invalidation events, independent of the authoritative board digest.
+        return revision+":"+String(searchGeneration)
+    }
+    func hostedSearchEntries()->[(id:String,title:String,kind:String)]{
+        guard hostedSearchRevision() != nil else{return []}
+        var entries:[(id:String,title:String,kind:String)]=[]
+        if boardIsActive{
+            entries += boardItems.itemArray.prefix(4).compactMap{item in
+                guard let id=item.representedObject as? String,let row=visibleBoard[id] else{return nil}
+                return (id:"canvas-widget:"+id,title:row.title,kind:"widget")
+            }
+        }
+        if searchToolsReady{
+            entries += boardApps.itemArray.prefix(150).compactMap{item in
+                guard let id=item.representedObject as? String else{return nil}
+                return (id:"canvas-tool:"+id,title:item.title,kind:"tool")
+            }
+        }
+        return entries
+    }
+    @discardableResult func selectHostedSearchEntry(_ id:String,expectedRevision:String,expectedTitle:String)->Bool{
+        guard hostedSearchRevision()==expectedRevision,
+              let entry=hostedSearchEntries().first(where:{$0.id==id}),
+              entry.title.utf8.elementsEqual(expectedTitle.utf8) else{return false}
+        if entry.kind=="widget",id.hasPrefix("canvas-widget:"){
+            let slot=String(id.dropFirst("canvas-widget:".count))
+            guard visibleBoard[slot] != nil,
+                  let index=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==slot}) else{return false}
+            boardItems.selectItem(at:index);selectSpatialBoard()
+            spatialBoard.scrollToVisible(spatialBoard.bounds);return true
+        }
+        if entry.kind=="tool",id.hasPrefix("canvas-tool:"),searchToolsReady{
+            let tool=String(id.dropFirst("canvas-tool:".count))
+            guard let index=boardApps.itemArray.firstIndex(where:{$0.representedObject as? String==tool}) else{return false}
+            // Select the already loaded dropdown row, not the Add action.
+            boardApps.selectItem(at:index);refresh()
+            boardApps.scrollToVisible(boardApps.bounds);return true
+        }
+        return false
     }
     private var boardDraftMode=false
     let promoteBoardDraft=NSButton(title:"Review and place draft…",target:nil,action:nil)
@@ -516,6 +612,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         self.bridge=bridge;self.root=root;self.hosted=hostedIn != nil
         self.window=hostedIn ?? NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:810),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         super.init()
+        if hosted{
+            bridge.child.terminationHandler={[weak self] _ in
+                DispatchQueue.main.async{[weak self] in
+                    self?.searchBoardReady=false;self?.searchToolsReady=false
+                    self?.invalidateCanvasSearch()
+                }
+            }
+        }
         if !hosted{window.title="Paradise · Tools";window.delegate=self;window.contentMinSize=NSSize(width:760,height:650);window.backgroundColor=ParadiseTheme.background}
         search.placeholderString="Name or description";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title";remixIndex.placeholderString="Block index";remixText.placeholderString="New literal text"
         search.widthAnchor.constraint(greaterThanOrEqualToConstant:200).isActive=true
@@ -647,6 +751,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard let item=tabViewItem else{return}
         let next=tabView.indexOfTabViewItem(item)
         guard next>=0,next != visibleTab else{return}
+        searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
         tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
         visibleTab=next;updateRouteTitle()
         output.string=tabOutput[next] ?? ""
@@ -658,6 +763,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             DispatchQueue.main.async{[weak self] in
                 guard let self=self,self.visibleTab==next,!self.busy,!self.closing else{return}
                 self.startRoute(next==WorkspaceRoute.canvas.index ? .canvas:.media)
+                if next==WorkspaceRoute.canvas.index,!self.busy{self.refreshHostedSearchSnapshot()}
             }
         }
     }
@@ -745,14 +851,19 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
-        guard !busy && !closing && !reviewModalActive else{return};onSearchInvalidated?();busy=true;last=nil;status.stringValue="Working locally…";refresh()
+        guard !busy && !closing && !reviewModalActive else{return};invalidateCanvasSearch();busy=true;last=nil;status.stringValue="Working locally…";refresh()
+        let kind=m["kind"] as? String ?? ""
+        // Only the complete paired list/status sequence may repopulate installed
+        // tool results. Hide it conservatively after other bridge operations.
+        if kind != "canvas-board-status"{searchToolsReady=false}
+        if ["canvas-board-status","canvas-board-apply","canvas-board-remix-cancel","canvas-board-remix-geometry","canvas-stage-remix"].contains(kind){searchBoardReady=false}
         var request=m;request["approved"]=true
         bridge.request(request){r in
             self.busy=false;self.last=r
             if !self.closing{
                 self.status.stringValue=r?.ok == true ? "Local action completed" : (r == nil ? "Local workspace unavailable. Close and reopen this panel." : "Action not completed. See Action details.")
                 if let r=r,!r.ok{self.output.string=r.text}
-                if let r=r{done(r)}else{for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.boardPrevious=false;self.boardIsActive=false;self.boardHistory.removeAll();self.historyItems.removeAllItems();self.spatialBoard.update([],revision:nil)};self.refresh()
+                if let r=r{done(r)}else{self.searchBoardReady=false;self.searchToolsReady=false;for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.boardPrevious=false;self.boardIsActive=false;self.boardHistory.removeAll();self.historyItems.removeAllItems();self.spatialBoard.update([],revision:nil)};self.refresh()
             }
         }
     }
@@ -1016,11 +1127,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let selected=preferredAppID ?? (self.boardApps.selectedItem?.representedObject as? String)
             self.boardApps.removeAllItems();if r.ok{for item in r.items ?? []{self.boardApps.addItem(withTitle:item.id+" · "+item.version);self.boardApps.itemArray.last?.representedObject=item.id}}
             if let selected=selected,let index=self.boardApps.itemArray.firstIndex(where:{$0.representedObject as? String==selected}){self.boardApps.selectItem(at:index)}
-            self.request(["kind":"canvas-board-status"]){reply in self.displayBoard(reply);after(reply.ok && reply.boardRevision != nil && r.ok)}
+            self.request(["kind":"canvas-board-status"]){reply in
+                self.displayBoard(reply)
+                let ready=reply.ok && reply.boardRevision != nil && r.ok
+                self.searchToolsReady=ready && self.searchBoardReady
+                after(ready)
+            }
         }
     }
     private func displayBoard(_ r:ToolReply){
         output.string=r.text
+        searchBoardReady=false
         guard r.ok,let items=r.boardItems else{return}
         if let draft=r.boardDraft{boardDraftMode=draft}
         let selected=boardItems.selectedItem?.representedObject as? String
@@ -1036,6 +1153,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if let previousEntry=previousEntry,let i=historyItems.itemArray.firstIndex(where:{$0.representedObject as? String==previousEntry}){historyItems.selectItem(at:i)}
         let oldBoard=visibleBoard
         boardRevision=r.boardRevision;boardItems.removeAllItems();visibleBoard.removeAll()
+        searchBoardReady=boardRevision != nil && !boardDraftMode
         for row in items{visibleBoard[row.id]=row;boardItems.addItem(withTitle:row.title+" · "+row.size+" · "+String(row.id.prefix(6)));boardItems.itemArray.last?.representedObject=row.id}
         if let selected=selected,let i=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==selected}){boardItems.selectItem(at:i)}
         spatialBoard.update(items,revision:boardRevision,active:boardDraftMode || r.boardActive==true,legacyText:boardDraftMode ? nil:r.boardLegacyText,legacyHeld:!boardDraftMode && r.boardLegacyHeld==true);selectSpatialBoard()
@@ -1192,7 +1310,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     private func canvasReviewChoice(_ heading:String,_ r:ToolReply,allowKeep:Bool=false,primaryTitle:String?=nil)->NSApplication.ModalResponse{
         guard !reviewModalActive,displayed(r),let digest=r.reviewDigest,r.text.utf8.count<=40000 else{return .abort}
-        reviewModalActive=true;defer{reviewModalActive=false}
+        invalidateCanvasSearch();reviewModalActive=true;defer{reviewModalActive=false}
         let alert=NSAlert();alert.messageText=heading
         alert.informativeText="Review the exact local recipe, capabilities and digest. Nothing runs or publishes automatically."
         let scroll=NSScrollView(frame:NSRect(x:0,y:0,width:510,height:240))
@@ -1325,7 +1443,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func openDetails(){request(["kind":"browser-details"]){r in self.output.string=r.text}}
     @objc func stopBrowser(){request(["kind":"browser-stop"]){r in self.hasBrowser=false;self.output.string=r.text}}
     func closeResources(){
-        guard !closing else{return};closing=true;onSearchInvalidated?();busy=true;spatialBoard.enabled=false
+        guard !closing else{return};closing=true;searchVisible=false;searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch();busy=true;spatialBoard.enabled=false
         for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll()
         boardRevision=nil;boardHistory.removeAll();historyItems.removeAllItems();spatialBoard.update([],revision:nil)
         webPreview?.stop();player.player?.pause();bridge.close();refresh()

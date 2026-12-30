@@ -21,8 +21,6 @@ cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publicatio
 if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete
-# Step 4 local search prototype is source-only until its independent gate.
-rm -f -- "$RES/packages/phase3-host/paradise-search.mjs"
 # Base distribution contains no model weights, Ollama, or packaged browser binary.
 if find "$RES" -type f \( -name "*.gguf" -o -name "*.safetensors" -o -name "ollama" -o -name "chrome" \) | grep -q .; then echo "Unexpected optional runtime/weights in base package" >&2; exit 1; fi
 cp "$ROOT/scripts/"{local_node.py,native_node_control.py} "$RES/scripts/"
@@ -53,7 +51,7 @@ MOUNT="$TMP/mount";mkdir "$MOUNT"
 trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
-swiftc -swift-version 5 -D PARADISE_INLINE_CANVAS -D PARADISE_HOSTED_COMMUNITY -D PARADISE_HOSTED_AGENT -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -D PARADISE_INLINE_CANVAS -D PARADISE_HOSTED_COMMUNITY -D PARADISE_HOSTED_AGENT -D PARADISE_LOCAL_SEARCH -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-search.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"

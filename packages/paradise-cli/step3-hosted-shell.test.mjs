@@ -75,12 +75,12 @@ test('hosted approved Remix and appearance have current generation, active route
   assert.match(canvas,/guard !busy,!closing,!boardDraftMode,canvasSource != "community",!reviewModalActive else\{return false\}/);
 });
 
-test('deferred Step 4 search does not ship or enable a global palette in the Step 3 build',()=>{
+test('Step 4 advances the previously held search packaging gate explicitly',()=>{
   const primary=build.split('\n').find(line=>line.startsWith('swiftc ')&&line.includes('$APP/Contents/MacOS/Paradise'));
-  assert.doesNotMatch(primary,/PARADISE_LOCAL_SEARCH|paradise-search\.swift/);
-  assert.match(build,/rm -f -- "\$RES\/packages\/phase3-host\/paradise-search\.mjs"/);
-  assert.match(shell,/#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT\s+private let searchButton/);
-  assert.match(shell,/#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT\s+\/\/ Explicit Step 4 source preview only/);
+  assert.match(primary,/PARADISE_LOCAL_SEARCH/);
+  assert.match(primary,/paradise-search\.swift/);
+  assert.doesNotMatch(build,/rm -f -- "\$RES\/packages\/phase3-host\/paradise-search\.mjs"/);
+  assert.match(shell,/#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT\s+fileprivate let searchButton/);
   assert.match(social,/feedQuery\.placeholderString="Search local posts"/);
 });
 

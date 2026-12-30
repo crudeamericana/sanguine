@@ -1,44 +1,69 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {SEARCH_LIMITS, rankParadiseSearch as rank, resolveParadiseSearchSelection as resolve} from './paradise-search.mjs';
+import {SEARCH_LIMITS, SEARCH_ACTIONS, SEARCH_ROUTES, SEARCH_SCOPE_KINDS, rankParadiseSearch as rank, resolveParadiseSearchSelection as resolve} from './paradise-search.mjs';
 
 const route=(id,title,context='')=>({id,kind:'route',title,context,action:'openRoute'});
-const row=(id,title,actor='actor:1',revision='rev:1')=>({id,kind:'creation',title,context:'Local creation',action:'previewItem',scope:'community',actor,revision});
+const row=(id,title,actor='actor:1',revision='rev:1')=>({id,kind:'creation',title,context:'Local creation',action:'openItem',scope:'community',actor,revision});
+const scoped=(id,title,context='')=>({...row(id,title),context});
 const snapshot=(entries, actor='actor:1',revision='rev:1')=>({entries, scopes:{community:{actor,revision}}});
 const ids = rows=>rows.map(x=>x.id);
 
 test('deterministic ranking chooses exact, ID, prefix, word prefix, substring, context, kind then bounded fuzzy',()=>{
-  const entries = [route('ctx','Other','canvas'),route('m','My Canvas'),route('literal','Canvas'),route('fuzzy','C a n v a s'),route('canvas','Open workspace'),route('sub','Mycanvas'),route('p','Canvas notes')];
+  const entries = [scoped('ctx','Other','canvas'),scoped('m','My Canvas'),scoped('literal','Canvas'),scoped('fuzzy','C a n v a s'),route('canvas','Open workspace'),scoped('sub','Mycanvas'),scoped('p','Canvas notes')];
   assert.deepEqual(ids(rank(snapshot(entries),'  CANVAS ')),['literal','canvas','p','m','sub','ctx','fuzzy']);
   assert.deepEqual(ids(rank(snapshot([...entries].reverse()),'canvas')),['literal','canvas','p','m','sub','ctx','fuzzy']);
-  assert.deepEqual(ids(rank(snapshot([route('a','Alpha'),route('b','Beta')]),'route')),['a','b']);
-  assert.deepEqual(ids(rank(snapshot([route('b','alpha'),route('a','Alpha')]),'')),['a','b']);
+  assert.deepEqual(ids(rank(snapshot([scoped('a','Alpha'),scoped('b','Beta')]),'creation')),['a','b']);
+  assert.deepEqual(ids(rank(snapshot([scoped('b','alpha'),scoped('a','Alpha')]),'')),['a','b']);
 });
 test('NFC and locale-independent ASCII fold are deterministic',()=>{
-  assert.equal(rank(snapshot([route('cafe','Cafe\u0301')]),'café')[0].id,'cafe');
-  assert.equal(rank(snapshot([route('x','CAFE')]),'cafe')[0].id,'x');
-  assert.deepEqual(rank(snapshot([route('x','Éclair')]),'éclair'),[]);
+  assert.equal(rank(snapshot([scoped('cafe','Cafe\u0301')]),'café')[0].id,'cafe');
+  assert.equal(rank(snapshot([scoped('x','CAFE')]),'cafe')[0].id,'x');
+  assert.deepEqual(rank(snapshot([scoped('x','Éclair')]),'éclair'),[]);
 });
 test('bounds reject oversize query, candidate list, malformed entries, scopes and duplicates',()=>{
-  assert.equal(rank(snapshot(Array.from({length:200},(_,i)=>route('r:'+i,'Route '+i))), '').length,25);
-  assert.deepEqual(rank(snapshot(Array.from({length:201},(_,i)=>route('r:'+i,'Route '+i))),''),[]);
-  assert.deepEqual(rank(snapshot([route('a','Canvas')]), 'x'.repeat(SEARCH_LIMITS.query+1)),[]);
-  const entries=[route('a','A'),route('a','B'),route('b','Bad\u202eTitle'),route('c','Bad\nTitle'),route('d','x'.repeat(257)),route('e',''),route('f','Good')];
-  entries.push({...route('g','Malformed'),script:'exec'});
+  assert.equal(rank(snapshot(Array.from({length:200},(_,i)=>scoped('r:'+i,'Route '+i))), '').length,25);
+  assert.deepEqual(rank(snapshot(Array.from({length:201},(_,i)=>scoped('r:'+i,'Route '+i))),''),[]);
+  assert.deepEqual(rank(snapshot([scoped('a','Canvas')]), 'x'.repeat(SEARCH_LIMITS.query+1)),[]);
+  const entries=[scoped('a','A'),scoped('a','B'),scoped('b','Bad\u202eTitle'),scoped('c','Bad\nTitle'),scoped('d','x'.repeat(257)),scoped('e',''),scoped('f','Good')];
+  entries.push({...scoped('g','Malformed'),script:'exec'});
   assert.deepEqual(ids(rank(snapshot(entries))),['f']);
   const scopes=Object.fromEntries(Array.from({length:9},(_,i)=>['s:'+i,{actor:'local',revision:'rev:1'}]));
-  assert.deepEqual(rank({entries:[route('ok','Good')],scopes}),[]);
+  assert.deepEqual(rank({entries:[route('tools','Good')],scopes}),[]);
 });
-test('unscoped selection only permits static route navigation',()=>{
-  const entries=[route('ok','Canvas'),{...route('tool','Tools'),kind:'tool'}, {...route('unsafe','Unsafe'),action:'openTool'},{...route('private','Private'),kind:'post'}, {...row('bad','Bad'),actor:null}];
-  assert.deepEqual(ids(rank(snapshot(entries))),['ok','tool']);
+test('unscoped selection only permits exact fixed navigation action IDs',()=>{
+  assert.deepEqual(SEARCH_ACTIONS,['openRoute','openItem']);
+  assert.deepEqual(SEARCH_ROUTES,['canvas','community','agent','tools','templates','feed','profile','repositories','rooms','connections','settings']);
+  const entries=[route('canvas','Canvas'),{...route('tools','Tools'),kind:'tool'}, {...route('settings','Settings'),action:'openTool'},{...route('private','Private'),kind:'post'}, {...row('bad','Bad'),actor:null},route('foreign','Unknown')];
+  assert.deepEqual(ids(rank(snapshot(entries))),['canvas']);
+});
+test('strict scope-kind/action registry rejects unsupported and scope-spoofed content',()=>{
+  assert.deepEqual(SEARCH_SCOPE_KINDS,{canvas:['widget','tool'],community:['post','creation','profile'],agent:['conversation']});
+  const entries=[
+    row('post','Creation'),{...row('author','Profile'),kind:'profile'},
+    {...row('widget','Widget'),scope:'canvas',kind:'widget'},
+    {...row('tool','Tool'),scope:'canvas',kind:'tool'},
+    {...row('unknown','Unsupported'),kind:'conversation'},
+    {...row('spoof','Wrong scope'),kind:'widget'},
+    {...row('action','Unsupported action'),action:'previewItem'},
+    {...row('openTool','Unsupported action'),action:'openTool'},
+    row('settings','Reserved route ID'),
+    {...row('agent:1','Unsupported actor'),scope:'agent',kind:'agent'},
+    {...row('agent:current','Current conversation'),scope:'agent',kind:'conversation',context:'Agent'}
+  ];
+  const scopes={community:{actor:'actor:1',revision:'rev:1'},canvas:{actor:'actor:1',revision:'rev:1'},agent:{actor:'actor:1',revision:'rev:1'}};
+  assert.deepEqual(ids(rank({entries,scopes})),['post','agent:current','author','tool','widget']);
+});
+test('duplicates are excluded even when the competing ID is stale or malformed',()=>{
+  const entries=[row('fresh','Good'),row('fresh','Stale','actor:1','rev:0'),row('malformed','Good'),{id:'malformed'},row('unique','Unique')];
+  assert.deepEqual(ids(rank(snapshot(entries))),['unique']);
+  assert.deepEqual(ids(rank(snapshot([...entries].reverse()))),['unique']);
 });
 test('actor/revision filtering rejects lockdown, changed scopes, malformed and foreign candidates',()=>{
-  const entries=[route('home','Canvas'),row('visible','Visible'),row('stale','Stale','actor:1','rev:0'),row('foreign','Foreign','actor:2','rev:1'), {...row('bad','Bad'),scope:'absent'}, {...row('route','Bad'),action:'openRoute'}];
-  assert.deepEqual(ids(rank(snapshot(entries))),['home','visible']);
-  assert.deepEqual(ids(rank({entries,scopes:{}})),['home']);
-  assert.deepEqual(ids(rank(snapshot(entries,'actor:1','rev:2'))),['home']);
+  const entries=[route('canvas','Canvas'),row('visible','Visible'),row('stale','Stale','actor:1','rev:0'),row('foreign','Foreign','actor:2','rev:1'), {...row('bad','Bad'),scope:'absent'}, {...row('route','Bad'),action:'openRoute'}];
+  assert.deepEqual(ids(rank(snapshot(entries))),['canvas','visible']);
+  assert.deepEqual(ids(rank({entries,scopes:{}})),['canvas']);
+  assert.deepEqual(ids(rank(snapshot(entries,'actor:1','rev:2'))),['canvas']);
 });
 test('selection is re-ranked against exact current scope, values, and query rather than trusting stale row',()=>{
   const old = rank(snapshot([row('x','Creation')]), 'creat')[0];
@@ -48,6 +73,9 @@ test('selection is re-ranked against exact current scope, values, and query rath
   assert.equal(resolve(old,snapshot([row('x','Creation','actor:1','rev:2')],'actor:1','rev:2'),'creat'),null);
   assert.equal(resolve(old,{entries:[],scopes:{}},'creat'),null);
   assert.equal(resolve(old,snapshot([row('x','Creation')]),'unrelated'),null);
+  assert.equal(resolve({...old,extra:true},snapshot([row('x','Creation')]),'creat'),null);
+  assert.equal(resolve(Object.create(old),snapshot([row('x','Creation')]),'creat'),null);
+  assert.equal(resolve(old,snapshot([row('x','Creation'),{id:'x'}]),'creat'),null);
   const nfc=rank(snapshot([row('nfc','Café')]),'café')[0];
   assert.equal(resolve(nfc,snapshot([row('nfc','Cafe\u0301')]),'café'),null);
 });

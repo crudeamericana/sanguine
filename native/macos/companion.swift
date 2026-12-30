@@ -355,6 +355,27 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     private let conversationTitle=NSTextField(labelWithString:"Conversation")
     private let conversation=NSTextField(wrappingLabelWithString:"")
     private var displayTranscript=LocalAgentDisplayTranscript()
+    var onSearchInvalidated:(()->Void)?
+    private var conversationSearchRevision=UUID().uuidString
+    private func invalidateConversationSearch(){
+        conversationSearchRevision=UUID().uuidString
+        onSearchInvalidated?()
+    }
+    // Search exposes only the existence of the currently mounted conversation.
+    // Neither the typed prompt nor the model response becomes search metadata.
+    func hostedConversationSearchRevision()->String?{
+        guard hosted,hostedVisible,contentSurface.window===window,!resourcesClosed,
+              !busy,!closed,connected,bridge.child.isRunning,!conversation.isHidden,
+              !conversation.stringValue.isEmpty else{return nil}
+        return conversationSearchRevision
+    }
+    @discardableResult func selectHostedConversation(expectedRevision:String)->Bool{
+        guard hostedConversationSearchRevision()==expectedRevision else{return false}
+        contentSurface.layoutSubtreeIfNeeded()
+        conversation.scrollToVisible(conversation.bounds)
+        _=window.makeFirstResponder(conversation)
+        return true
+    }
     let petView=CompanionPetView(frame:.zero)
     let petReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
     let petColor=NSPopUpButton(),petAccessory=NSPopUpButton(),petAnimation=NSPopUpButton()
@@ -504,7 +525,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     func setHostedVisible(_ visible:Bool){
         guard hosted,hostedVisible != visible else{return}
-        hostedVisible=visible
+        hostedVisible=visible;invalidateConversationSearch()
         if !visible{
             // Retain conversation/selected connection and authorized in-flight
             // work, but never retain an unused credential or one-turn grant
@@ -566,6 +587,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     @objc func hidePet(){pet.orderOut(nil)}
     private func stopHeartbeatTimer(){heartbeatTimer?.invalidate();heartbeatTimer=nil}
     private func renderDisplayTranscript(){
+        invalidateConversationSearch()
         conversation.stringValue=displayTranscript.text
         let empty=conversation.stringValue.isEmpty
         conversationTitle.isHidden=empty;conversation.isHidden=empty
@@ -601,6 +623,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
         guard !busy && !closed else{return}
+        invalidateConversationSearch()
         let kind=m["kind"] as? String ?? ""
         let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
         if ["select","compatible","acp","cloud","plan-start","plan-select","plan-model-select","plan-signout","disconnect"].contains(kind){

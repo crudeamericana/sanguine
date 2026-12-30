@@ -265,6 +265,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var hostedVisible:Bool
     private var presentationGeneration:UInt64=0
     private var searchGeneration:UInt64=0
+    private var searchPageActor:String?
     private var needsHostedRefresh=false
     private var needsHostedCancel=false
     private var hostedValidation=false
@@ -533,12 +534,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func hostedSearchScope()->(actor:String,revision:String)?{
         guard hosted,presentationActive,presentationReady,!closing,bridge.isRunning,!busy,!reviewing,unlocked,let actor=selectedActor,
-              routeName()=="feed",!communityCards.isEmpty else{return nil}
+              routeName()=="feed",!communityCards.isEmpty,searchPageActor==actor,hostStatusSeen else{return nil}
         return (actor,String(searchGeneration))
     }
     private func searchExcerpt(_ raw:String,limit:Int,fallback:String)->String{
         var result="",count=0,pendingSpace=false
-        for scalar in raw.unicodeScalars{
+        for scalar in raw.unicodeScalars.prefix(1024){
             switch scalar.properties.generalCategory{
             case .control,.format,.surrogate,.lineSeparator,.paragraphSeparator:
                 pendingSpace = !result.isEmpty;continue
@@ -552,17 +553,30 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         }
         return result.isEmpty ? fallback:result
     }
-    func hostedSearchEntries()->[(id:String,title:String,subtitle:String)]{
+    func hostedSearchEntries()->[(id:String,kind:String,title:String,subtitle:String)]{
         guard hostedSearchScope() != nil else{return []}
-        return communityCards.prefix(25).compactMap{item in
-            guard let id=item["id"] as? String,!id.isEmpty,id.utf8.count<=128 else{return nil}
-            let title=cardCreation(item)?["title"] as? String ?? item["text"] as? String ?? "Post"
+        // These are the already-rendered cards, not a second graph query.
+        // A creator name is visible card context, not a new profile or room index.
+        let rows:[(id:String,kind:String,title:String,subtitle:String)]=communityCards.prefix(25).compactMap{item in
+            guard let id=item["id"] as? String,!id.isEmpty,id.utf8.count<=128,
+                id.utf8.allSatisfy({(48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,58,95].contains($0)}) else{return nil}
+            let creation=cardCreation(item)
+            let kind=creation==nil ? "post":"creation"
+            let title=creation?["title"] as? String ?? item["text"] as? String ?? "Post"
             let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12))
-            return (id,searchExcerpt(title,limit:256,fallback:"Post"),searchExcerpt(author,limit:160,fallback:"Local signed key"))
+            let context=searchExcerpt(author,limit:160,fallback:"Local signed key")+" · "+(creation==nil ? "Community post":"Community creation")
+            return (id,kind,searchExcerpt(title,limit:256,fallback:"Post"),context)
         }
+        // Ambiguous visible IDs are not navigable even if ranking is bypassed.
+        var counts:[String:Int]=[:]
+        for row in rows{counts[row.id,default:0]+=1}
+        return rows.filter{counts[$0.id]==1}
     }
-    func selectHostedSearchEntry(_ id:String)->Bool{
+    func selectHostedSearchEntry(_ id:String,actor expectedActor:String?=nil,revision expectedRevision:String?=nil)->Bool{
         guard hostedSearchScope() != nil,let index=communityCards.firstIndex(where:{$0["id"] as? String==id}) else{return false}
+        guard let scope=hostedSearchScope(),
+            expectedActor==scope.actor && expectedRevision==scope.revision,
+            hostedSearchEntries().contains(where:{$0.id==id}) else{return false}
         return selectCommunityIndex(index)
     }
     func selectHostedRoute(_ route:String)->Bool{
@@ -587,7 +601,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func setHostedVisible(_ visible:Bool){
         guard hosted,!closing,visible != hostedVisible else{return}
-        hostedVisible=visible;presentationGeneration &+= 1;invalidateHostedSearch()
+        hostedVisible=visible;searchPageActor=nil;presentationGeneration &+= 1;invalidateHostedSearch()
         if !visible{
             pass.stringValue=""
             stopProfileAudio();livingPreview.suspendPresentation();livingDraftPreview.suspendPresentation()
@@ -816,7 +830,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         refreshButtons()
     }
     func call(_ q:[String:Any],then:(([String:Any])->Void)?=nil){
-        guard !closing,presentationActive,!busy else{return};busy=true;invalidateHostedSearch();refreshButtons();status.stringValue="Working locally…"
+        guard !closing,presentationActive,!busy else{return}
+        // A confirmed mutation may revoke a previously displayed row. Only
+        // a subsequently authorized feed response makes those rows searchable.
+        if let command=q["command"] as? String,["confirm","select","unlock","lock","recover"].contains(command){searchPageActor=nil}
+        busy=true;invalidateHostedSearch();refreshButtons();status.stringValue="Working locally…"
         let generation=presentationGeneration
         bridge.send(q){r in
             guard !self.closing else{return}
@@ -922,7 +940,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         for view in communityRows.arrangedSubviews{communityRows.removeArrangedSubview(view);view.removeFromSuperview()}
     }
     private func clearCommunity(){
-        invalidateHostedSearch();clearCommunityRaster()
+        searchPageActor=nil;invalidateHostedSearch();clearCommunityRaster()
         selectedCardButton=nil;feedScrollOrigin=nil
         removeCommunityRows();communityCards=[];communityWorks=[];communitySelected=nil;communityCreation=nil
         communityCursor=nil;communityPageCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
@@ -975,7 +993,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         invalidateHostedSearch();clearCommunityRaster()
         selectedCardButton=nil;feedScrollOrigin=nil
         removeCommunityRows()
-        communityCards=Array(items.prefix(25));communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
+        communityCards=Array(items.prefix(25));searchPageActor=selectedActor;communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
         postID.stringValue=""
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
         if communityCards.isEmpty{
@@ -1883,8 +1901,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         setHostedVisible(true)
         guard wait({self.hasHostedSurface && self.hostedSearchScope()?.actor==actor}),
             let first=hostedSearchScope(),let entry=hostedSearchEntries().first,
-            !selectHostedRoute("invalid-command"),!selectHostedSearchEntry("not-in-feed"),
-            selectHostedSearchEntry(entry.id),!communityContext.isHidden,
+            !selectHostedRoute("invalid-command"),!selectHostedSearchEntry("not-in-feed"),!selectHostedSearchEntry(entry.id),
+            !selectHostedSearchEntry(entry.id,actor:"wrong",revision:first.revision),
+            !selectHostedSearchEntry(entry.id,actor:first.actor,revision:"stale"),
+            selectHostedSearchEntry(entry.id,actor:first.actor,revision:first.revision),!communityContext.isHidden,
             communitySelected?["id"] as? String==entry.id else{return false}
         dismissCommunityContext()
         guard communityContext.isHidden,canLeaveHostedRoute else{return false}
@@ -1897,7 +1917,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         outer.addSubview(contentSurface);contentSurface.frame=outer.bounds
         setHostedVisible(true)
         guard wait({self.hostedSearchScope()?.actor==actor}),
-              hostedSearchScope()?.revision != first.revision,window.contentView===outer else{return false}
+              hostedSearchScope()?.revision != first.revision,!selectHostedSearchEntry(entry.id,actor:first.actor,revision:first.revision),window.contentView===outer else{return false}
         lock()
         guard wait({!self.unlocked && !self.busy}),hostedSearchEntries().isEmpty,communityRows.arrangedSubviews.isEmpty else{return false}
         closeResources()

@@ -3,7 +3,7 @@
 **Status:** Proposed implementation plan; not yet executed.
 **Baseline:** `crudeamericana/sanguine`, `standalone-elevation-complete`, exact head [7baa39f3f0bc1659063b712128cb6d27fc84d151](https://github.com/crudeamericana/sanguine/commit/7baa39f3f0bc1659063b712128cb6d27fc84d151). Verified identical to branch at planning time. Blood 0.0.23 is the current pin. The 330 portable and 5 independent protocol checks are recorded, not newly rerun for this plan. Latest native acceptance/package remain outstanding.
 
-**Current unified sequence:** [Step 1 shell](paradise-unified-step1.md), [Step 2 Native Canvas](paradise-unified-step2.md), [Step 3 Community & Agent](paradise-unified-step3.md). Native Mac acceptance stays held. Step 4 is separately scoped universal search; its bounded source-only prototype may be studied now, but it is not enabled in Step 3.
+**Current unified sequence:** [Step 1 shell](paradise-unified-step1.md), [Step 2 Native Canvas](paradise-unified-step2.md), [Step 3 Community & Agent](paradise-unified-step3.md), [Step 4 Search](paradise-unified-step4.md). Native Mac acceptance stays held; Step 5 Blood modernization and measured native performance is next.
 
 ## 1. North star
 

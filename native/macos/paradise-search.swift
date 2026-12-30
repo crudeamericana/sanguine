@@ -4,7 +4,7 @@ import Foundation
 // The palette is presentation and dispatch only. A trusted live snapshot
 // supplies visible entries; no I/O, execution, permissions or mutations
 // originate here.
-enum ParadiseSearchAction:String {case openRoute,openItem,previewItem,openTool}
+enum ParadiseSearchAction:String {case openRoute,openItem}
 
 struct ParadiseSearchScope:Equatable {
     let actor:String
@@ -53,7 +53,8 @@ private enum ParadiseSearchRanking {
     static let context = 384
     static let opaqueLimit = 160
     static let scopes = 8
-    private static let kinds:Set<String>=["route","tool","widget","creation","profile","post","agent","conversation"]
+    private static let routes:Set<String>=["canvas","community","agent","tools","templates","feed","profile","repositories","rooms","connections","settings"]
+    private static let scopeKinds:[String:Set<String>]=["canvas":["widget","tool"],"community":["post","creation","profile"],"agent":["conversation"]]
 
     private static func opaque(_ value:String)->Bool {
         guard !value.isEmpty,value.utf8.count<=opaqueLimit else{return false}
@@ -69,16 +70,16 @@ private enum ParadiseSearchRanking {
         }
     }
     private static func permitted(_ entry:ParadiseSearchEntry,_ snapshot:ParadiseSearchSnapshot)->Bool{
-        guard opaque(entry.id),kinds.contains(entry.kind),
+        guard opaque(entry.id),
               bounded(entry.title,limit:title),bounded(entry.context,limit:context,empty:true) else{return false}
         // Only fixed shell navigation may be unscoped. A private row must be
         // bound to a caller-supplied actor and exact visible generation.
         if entry.scope==nil && entry.actor==nil && entry.revision==nil {
-            return entry.action == .openRoute && (entry.kind=="route" || entry.kind=="tool")
+            return entry.action == .openRoute && entry.kind=="route" && routes.contains(entry.id)
         }
-        guard entry.action != .openRoute,
+        guard entry.action == .openItem,!routes.contains(entry.id),
               let scope=entry.scope,let actor=entry.actor,let revision=entry.revision,
-              opaque(scope),opaque(actor),opaque(revision),let current=snapshot.scopes[scope],
+              opaque(scope),opaque(actor),opaque(revision),scopeKinds[scope]?.contains(entry.kind)==true,let current=snapshot.scopes[scope],
               current.actor==actor,current.revision==revision else{return false}
         return true
     }
@@ -124,9 +125,10 @@ private enum ParadiseSearchRanking {
     static func rank(_ snapshot:ParadiseSearchSnapshot,_ string:String)->[ParadiseSearchEntry]{
         guard snapshot.entries.count<=candidates,snapshot.scopes.count<=scopes,
               bounded(string,limit:query,empty:true) else{return []}
-        var byID:[String:ParadiseSearchEntry]=[:],duplicates=Set<String>()
-        for entry in snapshot.entries where permitted(entry,snapshot){
-            if byID[entry.id] != nil {duplicates.insert(entry.id)} else{byID[entry.id]=entry}
+        var seen=Set<String>(),byID:[String:ParadiseSearchEntry]=[:],duplicates=Set<String>()
+        for entry in snapshot.entries where opaque(entry.id){
+            if !seen.insert(entry.id).inserted{duplicates.insert(entry.id)}
+            else if permitted(entry,snapshot){byID[entry.id]=entry}
         }
         let needle=values(string)
         let sorted=byID.values.filter{!duplicates.contains($0.id)}.compactMap{entry -> (ParadiseSearchEntry,Int,String)? in
@@ -157,11 +159,14 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
     private var snapshot:(()->ParadiseSearchSnapshot)?
     private var onNavigate:((ParadiseSearchEntry)->Void)?
     private var closed=false
+    private var pendingNavigation:(()->Void)?
 
     @discardableResult static func show(in window:NSWindow,snapshot:@escaping ()->ParadiseSearchSnapshot,onNavigate:@escaping (ParadiseSearchEntry)->Void)->Bool{
         guard Thread.isMainThread else{return false}
         let id=ObjectIdentifier(window)
-        if let current=sessions[id],!current.closed{
+        if let current=sessions[id]{
+            // Keep ownership until the former sheet completion releases it.
+            guard !current.closed else{return false}
             current.sheet.makeFirstResponder(current.field)
             return true
         }
@@ -176,14 +181,14 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
     // text and visible hit list before releasing the old source closures.
     static func invalidate(in window:NSWindow){
         guard Thread.isMainThread else{return}
-        sessions[ObjectIdentifier(window)]?.close()
+        if let session=sessions[ObjectIdentifier(window)]{session.pendingNavigation=nil;session.close()}
     }
 
     private init(owner:NSWindow,snapshot:@escaping ()->ParadiseSearchSnapshot,onNavigate:@escaping (ParadiseSearchEntry)->Void){
         self.owner=owner;self.previousFocus=owner.firstResponder;self.snapshot=snapshot;self.onNavigate=onNavigate
         super.init()
         sheet.title="Paradise Search";sheet.backgroundColor=ParadiseTheme.background;sheet.isReleasedWhenClosed=false
-        field.placeholderString="Find anything local";field.delegate=self
+        field.placeholderString="Find visible local items and actions";field.delegate=self
         field.font = .systemFont(ofSize:ParadiseTheme.titleSize)
         field.setAccessibilityLabel("Search local Paradise items")
         let column=NSTableColumn(identifier:NSUserInterfaceItemIdentifier("result"));column.title="Results";column.resizingMask = .autoresizingMask
@@ -277,9 +282,10 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
         // Never dispatch an old actor/revision or an item that has disappeared.
         guard let current=ParadiseSearchRanking.rank(snapshot(),field.stringValue).first(where:{$0.id==selected.id}),
               current == selected else{close();return}
+        // Dispatch after the sheet is detached and focus restored. The shell
+        // independently revalidates the exact current presentation at dispatch.
+        pendingNavigation={onNavigate(current)}
         close()
-        // The caller must still validate/disambiguate this typed navigation.
-        onNavigate(current)
     }
     @objc private func cancelSearch(){close()}
     private func close(){
@@ -295,39 +301,77 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
         sheet.contentView?.isHidden=true
     }
     private func finish(){
+        let navigation=pendingNavigation;pendingNavigation=nil
         clear()
         sheet.orderOut(nil)
         if let owner=owner{
             let id=ObjectIdentifier(owner)
-            if Self.sessions[id]===self{Self.sessions.removeValue(forKey:id)}
+            guard Self.sessions[id]===self else{return}
+            Self.sessions.removeValue(forKey:id)
             if let focus=previousFocus as? NSView,focus.window===owner{owner.makeFirstResponder(focus)}
             else{owner.recalculateKeyViewLoop()}
+            navigation?()
         }
+    }
+
+    // Run only from the packaged native smoke with synthetic fixed navigation.
+    // Exercise real AppKit sheet lifecycle without touching an app host.
+    static func sheetSelfTest(in window:NSWindow)->Bool{
+        func wait(_ predicate:()->Bool)->Bool{
+            let end=Date(timeIntervalSinceNow:2)
+            while Date()<end{
+                if predicate(){return true}
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.01))
+            }
+            return predicate()
+        }
+        let entry=ParadiseSearchEntry(id:"canvas",kind:"route",title:"Canvas")
+        let id=ObjectIdentifier(window)
+        var called=0,detached=false
+        guard show(in:window,snapshot:{.init(entries:[entry])},onNavigate:{ item in
+            if item==entry{called+=1;detached=window.attachedSheet==nil}
+        }),let session=sessions[id],window.attachedSheet != nil else{return false}
+        session.selectHit()
+        guard wait({called==1 && window.attachedSheet==nil && sessions[id]==nil}),detached else{return false}
+        guard show(in:window,snapshot:{.init(entries:[entry])},onNavigate:{_ in called+=1}),
+              let next=sessions[id] else{return false}
+        // Invalidation closes the sheet and removes all selectable data.
+        invalidate(in:window)
+        next.selectHit()
+        return wait({window.attachedSheet==nil && sessions[id]==nil}) && called==1
     }
 
     // Actual native build/smoke can exercise the equivalent pure ranker; this
     // does not assert that a real AppKit sheet or gestures were observed.
     static func selfTest() -> Bool {
         func route(_ id:String,_ title:String,_ context:String="")->ParadiseSearchEntry{
-            ParadiseSearchEntry(id:id,kind:"route",title:title,context:context)
+            .init(id:id,kind:"route",title:title,context:context)
         }
-        let entries=[route("ctx","Other","canvas"),route("m","My Canvas"),route("literal","Canvas"),
-            route("fuzzy","C a n v a s"),route("canvas","Open workspace"),route("sub","Mycanvas"),route("p","Canvas notes")]
+        func item(_ id:String,_ title:String,_ context:String="")->ParadiseSearchEntry{
+            .init(id:id,kind:"creation",title:title,context:context,action:.openItem,scope:"community",actor:"actor:1",revision:"rev:1")
+        }
+        func visible(_ entries:[ParadiseSearchEntry])->ParadiseSearchSnapshot{
+            .init(entries:entries,scopes:["community":.init(actor:"actor:1",revision:"rev:1")])
+        }
+        let entries=[item("ctx","Other","canvas"),item("m","My Canvas"),item("literal","Canvas"),
+            item("fuzzy","C a n v a s"),route("canvas","Open workspace"),item("sub","Mycanvas"),item("p","Canvas notes")]
         let expected=["literal","canvas","p","m","sub","ctx","fuzzy"]
-        guard ParadiseSearchRanking.rank(.init(entries:entries),"  CANVAS ").map({$0.id})==expected,
-            ParadiseSearchRanking.rank(.init(entries:Array(entries.reversed())),"canvas").map({$0.id})==expected,
-            ParadiseSearchRanking.rank(.init(entries:[route("cafe","Cafe\u{301}")]),"café").map({$0.id})==["cafe"],
-            ParadiseSearchRanking.rank(.init(entries:[route("x","Éclair")]),"éclair").isEmpty else{return false}
-        let privateEntry=ParadiseSearchEntry(id:"private",kind:"creation",title:"Private",action:.previewItem,scope:"community",actor:"actor:1",revision:"rev:1")
-        let visible=ParadiseSearchSnapshot(entries:[route("home","Canvas"),privateEntry],scopes:["community":.init(actor:"actor:1",revision:"rev:1")])
-        guard ParadiseSearchRanking.rank(visible,"private")==[privateEntry],
-            ParadiseSearchRanking.rank(.init(entries:visible.entries,scopes:["community":.init(actor:"actor:2",revision:"rev:1")]),"private").isEmpty,
-            ParadiseSearchRanking.rank(.init(entries:visible.entries),"private").isEmpty,
-            ParadiseSearchRanking.rank(.init(entries:visible.entries,scopes:["community":.init(actor:"actor:1",revision:"rev:2")]),"private").isEmpty,
-            ParadiseSearchRanking.rank(.init(entries:[route("dup","A"),route("dup","B"),route("bad","Bad\u{202e}Title")]),"").isEmpty,
-            ParadiseSearchRanking.rank(.init(entries:(0..<200).map{route("route:\($0)","Route \($0)")}),"").count==25,
-            ParadiseSearchRanking.rank(.init(entries:(0...200).map{route("route:\($0)","Route \($0)")}),"").isEmpty,
-            ParadiseSearchRanking.rank(visible,String(repeating:"x",count:257)).isEmpty else{return false}
-        return true
+        guard ParadiseSearchRanking.rank(visible(entries),"  CANVAS ").map({$0.id})==expected,
+            ParadiseSearchRanking.rank(visible(Array(entries.reversed())),"canvas").map({$0.id})==expected,
+            ParadiseSearchRanking.rank(visible([item("cafe","Cafe\u{301}")]),"café").map({$0.id})==["cafe"],
+            ParadiseSearchRanking.rank(visible([item("x","Éclair")]),"éclair").isEmpty else{return false}
+        let privateEntry=item("private","Private")
+        let current=visible([route("canvas","Canvas"),privateEntry])
+        guard ParadiseSearchRanking.rank(current,"private")==[privateEntry],
+            ParadiseSearchRanking.rank(.init(entries:current.entries,scopes:["community":.init(actor:"actor:2",revision:"rev:1")]),"private").isEmpty,
+            ParadiseSearchRanking.rank(.init(entries:current.entries),"private").isEmpty,
+            ParadiseSearchRanking.rank(.init(entries:current.entries,scopes:["community":.init(actor:"actor:1",revision:"rev:2")]),"private").isEmpty,
+            ParadiseSearchRanking.rank(visible([item("dup","A"),route("dup","B"),item("bad","Bad\u{202e}Title")]),"").isEmpty,
+            ParadiseSearchRanking.rank(visible([route("unknown","Unknown"),item("canvas","Spoof")]),"").isEmpty,
+            ParadiseSearchRanking.rank(visible((0..<200).map{item("row:\($0)","Row \($0)")}),"").count==25,
+            ParadiseSearchRanking.rank(visible((0...200).map{item("row:\($0)","Row \($0)")}),"").isEmpty,
+            ParadiseSearchRanking.rank(current,String(repeating:"x",count:257)).isEmpty else{return false}
+        let agent=ParadiseSearchEntry(id:"agent-conversation:current",kind:"conversation",title:"Current conversation",action:.openItem,scope:"agent",actor:"local-agent",revision:"rev:2")
+        return ParadiseSearchRanking.rank(.init(entries:[agent],scopes:["agent":.init(actor:"local-agent",revision:"rev:2")]),"conversation")==[agent]
     }
 }

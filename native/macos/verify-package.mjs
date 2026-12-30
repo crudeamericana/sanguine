@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url';
 
 const REQUIRED=[
  'packages/agent-host/local-bridge.mjs','packages/paradise-cli/main.mjs',
- 'packages/phase3-host/native-bridge.mjs','packages/social-network/native-local-bridge.mjs',
+ 'packages/phase3-host/native-bridge.mjs','packages/phase3-host/paradise-search.mjs','packages/social-network/native-local-bridge.mjs',
  'packages/recall/native-bridge.mjs','packages/coding-workspace/native-bridge.mjs',
  'packages/global-cleanup/native-bridge.mjs','native/macos/bootstrap-local.mjs',
  'native/macos/prepare-projection.mjs','tools/blood/verify-manual.mjs','web/app.js',

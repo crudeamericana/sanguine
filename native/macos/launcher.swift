@@ -99,7 +99,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private var inlineSurface:NSView?
     private let canvasBack=NSButton(title:"Canvas home",target:nil,action:nil)
     private let bloodPreview=NSButton(title:"Open Blood view",target:nil,action:nil)
-    var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.contentSurface.window===window}
+    var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.busy==false && inlinePanel?.contentSurface.window===window}
     var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
 #endif
 #if PARADISE_HOSTED_COMMUNITY
@@ -121,7 +121,8 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     func hostedAgentSelfTest()->Bool{inlineAgent?.hostedPresentationSelfTest()==true}
 #endif
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-    private let searchButton=NSButton(title:"Search Paradise",target:nil,action:nil)
+    fileprivate let searchButton=NSButton(title:"Search Paradise",target:nil,action:nil)
+    private var pendingSearchOpen:UUID?
 #endif
     var settingsPage:NSView?,developerPage:NSView?
     var pageWidths:[ObjectIdentifier:NSLayoutConstraint]=[:]
@@ -294,7 +295,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
         searchButton.target=self;searchButton.action=#selector(openSearch)
         searchButton.keyEquivalent="k";searchButton.keyEquivalentModifierMask = .command
-        searchButton.setAccessibilityLabel("Search Paradise");searchButton.toolTip="Find open local items (Command-K)"
+        searchButton.setAccessibilityLabel("Search Paradise");searchButton.toolTip="Find visible local items and actions (Command-K)"
         rail.insertArrangedSubview(searchButton,at:4)
 #endif
         for view in rail.arrangedSubviews{view.widthAnchor.constraint(equalTo:rail.widthAnchor).isActive=true}
@@ -358,6 +359,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         return true
     }
     private func synchronizeHostedVisibility(){
+#if PARADISE_INLINE_CANVAS && PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        inlinePanel?.setHostedSearchVisible(area == .workspace && inlineSurface != nil && pages[.workspace] === inlineSurface)
+#endif
 #if PARADISE_HOSTED_COMMUNITY
         inlineCommunity?.setHostedVisible(area == .community && communitySurface != nil && pages[.community] === communitySurface)
 #endif
@@ -367,6 +371,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     private func hideCurrentHostedRoute(){
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        pendingSearchOpen=nil
+#if PARADISE_INLINE_CANVAS
+        if area == .workspace{inlinePanel?.setHostedSearchVisible(false)}
+#endif
         ParadiseSearchPanel.invalidate(in:window)
 #endif
 #if PARADISE_HOSTED_COMMUNITY
@@ -541,6 +549,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private func scrollCanvasToTop(){scrollRouteToTop()}
     @objc func showCanvasHome(){
         guard !shuttingDown,let home=canvasHome,inlinePanel?.busy != true else{return}
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        pendingSearchOpen=nil;inlinePanel?.setHostedSearchVisible(false);ParadiseSearchPanel.invalidate(in:window)
+#endif
         pages[.workspace]=home;showArea(.workspace);scrollCanvasToTop()
     }
 #else
@@ -606,6 +617,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 inlineAgent?.closeResources()
                 let bridge=try DemoBridge(executable:bin("node").path,script:resource("packages/agent-host/local-bridge.mjs"),extra:["11434",bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path])
                 panel=LocalAgentPanel(bridge:bridge,hostedIn:window,onShowChat:{[weak self] in self?.openLocalAgent()})
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY
+                panel.onSearchInvalidated={[weak self] in self?.invalidateHostedSearch()}
+#endif
                 let bar=NSStackView(views:[agentBack]);bar.orientation = .horizontal
                 let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
                 panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
@@ -759,8 +773,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
 #endif
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-    // Explicit Step 4 source preview only; the Step 3 package does not
-    // define PARADISE_LOCAL_SEARCH or ship its prototype module.
+    // Step 4 palette: immediate scoped presentation snapshots, no persistent index.
     private func fixedSearchEntries()->[ParadiseSearchEntry]{
         // A route selection is presentation only. The fixed allowlist never
         // includes destructive, metered, provider, credential or publish actions.
@@ -783,17 +796,41 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_INLINE_CANVAS
         if area == .workspace,let panel=inlinePanel,hasInlineBoard,let revision=panel.hostedSearchRevision(){
             scopes["canvas"]=ParadiseSearchScope(actor:"local",revision:revision)
-            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:"widget",title:$0.title,context:"Canvas · local tool",action:.openItem,scope:"canvas",actor:"local",revision:revision)}
+            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:$0.kind,title:$0.title,context:$0.kind=="widget" ? "Canvas · placed widget":"Canvas · local tool",action:.openItem,scope:"canvas",actor:"local",revision:revision)}
         }
 #endif
         if area == .community,let panel=inlineCommunity,hasInlineCommunity,let scope=panel.hostedSearchScope(){
             scopes["community"]=ParadiseSearchScope(actor:scope.actor,revision:scope.revision)
-            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:"post",title:$0.title,context:$0.subtitle,action:.openItem,scope:"community",actor:scope.actor,revision:scope.revision)}
+            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:$0.kind,title:$0.title,context:$0.subtitle,action:.openItem,scope:"community",actor:scope.actor,revision:scope.revision)}
+        }
+        if area == .agent,let panel=inlineAgent,hasInlineAgent,let revision=panel.hostedConversationSearchRevision(){
+            scopes["agent"]=ParadiseSearchScope(actor:"local-agent",revision:revision)
+            entries.append(.init(id:"agent-conversation:current",kind:"conversation",title:"Current conversation",
+                context:"Agent · temporary local display",action:.openItem,scope:"agent",actor:"local-agent",revision:revision))
         }
         return ParadiseSearchSnapshot(entries:entries,scopes:scopes)
     }
     @objc func openSearch(){
-        guard !shuttingDown else{return}
+        guard !shuttingDown,!busy,pendingSearchOpen==nil,window.attachedSheet==nil,NSApp.modalWindow==nil,window.isVisible,!window.isMiniaturized,!NSApp.isHidden,
+              !(area == .workspace && inlinePanel?.canLeaveHostedRoute==false),
+              !(area == .community && inlineCommunity?.canLeaveHostedRoute==false),
+              !(area == .agent && inlineAgent?.busy==true) else{return}
+#if PARADISE_INLINE_CANVAS
+        if area == .workspace,let panel=inlinePanel,inlineSurface != nil,pages[.workspace] === inlineSurface{
+            let generation=UUID();pendingSearchOpen=generation
+            panel.refreshHostedSearchSnapshot(after:{[weak self,weak panel] _ in
+                guard let self=self,self.pendingSearchOpen==generation else{return}
+                self.pendingSearchOpen=nil
+                guard self.area == .workspace,self.inlinePanel===panel else{return}
+                self.presentSearch()
+            })
+            return
+        }
+#endif
+        presentSearch()
+    }
+    private func presentSearch(){
+        guard !shuttingDown,window.isVisible,!window.isMiniaturized,!NSApp.isHidden,window.attachedSheet==nil,NSApp.modalWindow==nil else{return}
         _=ParadiseSearchPanel.show(in:window,snapshot:{[weak self] in self?.searchSnapshot() ?? ParadiseSearchSnapshot(entries:[])},onNavigate:{[weak self] entry in self?.navigateSearch(entry)})
     }
     private func navigateSearch(_ entry:ParadiseSearchEntry){
@@ -802,17 +839,21 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             // Even after palette validation, recheck actual current panel
             // revision and visibility; selecting does not mutate host state.
 #if PARADISE_INLINE_CANVAS
-            if entry.scope=="canvas",area == .workspace,let panel=inlinePanel,hasInlineBoard,entry.actor=="local",entry.revision==panel.hostedSearchRevision(){
-                _=panel.selectHostedSearchEntry(entry.id);return
+            if entry.scope=="canvas",area == .workspace,let panel=inlinePanel,hasInlineBoard,entry.actor=="local",let revision=entry.revision,revision==panel.hostedSearchRevision(){
+                _=panel.selectHostedSearchEntry(entry.id,expectedRevision:revision,expectedTitle:entry.title);return
             }
 #endif
             if entry.scope=="community",area == .community,let panel=inlineCommunity,hasInlineCommunity,let scope=panel.hostedSearchScope(),entry.actor==scope.actor,entry.revision==scope.revision{
-                _=panel.selectHostedSearchEntry(entry.id);return
+                _=panel.selectHostedSearchEntry(entry.id,actor:scope.actor,revision:scope.revision);return
+            }
+            if entry.scope=="agent",area == .agent,let panel=inlineAgent,hasInlineAgent,
+               entry.id=="agent-conversation:current",entry.actor=="local-agent",let revision=entry.revision{
+                _=panel.selectHostedConversation(expectedRevision:revision);return
             }
             return
         }
         guard entry.action == .openRoute,entry.scope==nil,entry.actor==nil,entry.revision==nil,
-              fixedSearchEntries().contains(where:{$0.id==entry.id}) else{return}
+              fixedSearchEntries().contains(entry) else{return}
         switch entry.id{
         case "canvas":_ = showArea(.workspace)
         case "community":_ = showArea(.community)
@@ -918,6 +959,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         let until=Date().addingTimeInterval(3)
         while Date()<until && running.contains(where:{$0.isRunning}){Thread.sleep(forTimeInterval:0.025)}
     }
+    func applicationDidResignActive(_ notification:Notification){
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        pendingSearchOpen=nil;ParadiseSearchPanel.invalidate(in:window)
+#endif
+    }
+    func windowWillMiniaturize(_ notification:Notification){
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        pendingSearchOpen=nil;ParadiseSearchPanel.invalidate(in:window)
+#endif
+    }
     func applicationWillTerminate(_ notification:Notification){shutdown()}
     func windowShouldClose(_ sender:NSWindow)->Bool{shutdown();NSApp.terminate(nil);return false}
 }
@@ -950,7 +1001,12 @@ struct LauncherEntry {
                   l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{exit(41)}
             l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{exit(42)}
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-            guard ParadiseSearchPanel.selfTest() else{exit(57)}
+            guard ParadiseSearchPanel.selfTest(),l.searchButton.keyEquivalent=="k",
+                  l.searchButton.keyEquivalentModifierMask == .command else{exit(57)}
+            l.searchButton.performClick(nil)
+            guard l.window.attachedSheet != nil else{exit(57)}
+            ParadiseSearchPanel.invalidate(in:l.window)
+            guard wait({l.window.attachedSheet==nil}),ParadiseSearchPanel.sheetSelfTest(in:l.window),l.children.isEmpty,l.area == .workspace else{exit(57)}
 #endif
             let originalPage=l.pageHost.arrangedSubviews.first
             l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(51)}

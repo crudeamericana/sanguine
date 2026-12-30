@@ -2,8 +2,16 @@
 // tools, opens network connections, or grants authority. A trusted caller
 // builds a short-lived visible snapshot and dispatches a navigation intent.
 export const SEARCH_LIMITS = Object.freeze({ candidates: 200, displayed: 25, query: 256, title: 256, context: 384, opaque: 160, scopes: 8 });
-export const SEARCH_ACTIONS = Object.freeze(['openRoute', 'openItem', 'previewItem', 'openTool']);
-const kinds = new Set(['route', 'tool', 'widget', 'creation', 'profile', 'post', 'agent', 'conversation']);
+// Only typed navigation intents that the primary shell actually handles.
+export const SEARCH_ACTIONS = Object.freeze(['openRoute', 'openItem']);
+export const SEARCH_ROUTES = Object.freeze(['canvas','community','agent','tools','templates','feed','profile','repositories','rooms','connections','settings']);
+export const SEARCH_SCOPE_KINDS = Object.freeze({
+  canvas: Object.freeze(['widget','tool']),
+  community: Object.freeze(['post','creation','profile']),
+  agent: Object.freeze(['conversation']),
+});
+const routes = new Set(SEARCH_ROUTES);
+const entryKeys = ['id','kind','title','context','action','scope','actor','revision'];
 const opaque = (v) => typeof v === 'string' && v.length > 0 && v.length <= SEARCH_LIMITS.opaque && /^[A-Za-z0-9._:-]+$/.test(v);
 const unacceptable = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const bounded = (v, limit, empty = false) => typeof v === 'string' && (empty || v.trim().length > 0) && Buffer.byteLength(v) <= limit && !unacceptable.test(v);
@@ -25,23 +33,25 @@ const subsequence = (q,t) => {
 };
 
 function safeEntry(value, scopes) {
-  if (!keys(value, ['id','kind','title','context','action','scope','actor','revision'], ['id','kind','title','action'])) return null;
+  if (!keys(value, entryKeys, ['id','kind','title','action'])) return null;
   const {id, kind, title, action} = value;
   const context = value.context === undefined ? '' : value.context;
-  if (!opaque(id) || !kinds.has(kind) || !bounded(title, SEARCH_LIMITS.title) ||
+  if (!opaque(id) || !bounded(title, SEARCH_LIMITS.title) ||
       !bounded(context, SEARCH_LIMITS.context, true) || !SEARCH_ACTIONS.includes(action)) return null;
   const scope = value.scope ?? null, actor = value.actor ?? null, revision = value.revision ?? null;
   const isStatic = scope === null && actor === null && revision === null;
   if (isStatic) {
     // A static route/tool is an inert shell navigation choice, never execution.
-    if (action !== 'openRoute' || !['route','tool'].includes(kind)) return null;
+    if (action !== 'openRoute' || kind !== 'route' || !routes.has(id)) return null;
   } else {
     if (!opaque(scope) || !opaque(actor) || !opaque(revision) ||
         !Object.hasOwn(scopes, scope) || scopes[scope].actor !== actor ||
         scopes[scope].revision !== revision) return null;
     // Scoped content can only be selected for inspection/opening. Never a
     // generic route payload, mutation, or command inferred from user text.
-    if (action === 'openRoute') return null;
+    if (action !== 'openItem' || routes.has(id) ||
+        !Object.hasOwn(SEARCH_SCOPE_KINDS,scope) ||
+        !SEARCH_SCOPE_KINDS[scope].includes(kind)) return null;
   }
   return {id, kind, title, context, action, scope, actor, revision};
 }
@@ -58,17 +68,19 @@ function safeSnapshot(snapshot) {
   for (const name of scopeNames) {
     const pair = rawScopes[name];
     // Reject unsafe scope entries independently. They cannot authorize rows.
-    if (opaque(name) && keys(pair,['actor','revision']) && opaque(pair.actor) && opaque(pair.revision))
+    if (Object.hasOwn(SEARCH_SCOPE_KINDS,name) && keys(pair,['actor','revision']) && opaque(pair.actor) && opaque(pair.revision))
       scopes[name] = pair;
   }
   const valid = new Map(), duplicates = new Set();
   for (const raw of snapshot.entries) {
-    const row = safeEntry(raw, scopes);
-    if (!row) continue;
-    if (valid.has(row.id)) duplicates.add(row.id);
-    else valid.set(row.id, row);
+    // Reserve an ID before authority filtering: a malformed or stale duplicate
+    // must not silently disambiguate an otherwise valid result.
+    if (raw && typeof raw === 'object' && Object.hasOwn(raw,'id') && opaque(raw.id)) {
+      if (valid.has(raw.id)) duplicates.add(raw.id);
+      else valid.set(raw.id,safeEntry(raw,scopes));
+    }
   }
-  return [...valid.values()].filter(row => !duplicates.has(row.id));
+  return [...valid.values()].filter(row => row && !duplicates.has(row.id));
 }
 
 function score(row, q) {
@@ -98,8 +110,8 @@ export function rankParadiseSearch(snapshot, query = '') {
 /** Only returns the exact still-present result. The host must still authorize
  * the selected navigation/preview intent at its existing action boundary. */
 export function resolveParadiseSearchSelection(previous, currentSnapshot, query = '') {
-  if (!previous) return null;
+  if (!keys(previous,entryKeys) || !opaque(previous.id)) return null;
   const current = rankParadiseSearch(currentSnapshot, query).find(row => row.id === previous.id);
   if (!current) return null;
-  return Object.keys(current).every(k=> current[k] === previous[k]) ? current : null;
+  return entryKeys.every(k=> current[k] === previous[k]) ? current : null;
 }
