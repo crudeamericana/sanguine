@@ -161,3 +161,75 @@ test "spatial map scales normalized coordinates to bounded drawable extent" {
     assert sanguine_desktop.board_map_scale(500) > 119.9
     assert sanguine_desktop.board_map_scale(500) < 120.1
 }
+
+// These fixtures run in the pinned Blood VM during the native gate. They
+// test accepted changes/no-op refreshes without making an OS-window claim.
+test "board content revision advances only on accepted changed snapshots" {
+    let s = sanguine_desktop.Workspace {}
+    sanguine_desktop.clear_board_projection(mut s)
+    assert s.scene_revision == 0
+    let b = std.bytes.Bytes.new()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, "11111111111111111111111111111111", "compact", "A")
+    let first = b.to_str()?
+    assert sanguine_desktop.apply_board_projection(mut s, first)
+    assert s.scene_revision == 1
+    assert sanguine_desktop.apply_board_projection(mut s, first)
+    assert s.scene_revision == 1
+    assert !sanguine_desktop.apply_board_projection(mut s, "paradise-canvas-board-v3\n")
+    assert !sanguine_desktop.apply_board_projection(mut s, "truncated")
+    assert s.scene_revision == 1 && s.board.len() == 1
+    assert sanguine_desktop.apply_board_projection(mut s, "paradise-canvas-board-v2\n")
+    assert s.scene_revision == 2 && s.board_active && s.board.len() == 0
+    sanguine_desktop.clear_board_projection(mut s)
+    assert s.scene_revision == 3 && !s.board_active
+    sanguine_desktop.clear_board_projection(mut s)
+    assert s.scene_revision == 3
+}
+
+test "literal projection rejects host forbidden Unicode controls and whitespace" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(194u8)
+    b.push_byte(160u8)
+    let space = b.to_str()?
+    assert !sanguine_desktop.projection_text_ok(space, 1024)
+    b.clear()
+    b.push_str("A")
+    b.push_byte(194u8)
+    b.push_byte(133u8)
+    let c1 = b.to_str()?
+    assert !sanguine_desktop.projection_text_ok(c1, 1024)
+    b.clear()
+    b.push_str("A")
+    b.push_byte(226u8)
+    b.push_byte(128u8)
+    b.push_byte(174u8)
+    let bidi = b.to_str()?
+    assert !sanguine_desktop.projection_text_ok(bidi, 1024)
+    b.clear()
+    b.push_str("paradise-canvas-board-v2\n")
+    board_record(mut b, "11111111111111111111111111111111", "compact", bidi)
+    assert sanguine_desktop.decode_board(b.view_of()) is .None
+    assert sanguine_desktop.projection_text_ok("café\nnotes", 1024)
+}
+
+test "unchanged and invalid refresh preserves content revision and held preference" {
+    provide { std.sys.MemFs } {
+        let s = sanguine_desktop.start_workspace(.None)
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.scene_revision == 0 && s.layout_held && !s.layout_dirty
+        std.sys.write_text("selected-widget.txt", "New literal")?
+        std.sys.write_text("selected-theme.txt", "sanguine-theme-v1:light\n")?
+        sanguine_desktop.refresh_workspace(mut s)
+        let revision = s.scene_revision
+        assert revision == 2 && s.has_widget && s.widget_text == "New literal" && s.appearance == .Light
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.scene_revision == revision
+        std.sys.write_text("selected-widget.txt", "")?
+        std.sys.write_text("selected-theme.txt", "bad")?
+        std.sys.write_text("canvas-board.txt", "paradise-canvas-board-v3\n")?
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.scene_revision == revision && s.widget_text == "New literal" && s.appearance == .Light
+        assert s.layout_held && !s.layout_dirty && !s.board_active
+    }
+}

@@ -5,9 +5,11 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/standalone-elevation-complete).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step2).
 
 ## Canvas · Community · Agent
+
+**Unified Step 2 candidate:** [Native Canvas implementation and verification](docs/paradise-unified-step2.md) — same-window AppKit Canvas source, view-only camera and direct manipulation, reviewed typed batches and private agent proposals, bounded durable undo/recovery and memoized Blood rendering. Complete native compilation, actual gestures/visual acceptance and private installer remain held. No new dependencies; Blood 0.0.23.
 
 **Unified Step 1 candidate:** [implementation and verification](docs/paradise-unified-step1.md) — persistent route shell, deterministic shared Sanguine palette, contextual Community/Agent/Tools. **342/342 portable checks passed** on one free standard Ubuntu runner against the exact source, including the real Unix ACP socket fixture ([verified run](https://github.com/crudeamericana/sanguine/actions/runs/52599252597)). Five independent protocol checks passed. Native compilation and actual same-window renderer integration are explicitly held.
 
@@ -64,7 +66,7 @@ Earlier proofs include [real two-peer Freenet](https://github.com/crudeamericana
 In an isolated development environment with Node 24:
 
 ```sh
-git clone --branch standalone-elevation-complete --single-branch https://github.com/crudeamericana/sanguine.git
+git clone --branch paradise-unified-step2 --single-branch https://github.com/crudeamericana/sanguine.git
 cd sanguine
 # Read AGENTS.md first.
 node tools/blood/verify-manual.mjs

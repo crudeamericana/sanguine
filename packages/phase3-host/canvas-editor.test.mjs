@@ -94,3 +94,17 @@ test("native workspace frame limit closes oversized input before newline",async 
 test("replaced workspace lease refuses mutation and does not remove the replacement",async t=>{
  const f=await fixture(t),{rename}=await import("node:fs/promises");const lock=join(f.root,"host.lock"),saved=join(f.root,"original-lock");await rename(lock,saved);await mkdir(lock,{mode:0o700});await assert.rejects(draft(f.h,"1.0.0","new"),/lease changed/);await assert.rejects(f.h.close(),/lease changed/);assert.equal((await stat(lock)).isDirectory(),true);
 });
+
+test("native board preserves original reviewed literal without migrating it into spatial objects",async t=>{
+ const f=await fixture(t),original=join(f.workspace,"approved-widget.txt"),selected=join(f.workspace,"selected-widget.txt"),board=join(f.workspace,"canvas-board.txt");
+ await writeFile(original,"Bundled reviewed sample",{mode:0o600});
+ let v=await call(f.h,"canvas-board-status");assert.equal(v.boardActive,false);assert.equal(v.boardLegacyText,"Bundled reviewed sample");assert.deepEqual(v.boardItems,[]);await assert.rejects(readFile(board),{code:"ENOENT"});
+ const r=await draft(f.h,"1.0.0","private selected");
+ assert.equal((await accept(f.h,"canvas-promote",r)).placement,"placed");
+ v=await call(f.h,"canvas-board-status");assert.equal(v.boardLegacyText,"Demo\nprivate selected");
+ v=await accept(f.h,"canvas-board-apply",await call(f.h,"canvas-board-review",{action:"add",appId:"canvas-demo"}));
+ assert.equal(v.boardActive,true);assert.equal(v.boardLegacyText,undefined);assert.equal(v.boardItems.length,1);
+ v=await accept(f.h,"canvas-board-apply",await call(f.h,"canvas-board-review",{action:"legacy"}));assert.equal(v.boardActive,false);assert.equal(v.boardLegacyText,"Demo\nprivate selected");
+ await writeFile(selected,"\u202einvalid literal",{mode:0o600});v=await call(f.h,"canvas-board-status");assert.equal(v.boardLegacyHeld,true);assert.equal(v.boardLegacyText,undefined);
+ await rm(selected);await symlink(original,selected);v=await call(f.h,"canvas-board-status");assert.equal(v.boardLegacyHeld,true);assert.equal(v.boardLegacyText,undefined);
+});

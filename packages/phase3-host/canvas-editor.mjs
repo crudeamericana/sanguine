@@ -87,7 +87,22 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const result=review("promote",data,"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
  }
  async function perform(m){
-  if(m.kind.startsWith("canvas-board-")){pending=null;candidate=null;const {approved,...request}=m;return board.perform(request)}
+  if(m.kind.startsWith("canvas-board-")){
+   pending=null;candidate=null;const {approved,...request}=m;const r=await board.perform(request);
+   // The spatial board and original selected literal are different reviewed
+   // display modes. Show the original inert literal when no board is active;
+   // never migrate or place it as a new spatial object just by opening Canvas.
+   if(r.boardActive===false&&workspace){
+    try{
+     const selected=await privateRead(projection,1024,true),legacy=selected??await privateRead(join(workspace,"approved-widget.txt"),1024,true);
+     if(legacy!==null){
+      check(legacy.trim()&&!/[\u0000-\u0008\u000b-\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(legacy),"invalid original display literal");
+      return {...r,boardLegacyText:legacy};
+     }
+    }catch{return {...r,boardLegacyHeld:true}}
+   }
+   return r
+  }
   board.cancel();
   switch(m.kind){
    case "canvas-status":{const {c,j}=await prior();return reply("Canvas: "+(c.text===null?"default":"selected")+"; "+(j?"previous view available":"no previous view available")+".",{currentDigest:c.digest,previousAvailable:!!j})}

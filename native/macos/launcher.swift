@@ -91,6 +91,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let routeScroll=NSScrollView()
     private var routeOffsets:[LauncherArea:CGFloat]=[:]
     var pages:[LauncherArea:NSView]=[:]
+#if PARADISE_INLINE_CANVAS
+    // The shell owns presentation only. ToolBridge still supervises the same
+    // separate, bounded, private workspace host (never an in-process authority).
+    private var canvasHome:NSView?
+    private var inlinePanel:ToolPanel?
+    private var inlineSurface:NSView?
+    private let canvasBack=NSButton(title:"Canvas home",target:nil,action:nil)
+    private let bloodPreview=NSButton(title:"Open Blood view",target:nil,action:nil)
+    var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.contentSurface.window===window}
+    var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
+#endif
     var settingsPage:NSView?,developerPage:NSView?
     var pageWidths:[ObjectIdentifier:NSLayoutConstraint]=[:]
     var area:LauncherArea = .workspace
@@ -157,12 +168,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // route. Opening the isolated editor below remains the same trusted
         // handoff and independently reviewed draft; it is not publication.
         showArea(.workspace)
+#if PARADISE_INLINE_CANVAS
+        openTools("remix")
+        return
+#else
         if let existing=children["workspace tools"],existing.isRunning{
             _=NSRunningApplication(processIdentifier:existing.processIdentifier)?.activate(options:[.activateIgnoringOtherApps])
             if let pipe=toolsRoute,!boundedWrite(Data("remix\n".utf8),to:pipe){try? pipe.fileHandleForWriting.close();toolsRoute=nil}
             status.stringValue="Canvas editor open. Review your private draft.";return
         }
         openTools("remix")
+#endif
     }
     init(root:URL,resources:URL)throws{
         self.root=root;self.resources=resources
@@ -233,8 +249,13 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             }
             return v
         }
+#if PARADISE_INLINE_CANVAS
+        let canvasDetail="Create, arrange and review your tools right here. Separate Blood view is optional."
+#else
+        let canvasDetail="Pick up where you left off. Your Canvas opens in its own window."
+#endif
         pages[.workspace]=page("Canvas","Make this space your own. Your work stays private until you share it.",
-            primary:(startCanvas,"Pick up where you left off. Your Canvas opens in its own window."),
+            primary:(startCanvas,canvasDetail),
             secondary:[(startTemplate,"Start with an editable layout."),(phase3,"Make, arrange and manage your tools."),(browser,"Open the browser tools."),(media,"Work with your local media."),(terminal,"Open Terminal when you need it.")])
         pages[.community]=page("Community","See what people are making. Join in whenever you're ready.",
             primary:(socialLocal,"Explore your local feed, people and shared creations."),
@@ -272,7 +293,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             status.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),status.bottomAnchor.constraint(equalTo:shell.bottomAnchor,constant:-ParadiseTheme.spaceSM),
             rail.bottomAnchor.constraint(lessThanOrEqualTo:footer.topAnchor,constant:-ParadiseTheme.spaceSM)
         ])
-        window.contentView=shell;window.minSize=NSSize(width:760,height:520);window.center()
+        window.contentView=shell
+#if PARADISE_INLINE_CANVAS
+        canvasHome=pages[.workspace]
+        canvasBack.target=self;canvasBack.action=#selector(showCanvasHome)
+        bloodPreview.target=self;bloodPreview.action=#selector(openBloodWorkspace)
+        window.minSize=NSSize(width:1000,height:640)
+#else
+        window.minSize=NSSize(width:760,height:520)
+#endif
+        window.center()
         renderNavigation()
         window.initialFirstResponder=workspaceNav
         window.recalculateKeyViewLoop()
@@ -295,6 +325,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     @objc func selectArea(_ sender:NSButton){
         guard [workspaceNav,communityNav,agentNav].contains(where:{$0===sender}),let next=LauncherArea(rawValue:sender.tag) else{return}
+#if PARADISE_INLINE_CANVAS
+        if area == .workspace && next != .workspace && inlinePanel?.busy==true {
+            renderNavigation();status.stringValue="Finish the current Canvas action first.";return
+        }
+#endif
         showArea(next)
         // If full keyboard access permits this button to take focus, restore
         // it to the still-mounted navigation rather than a detached page.
@@ -428,7 +463,21 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
         catch{status.stringValue="Couldn't open "+label+". Try opening it again."}
     }
+#if PARADISE_INLINE_CANVAS
+    @objc func openWorkspace(){openTools("canvas")}
+    @objc func openBloodWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
+    private func scrollCanvasToTop(){
+        routeScroll.layoutSubtreeIfNeeded()
+        routeScroll.contentView.scroll(to:.zero)
+        routeScroll.reflectScrolledClipView(routeScroll.contentView)
+    }
+    @objc func showCanvasHome(){
+        guard !shuttingDown,let home=canvasHome,inlinePanel?.busy != true else{return}
+        pages[.workspace]=home;showArea(.workspace);scrollCanvasToTop()
+    }
+#else
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
+#endif
     @objc func openTerminal(){
         // Only the human-operated local terminal, fixed packaged executable.
         let fm=FileManager.default
@@ -476,8 +525,38 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     @objc func openMedia(){openTools("media")}
     func openTools(_ route:String){
         let d=root.appendingPathComponent("phase3-tools")
+#if PARADISE_INLINE_CANVAS
+        guard !shuttingDown,let selected=WorkspaceRoute(rawValue:route) else{return}
+        do{
+            try privateDir(d)
+            // Exactly the same fixed packaged bridge and private roots as the
+            // previously supervised Tools window. No arbitrary route payload.
+            let panel:ToolPanel
+            if let existing=inlinePanel{
+                guard existing.bridge.child.isRunning,!existing.closing else{status.stringValue="Canvas connection closed. Reopen Paradise to recover.";return}
+                guard existing.selectRoute(selected) else{status.stringValue="Finish the current Canvas action first.";return}
+                panel=existing
+            }else{
+                let bridge=try ToolBridge(node:bin("node").path,script:resource("packages/phase3-host/native-bridge.mjs"),root:d.path,appStore:root.appendingPathComponent("app-store").path,workspace:root.appendingPathComponent("workspace").path)
+                panel=ToolPanel(bridge:bridge,root:d,route:selected,hostedIn:window)
+                let bar=NSStackView(views:[canvasBack,bloodPreview]);bar.orientation = .horizontal;bar.spacing=ParadiseTheme.spaceSM
+                let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
+                panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
+                panel.contentSurface.heightAnchor.constraint(greaterThanOrEqualToConstant:680).isActive=true
+                inlinePanel=panel;inlineSurface=surface
+            }
+            guard let surface=inlineSurface else{throw NSError(domain:"Paradise",code:1)}
+            let changed=pages[.workspace] !== surface
+            pages[.workspace]=surface;showArea(.workspace)
+            if changed{scrollCanvasToTop()}
+            if selected == .remix{panel.receiveRemixRoute()}
+            else{panel.startRoute(selected)}
+            status.stringValue="Canvas · local workspace"
+        }catch{status.stringValue="Canvas unavailable. Try opening it again."}
+#else
         do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path,route],cwd:root)}
         catch{status.stringValue="Workspace tools unavailable"}
+#endif
     }
     @objc func openSocialLocal(){openSocial("feed")}
     @objc func openRepos(){openSocial("repositories")}
@@ -548,7 +627,20 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     func shutdown(){
         guard !shuttingDown else{return};shuttingDown=true
         stopSocialRelay();try? agentAppearance?.fileHandleForWriting.close();agentAppearance=nil;try? toolsRoute?.fileHandleForWriting.close();toolsRoute=nil
-        let running=Array(children.values)+(operation.map{[$0]} ?? [])
+        var running=Array(children.values)+(operation.map{[$0]} ?? [])
+#if PARADISE_INLINE_CANVAS
+        // Close the host input first, allowing the existing workspace lease to
+        // end normally. Bound shutdown; never launch a replacement host while
+        // the previous process is still running.
+        if let panel=inlinePanel {
+            panel.closeResources()
+            let host=panel.bridge.child,deadline=Date().addingTimeInterval(3)
+            while host.isRunning && Date()<deadline{Thread.sleep(forTimeInterval:0.025)}
+            // Include any still running inline host in the same bounded
+            // process termination/reap lane as supervised child windows.
+            running.append(host)
+        }
+#endif
         for p in running where p.isRunning{p.terminate()}
         // Terminal performs bounded child-group shutdown on SIGTERM. Give it
         // that window; no new helper can open from an asynchronous callback.
@@ -606,7 +698,14 @@ struct LauncherEntry {
             guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
                   l.pageWidths.count==1,l.area == .workspace,l.window.contentView===shell else{exit(44)}
             guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
-            l.startCanvas.performClick(nil);guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
+            l.startCanvas.performClick(nil)
+#if PARADISE_INLINE_CANVAS
+            guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{exit(53)}
+            l.communityNav.performClick(nil);guard l.area == .community,l.window.contentView===shell else{exit(54)}
+            l.workspaceNav.performClick(nil);guard wait({l.hasInlineBoard}),l.window.contentView===shell else{exit(55)}
+            l.openBloodWorkspace()
+#endif
+            guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
             guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
             l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
             guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{exit(38)}
@@ -626,7 +725,20 @@ struct LauncherEntry {
             do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
             guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
             l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{exit(49)}
+#if PARADISE_INLINE_CANVAS
+            guard l.inlineHostStopped else{exit(56)}
+#endif
             print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
-        }else{app.run()}
+#if PARADISE_INLINE_CANVAS
+            print("PASS: primary same-process AppKit Canvas surface stayed attached to the primary shell and received a board snapshot through the separate native host.")
+#endif
+        }else{
+#if PARADISE_INLINE_CANVAS
+            // Starting the local Canvas is account-free and does not connect a
+            // provider, network, terminal or external agent.
+            l.openWorkspace()
+#endif
+            app.run()
+        }
     }
 }

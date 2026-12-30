@@ -65,3 +65,24 @@ test('cards use semantic dynamic theme and native accessible controls',()=>{
  assert.match(launcher,/button\.heightAnchor\.constraint\(greaterThanOrEqualToConstant:ParadiseTheme\.minControl\)/);
  assert.doesNotMatch(section('private final class ParadiseCard','final class Launcher:'),/\b(?:Process|JSONSerialization|FileHandle|URLSession|child)\s*\(/);
 });
+
+test('packaged Step 2 mounts only the same-process AppKit Canvas presentation in the shell',()=>{
+ const tools=readFileSync(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8');
+ const build=readFileSync(new URL('../../native/macos/prove-beta.sh',import.meta.url),'utf8');
+ const check=readFileSync(new URL('../../native/macos/check-swift.sh',import.meta.url),'utf8');
+ const compile=build.split('\n').find(line=>line.startsWith('swiftc ')&&line.includes('Contents/MacOS/Paradise'));
+ assert.ok(compile.includes('-D PARADISE_INLINE_CANVAS')&&compile.includes('phase3-tools.swift')&&compile.includes('launcher.swift'));
+ assert.match(check,/check launcher\.swift -D PARADISE_INLINE_CANVAS[^\n]*phase3-tools\.swift/);
+ assert.match(tools,/#if !PARADISE_INLINE_CANVAS[^]*?@main struct ToolPanelEntry/);
+ assert.match(tools,/if !hosted\{window\.contentView=contentSurface;window\.center\(\)\}/);
+ const hosted=section('func openTools(_ route:String)','func openSocialLocal()');
+ assert.match(hosted,/ToolBridge\(node:bin\("node"\)\.path,script:resource\("packages\/phase3-host\/native-bridge\.mjs"\)/);
+ assert.match(hosted,/ToolPanel\(bridge:bridge,root:d,route:selected,hostedIn:window\)/);
+ assert.match(hosted,/NSStackView\(views:\[bar,panel\.contentSurface\]\)/);
+ assert.match(hosted,/pages\[\.workspace\]=surface;showArea\(\.workspace\)/);
+ assert.match(launcher,/func openBloodWorkspace\(\)\{child\("workspace",bin\("blood-canvas"\)/);
+ assert.match(launcher,/l\.hasInlineBoard\}\),l\.window\.contentView===shell,l\.children\["workspace tools"\]==nil/);
+ assert.match(launcher,/l\.inlineHostStopped else\{exit\(56\)\}/);
+ assert.match(tools,/func closeResources\(\)[^]*?bridge\.close\(\)/);
+ assert.match(tools,/func windowWillClose\(_ n:Notification\)\{closeResources\(\);if !hosted\{NSApp\.terminate\(nil\)\}\}/);
+});

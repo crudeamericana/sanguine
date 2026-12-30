@@ -1,15 +1,26 @@
 // Optional external-agent stdio MCP entrypoint. User configures their own agent to launch it.
 // No socket, credentials, local files, shell, installation, publication, or implicit grants.
 import {listTemplates,createTemplatePackage} from '../app-framework/design.mjs';
-import {inspectPackage} from '../app-framework/protocol.mjs';
+import {canonical,inspectPackage} from '../app-framework/protocol.mjs';
+import {inspectBoardProposal} from '../app-framework/board-actions.mjs';
 import {pathToFileURL} from 'node:url';
 const MODERN='2026-07-28',LEGACY='2025-11-25',MAX=12000;
 const text=v=>({content:[{type:'text',text:JSON.stringify(v)}]});
 const plain=o=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
 const exact=(o,keys)=>plain(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+const idSchema={type:'string',pattern:'^[a-f0-9]{32}$'};
+const rectSchema={type:'object',properties:{x:{type:'integer',minimum:0,maximum:900},y:{type:'integer',minimum:0,maximum:900},w:{type:'integer',minimum:100,maximum:1000},h:{type:'integer',minimum:100,maximum:1000}},required:['x','y','w','h'],additionalProperties:false};
+const actionSchema=(name,properties,required)=>({type:'object',properties:{action:{const:name},...properties},required:['action',...required],additionalProperties:false});
+const boardActionSchema={oneOf:[
+ actionSchema('add',{appId:{type:'string'},rect:rectSchema},['appId']),
+ actionSchema('geometry',{id:idSchema,rect:rectSchema},['id','rect']),
+ actionSchema('move',{id:idSchema,index:{type:'integer',minimum:0,maximum:3}},['id','index']),
+ ...['up','down','resize','remove'].map(name=>actionSchema(name,{id:idSchema},['id']))
+]};
 const tools=[
  {name:'paradise.templates',description:'List original local data-only dashboard templates. No user data or network access.',inputSchema:{type:'object',properties:{},additionalProperties:false}},
- {name:'paradise.template_draft',description:'Create exact preview bytes for an owner-reviewed private literal dashboard. Does not install, execute, sign or publish.',inputSchema:{type:'object',properties:{templateId:{type:'string'},id:{type:'string'},title:{type:'string'},values:{type:'object',additionalProperties:{type:'string'}}},required:['templateId','id','title','values'],additionalProperties:false}}
+ {name:'paradise.template_draft',description:'Create exact preview bytes for an owner-reviewed private literal dashboard. Does not install, execute, sign or publish.',inputSchema:{type:'object',properties:{templateId:{type:'string'},id:{type:'string'},title:{type:'string'},values:{type:'object',additionalProperties:{type:'string'}}},required:['templateId','id','title','values'],additionalProperties:false}},
+ {name:'paradise.board_proposal',description:'Produce a private literal board change proposal from an owner-shared Canvas snapshot revision and bounded typed actions. Save the returned JSON text unchanged as a local file for the owner to select and review in Canvas. No workspace read, installation, execution, permission grant, or write occurs.',inputSchema:{type:'object',properties:{expectedRevision:{type:'string',pattern:'^[a-f0-9]{64}$'},actions:{type:'array',minItems:1,maxItems:16,items:boardActionSchema}},required:['expectedRevision','actions'],additionalProperties:false}}
 ];
 export function createDraftMcp(){
  let legacy=false,initialized=false;
@@ -31,6 +42,10 @@ export function createDraftMcp(){
    if(p.name==='paradise.template_draft'&&exact(args,['templateId','id','title','values'])){
     const pkg=inspectPackage(createTemplatePackage(args.templateId,{id:args.id,title:args.title,version:'1.0.0',license:'UNLICENSED',values:args.values}));
     return result(text({manifest:pkg.manifest,digest:pkg.digest,preview:pkg.widget.blocks,resources:[],bytes:pkg.bytes,installed:false,published:false}));
+   }
+   if(p.name==='paradise.board_proposal'&&exact(args,['expectedRevision','actions'])){
+    const proposal=inspectBoardProposal({format:'paradise.canvas-board-proposal.v1',expectedRevision:args.expectedRevision,actions:args.actions});
+    return result({content:[{type:'text',text:canonical(proposal)+'\n'}]});
    }
    return fail(id,-32602,'Unsupported draft tool or arguments');
   }catch{return fail(id,-32602,'Draft rejected')}

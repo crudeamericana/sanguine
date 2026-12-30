@@ -1,6 +1,6 @@
 // Fixed child of the trusted native panel; no dynamic provider or browser runtime discovery.
 import {createReadStream} from "node:fs";
-const LIMIT=12000;
+const LIMIT=12000, RESPONSE_LIMIT=50000, REVIEW_LIMIT=40000;
 async function* boundedLines(input){let parts=[],size=0;for await(const chunk of input){const b=Buffer.from(chunk);let start=0;for(let i=0;i<b.length;i++){if(b[i]!==10)continue;const part=b.subarray(start,i);if(size+part.length>LIMIT)return;parts.push(part);let line=Buffer.concat(parts,size+part.length);if(line.at(-1)===13)line=line.subarray(0,-1);yield new TextDecoder("utf-8",{fatal:true}).decode(line);parts=[];size=0;start=i+1}const rest=b.subarray(start);if(size+rest.length>LIMIT)return;if(rest.length){parts.push(rest);size+=rest.length}}}
 async function fileDigest(p,max){const hash=createHash("sha256");let n=0;for await(const chunk of createReadStream(p,{flags:"r",highWaterMark:64*1024})){n+=chunk.length;if(n>max)throw Error("runtime byte bound");hash.update(chunk)}return hash.digest("hex")}
 import {fileURLToPath} from "node:url";import {dirname,resolve,join} from "node:path";import {lstat,realpath,readFile,mkdir} from "node:fs/promises";import {createHash} from "node:crypto";
@@ -25,7 +25,16 @@ async function packagedRoomRuntime(){
 const host=await createWorkspaceHost(root,{appStoreRoot,workspaceRoot,roomRuntime:await packagedRoomRuntime()});
 try{
  for await(const line of boundedLines(process.stdin)){
-  try{const r=await host.perform(JSON.parse(line));console.log(JSON.stringify({...r,text:r.text.slice(0,12000)}))}
+  try{
+   const r=await host.perform(JSON.parse(line));
+   // A confirmation token must never accompany truncated review text. Match
+   // the native confirmation pane's bound and the complete IPC frame bound.
+   const reviewing=r.reviewTicket!==undefined||r.reviewDigest!==undefined||r.approvalNonce!==undefined;
+   const text=reviewing?r.text:r.text.slice(0,12000);
+   const wire=JSON.stringify({...r,text});
+   if((reviewing&&Buffer.byteLength(text)>REVIEW_LIMIT)||Buffer.byteLength(wire)+1>RESPONSE_LIMIT)throw Error("Complete workspace response exceeds native review bound; no approval offered. Narrow the request.");
+   console.log(wire)
+  }
   catch(e){console.log(JSON.stringify({ok:false,text:String(e.message).slice(0,500),count:0}))}
  }
 }finally{await host.close()}

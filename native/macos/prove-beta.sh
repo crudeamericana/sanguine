@@ -51,7 +51,7 @@ MOUNT="$TMP/mount";mkdir "$MOUNT"
 trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -D PARADISE_INLINE_CANVAS -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
 swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"

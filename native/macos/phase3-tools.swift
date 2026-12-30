@@ -5,7 +5,7 @@ import WebKit
 import Foundation
 import Darwin
 
-func canonicalPath(_ path:String)->String? {
+private func canonicalPath(_ path:String)->String? {
     guard let p=realpath(path,nil) else{return nil};defer{free(p)};return String(cString:p)
 }
 
@@ -25,88 +25,229 @@ struct BoardRect:Decodable,Equatable {
         return BoardRect(x:max(0,min(1000-w,x+dx)),y:max(0,min(1000-h,y+dy)),w:w,h:h)
     }
 }
-struct BoardItem:Decodable { let id:String;let digest:String;let size:String;let title:String;let text:String;let rect:BoardRect? }
+struct BoardItem:Decodable,Equatable { let id:String;let digest:String;let size:String;let title:String;let text:String;let rect:BoardRect? }
+struct BoardHistoryItem:Decodable {let entryId:String;let actor:String;let kind:String;let undoOf:String?;let undone:Bool?}
+
+// The camera is view-only. Coordinates in board files remain integer 0...1000;
+// normalized offsets keep pan stable when a window changes size. Neither camera
+// nor pointer motion is a host mutation or a private persisted recording.
+struct BoardCamera:Equatable {
+    private(set) var zoom:CGFloat=1
+    private(set) var offset=NSPoint.zero
+    private static func finite(_ p:NSPoint)->Bool{p.x.isFinite && p.y.isFinite}
+    private static func usable(_ v:NSRect)->Bool{v.width.isFinite && v.height.isFinite && v.width>0 && v.height>0 && finite(v.origin)}
+    private mutating func clampOffset(){
+        offset.x=max(1-zoom,min(0,offset.x));offset.y=max(1-zoom,min(0,offset.y))
+    }
+    func screen(_ world:NSPoint,in viewport:NSRect)->NSPoint?{
+        guard Self.usable(viewport),Self.finite(world) else{return nil}
+        let p=NSPoint(x:viewport.minX+(world.x/1000*zoom+offset.x)*viewport.width,y:viewport.minY+(world.y/1000*zoom+offset.y)*viewport.height)
+        return Self.finite(p) ? p : nil
+    }
+    func world(_ screen:NSPoint,in viewport:NSRect)->NSPoint?{
+        guard Self.usable(viewport),Self.finite(screen) else{return nil}
+        let p=NSPoint(x:((screen.x-viewport.minX)/viewport.width-offset.x)/zoom*1000,y:((screen.y-viewport.minY)/viewport.height-offset.y)/zoom*1000)
+        return Self.finite(p) ? p : nil
+    }
+    func frame(_ rect:BoardRect,in viewport:NSRect)->NSRect{
+        guard rect.valid,let origin=screen(NSPoint(x:CGFloat(rect.x),y:CGFloat(rect.y)),in:viewport),let end=screen(NSPoint(x:CGFloat(rect.x+rect.w),y:CGFloat(rect.y+rect.h)),in:viewport) else{return .zero}
+        return NSRect(origin:origin,size:NSSize(width:end.x-origin.x,height:end.y-origin.y))
+    }
+    mutating func scale(by factor:CGFloat,at point:NSPoint,in viewport:NSRect){
+        guard factor.isFinite,factor>0,viewport.contains(point),let anchor=world(point,in:viewport) else{return}
+        let next=max(1,min(4,zoom*factor));guard next != zoom else{return}
+        offset=NSPoint(x:(point.x-viewport.minX)/viewport.width-anchor.x/1000*next,y:(point.y-viewport.minY)/viewport.height-anchor.y/1000*next)
+        zoom=next;clampOffset()
+    }
+    mutating func pan(by delta:NSPoint,in viewport:NSRect){
+        guard Self.usable(viewport),Self.finite(delta) else{return}
+        offset.x+=delta.x/viewport.width;offset.y+=delta.y/viewport.height;clampOffset()
+    }
+}
 
 // Geometry previews are disposable, not authoritative. Only releasing a move
 // or resize emits one intent carrying the revision observed at gesture start.
 final class SpatialBoardView:NSView {
     private var items:[BoardItem]=[]
     private var revision:String?
+    private var boardActive=false
+    private var legacyText:String?
+    private var legacyHeld=false
+    private var camera=BoardCamera()
     private var drag:(id:String,origin:NSPoint,base:BoardRect,preview:BoardRect,resize:Bool,revision:String)?
-    var selected:String?
-    var enabled=true {didSet{if !enabled{drag=nil};needsDisplay=true}}
+    private var panGesture:(origin:NSPoint,base:BoardCamera)?
+    private var spaceHeld=false
+    var selected:String? {didSet{if oldValue != selected{updateAccessibility();needsDisplay=true}}}
+    var enabled=true {didSet{if oldValue != enabled{if !enabled{cancelGesture()};needsDisplay=true}}}
+    var snapping=false {didSet{if oldValue != snapping{cancelGesture();needsDisplay=true}}}
     var onSelect:((String)->Void)?
     var onGeometry:((String,BoardRect,String)->Void)?
+    var onCamera:((CGFloat)->Void)?
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{true}
-    override init(frame:NSRect){super.init(frame:frame);setAccessibilityElement(true);setAccessibilityLabel("Canvas spatial arrangement. Select a tool, then use arrow keys to move or Shift and arrows to resize.")}
+    override init(frame:NSRect){super.init(frame:frame);setAccessibilityElement(true);updateAccessibility()}
     required init?(coder:NSCoder){return nil}
-    func update(_ rows:[BoardItem],revision:String?){
-        drag=nil;items=rows.filter{$0.rect?.valid==true};self.revision=revision
+    func update(_ rows:[BoardItem],revision:String?,active:Bool=true,legacyText:String?=nil,legacyHeld:Bool=false){
+        let validRows=rows.filter{$0.rect?.valid==true}
+        let text=(!active && !legacyHeld && (legacyText?.utf8.count ?? 0)<=1024) ? legacyText:nil
+        let held = !active && (legacyHeld || (legacyText?.utf8.count ?? 0)>1024)
+        guard validRows != items || self.revision != revision || active != boardActive || text != self.legacyText || held != self.legacyHeld else{return}
+        cancelGesture();items=validRows;self.revision=revision
+        if boardActive != active{showCamera(BoardCamera())}
+        boardActive=active;self.legacyText=text;self.legacyHeld=held
         if !items.contains(where:{$0.id==selected}){selected=items.last?.id}
-        needsDisplay=true
+        updateAccessibility();needsDisplay=true
+    }
+    @discardableResult private func cancelGesture()->Bool{
+        let active=drag != nil || panGesture != nil
+        drag=nil
+        if let pan=panGesture{camera=pan.base;onCamera?(camera.zoom)}
+        panGesture=nil;spaceHeld=false
+        if active{needsDisplay=true};return active
+    }
+    private func updateAccessibility(){
+        let title=items.first(where:{$0.id==selected})?.title ?? (!boardActive && legacyHeld ? "Original Canvas preview unavailable":(!boardActive && legacyText != nil ? "Original Canvas, read-only":"No tool selected"))
+        setAccessibilityLabel("Canvas spatial arrangement. "+title+". Arrow keys move, Shift-arrows resize, Option-arrows pan; plus and minus zoom, zero fits the board, Escape cancels.")
     }
     private var viewport:NSRect{bounds.insetBy(dx:ParadiseTheme.spaceSM,dy:ParadiseTheme.spaceSM)}
-    private func frame(_ r:BoardRect)->NSRect{
-        let b=viewport
-        return NSRect(x:b.minX+b.width*CGFloat(r.x)/1000,y:b.minY+b.height*CGFloat(r.y)/1000,width:b.width*CGFloat(r.w)/1000,height:b.height*CGFloat(r.h)/1000)
-    }
+    private func frame(_ r:BoardRect)->NSRect{camera.frame(r,in:viewport)}
     private func handle(_ f:NSRect)->NSRect{NSRect(x:f.maxX-12,y:f.maxY-12,width:12,height:12)}
+    private func showCamera(_ next:BoardCamera){
+        guard next != camera else{return};camera=next;onCamera?(camera.zoom);needsDisplay=true
+    }
+    func zoom(by factor:CGFloat,at anchor:NSPoint?=nil){
+        guard enabled,drag==nil,panGesture==nil else{return};var next=camera
+        next.scale(by:factor,at:anchor ?? NSPoint(x:viewport.midX,y:viewport.midY),in:viewport);showCamera(next)
+    }
+    func fitBoard(){guard enabled else{return};cancelGesture();showCamera(BoardCamera())}
+    func panBy(dx:CGFloat,dy:CGFloat){
+        guard enabled,drag==nil,panGesture==nil else{return};var next=camera
+        next.pan(by:NSPoint(x:dx,y:dy),in:viewport);showCamera(next)
+    }
+    private func step(_ value:CGFloat)->Int{Int(max(-1000,min(1000,value)).rounded())}
+    private func snapDelta(_ delta:Int,base:Int)->Int{((base+delta+1000)/25*25 + ((base+delta+1000)%25>=13 ? 25:0))-1000-base}
+    private func drawGrid(in v:NSRect){
+        guard snapping,v.width>0,v.height>0 else{return}
+        let grid=NSBezierPath();grid.lineWidth=0.7
+        for i in stride(from:0,through:1000,by:25){
+            if let a=camera.screen(NSPoint(x:CGFloat(i),y:0),in:v),let b=camera.screen(NSPoint(x:CGFloat(i),y:1000),in:v){grid.move(to:a);grid.line(to:b)}
+            if let a=camera.screen(NSPoint(x:0,y:CGFloat(i)),in:v),let b=camera.screen(NSPoint(x:1000,y:CGFloat(i)),in:v){grid.move(to:a);grid.line(to:b)}
+        }
+        ParadiseTheme.secondary.withAlphaComponent(0.16).setStroke();grid.stroke()
+    }
+    private func drawGuides(in v:NSRect){
+        guard snapping,let d=drag,d.preview != d.base else{return}
+        let f=frame(d.preview),guide=NSBezierPath();guide.lineWidth=0.75
+        for x in [f.minX,f.maxX]{guide.move(to:NSPoint(x:x,y:v.minY));guide.line(to:NSPoint(x:x,y:v.maxY))}
+        for y in [f.minY,f.maxY]{guide.move(to:NSPoint(x:v.minX,y:y));guide.line(to:NSPoint(x:v.maxX,y:y))}
+        ParadiseTheme.focus.withAlphaComponent(0.6).setStroke();guide.stroke()
+    }
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
-        ParadiseTheme.background.setFill()
-        let outline=NSBezierPath(roundedRect:viewport,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
-        outline.fill()
-        (window?.firstResponder===self ? ParadiseTheme.focus:ParadiseTheme.border).setStroke()
-        outline.lineWidth=window?.firstResponder===self ? 2:1;outline.stroke()
+        let v=viewport;guard v.width>0,v.height>0 else{return}
+        let outline=NSBezierPath(roundedRect:v,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+        ParadiseTheme.background.setFill();outline.fill()
+        NSGraphicsContext.saveGraphicsState();outline.addClip();drawGrid(in:v)
+        if items.isEmpty{
+            let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.bodySize,weight:.medium),.foregroundColor:ParadiseTheme.secondary]
+            if !boardActive && (legacyText != nil || legacyHeld){
+                let box=v.insetBy(dx:ParadiseTheme.spaceLG,dy:ParadiseTheme.spaceLG)
+                if box.width>24 && box.height>100{
+                    let path=NSBezierPath(roundedRect:box,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+                    ParadiseTheme.surface.setFill();path.fill();ParadiseTheme.border.setStroke();path.lineWidth=1;path.stroke()
+                    ("Original Canvas · read-only" as NSString).draw(in:NSRect(x:box.minX+12,y:box.minY+12,width:box.width-24,height:22),withAttributes:attrs)
+                    let body=legacyHeld ? "The original projection is held. Its preview is unavailable until you review it.":(legacyText ?? "")
+                    let bodyStyle:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.bodySize),.foregroundColor:ParadiseTheme.text]
+                    NSGraphicsContext.saveGraphicsState();NSBezierPath(rect:box.insetBy(dx:8,dy:8)).addClip()
+                    (body as NSString).draw(in:NSRect(x:box.minX+12,y:box.minY+42,width:box.width-24,height:box.height-54),withAttributes:bodyStyle)
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+            }else{("Make it yours. Add or create a tool above." as NSString).draw(at:NSPoint(x:v.minX+16,y:v.minY+16),withAttributes:attrs)}
+        }
         for item in items {
             guard let r=item.rect else{continue}
             let shown=drag.flatMap{$0.id==item.id ? $0.preview:nil} ?? r
             let f=frame(shown)
+            guard f.width>0,f.height>0,f.intersects(v),f.insetBy(dx:-2,dy:-2).intersects(dirtyRect) else{continue}
             ParadiseTheme.surface.setFill();let path=NSBezierPath(roundedRect:f,xRadius:ParadiseTheme.spaceSM,yRadius:ParadiseTheme.spaceSM);path.fill()
             (selected==item.id ? ParadiseTheme.focus:ParadiseTheme.border).setStroke();path.lineWidth=selected==item.id ? 2:1;path.stroke()
-            NSGraphicsContext.saveGraphicsState();NSBezierPath(rect:f.insetBy(dx:4,dy:4)).addClip()
-            let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold),.foregroundColor:ParadiseTheme.text]
-            (item.title as NSString).draw(in:f.insetBy(dx:6,dy:6),withAttributes:attrs)
-            NSGraphicsContext.restoreGraphicsState()
+            if f.width>20 && f.height>20{
+                NSGraphicsContext.saveGraphicsState();NSBezierPath(rect:f.insetBy(dx:4,dy:4)).addClip()
+                let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold),.foregroundColor:ParadiseTheme.text]
+                (item.title as NSString).draw(in:NSRect(x:f.minX+8,y:f.minY+8,width:f.width-16,height:18),withAttributes:attrs)
+                if f.height>42 {
+                    let body=item.text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false).dropFirst().first.map(String.init) ?? ""
+                    let bodyAttrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize),.foregroundColor:ParadiseTheme.secondary]
+                    (body as NSString).draw(in:NSRect(x:f.minX+8,y:f.minY+29,width:f.width-16,height:f.height-37),withAttributes:bodyAttrs)
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
             if selected==item.id {ParadiseTheme.focus.setFill();NSBezierPath(rect:handle(f)).fill()}
         }
+        drawGuides(in:v);NSGraphicsContext.restoreGraphicsState()
+        (window?.firstResponder===self ? ParadiseTheme.focus:ParadiseTheme.border).setStroke()
+        outline.lineWidth=window?.firstResponder===self ? 2:1;outline.stroke()
     }
     override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
     override func becomeFirstResponder()->Bool{let accepted=super.becomeFirstResponder();if accepted{needsDisplay=true};return accepted}
-    override func resignFirstResponder()->Bool{let accepted=super.resignFirstResponder();if accepted{needsDisplay=true};return accepted}
+    override func resignFirstResponder()->Bool{let accepted=super.resignFirstResponder();if accepted{cancelGesture();needsDisplay=true};return accepted}
     override func mouseDown(with event:NSEvent){
-        guard enabled,let revision=revision,viewport.width>0,viewport.height>0 else{return}
+        guard enabled,viewport.width>0,viewport.height>0 else{return}
         let point=convert(event.locationInWindow,from:nil)
-        guard let item=items.reversed().first(where:{if let r=$0.rect{return frame(r).contains(point)};return false}),let base=item.rect else{return}
-        window?.makeFirstResponder(self);selected=item.id;onSelect?(item.id)
-        drag=(item.id,point,base,base,handle(frame(base)).contains(point),revision);needsDisplay=true
+        guard viewport.contains(point),let origin=camera.world(point,in:viewport) else{return}
+        window?.makeFirstResponder(self)
+        if !spaceHeld,let revision=revision,let item=items.reversed().first(where:{if let r=$0.rect{return frame(r).contains(point)};return false}),let base=item.rect{
+            let resize=selected==item.id && handle(frame(base)).contains(point)
+            selected=item.id;onSelect?(item.id)
+            drag=(item.id,origin,base,base,resize,revision);needsDisplay=true
+        }else{panGesture=(point,camera)}
     }
     override func mouseDragged(with event:NSEvent){
-        guard enabled,var d=drag,viewport.width>0,viewport.height>0 else{return}
-        let point=convert(event.locationInWindow,from:nil)
-        let dx=Int(max(-1000,min(1000,(point.x-d.origin.x)*1000/viewport.width)).rounded())
-        let dy=Int(max(-1000,min(1000,(point.y-d.origin.y)*1000/viewport.height)).rounded())
-        d.preview=d.base.adjusted(dx:dx,dy:dy,resize:d.resize);drag=d;needsDisplay=true
+        guard enabled else{return};let point=convert(event.locationInWindow,from:nil)
+        if let pan=panGesture{var next=pan.base;next.pan(by:NSPoint(x:point.x-pan.origin.x,y:point.y-pan.origin.y),in:viewport);showCamera(next);return}
+        guard var d=drag,d.revision==revision,let world=camera.world(point,in:viewport) else{return}
+        var dx=step(world.x-d.origin.x),dy=step(world.y-d.origin.y)
+        if snapping {if dx != 0{dx=snapDelta(dx,base:d.resize ? d.base.x+d.base.w:d.base.x)};if dy != 0{dy=snapDelta(dy,base:d.resize ? d.base.y+d.base.h:d.base.y)}}
+        let previous=d.preview
+        d.preview=d.base.adjusted(dx:dx,dy:dy,resize:d.resize);drag=d
+        if previous != d.preview {
+            if snapping{needsDisplay=true}else{setNeedsDisplay(frame(previous).union(frame(d.preview)).insetBy(dx:-3,dy:-3))}
+        }
     }
     override func mouseUp(with event:NSEvent){
-        guard enabled,let d=drag else{return};drag=nil;needsDisplay=true
+        mouseDragged(with:event)
+        if panGesture != nil{panGesture=nil;return}
+        guard enabled,let d=drag,d.revision==revision else{cancelGesture();return};drag=nil;needsDisplay=true
         if d.preview != d.base {onGeometry?(d.id,d.preview,d.revision)}
     }
+    override func magnify(with event:NSEvent){let point=convert(event.locationInWindow,from:nil);if viewport.contains(point){zoom(by:max(0.5,min(2,1+event.magnification)),at:point)}}
+    override func scrollWheel(with event:NSEvent){
+        let point=convert(event.locationInWindow,from:nil)
+        guard enabled,event.modifierFlags.contains(.command),viewport.contains(point) else{super.scrollWheel(with:event);return}
+        zoom(by:exp(max(-0.25,min(0.25,event.scrollingDeltaY*0.025))),at:point)
+    }
     func nudge(dx:Int,dy:Int,resize:Bool){
-        guard enabled,let id=selected,let row=items.first(where:{$0.id==id}),let base=row.rect,let revision=revision else{return}
-        let next=base.adjusted(dx:dx,dy:dy,resize:resize)
+        guard enabled,drag==nil,panGesture==nil,let id=selected,let row=items.first(where:{$0.id==id}),let base=row.rect,let revision=revision else{return}
+        let sx=snapping && dx != 0 ? snapDelta(dx,base:resize ? base.x+base.w:base.x):dx
+        let sy=snapping && dy != 0 ? snapDelta(dy,base:resize ? base.y+base.h:base.y):dy
+        let next=base.adjusted(dx:sx,dy:sy,resize:resize)
         if next != base {onGeometry?(id,next,revision)}
     }
     override func keyDown(with event:NSEvent){
-        if event.keyCode==53 {drag=nil;needsDisplay=true;return}
+        if event.keyCode==53 {cancelGesture();return}
+        if event.keyCode==49 {spaceHeld=true;return}
+        if event.charactersIgnoringModifiers=="+" || event.charactersIgnoringModifiers=="=" {zoom(by:1.25);return}
+        if event.charactersIgnoringModifiers=="-" {zoom(by:0.8);return}
+        if event.charactersIgnoringModifiers=="0" {fitBoard();return}
         let delta:(Int,Int)
         switch event.keyCode{case 123:delta=(-25,0);case 124:delta=(25,0);case 125:delta=(0,25);case 126:delta=(0,-25);default:super.keyDown(with:event);return}
+        if event.modifierFlags.contains(.option){panBy(dx:-CGFloat(delta.0),dy:-CGFloat(delta.1));return}
         nudge(dx:delta.0,dy:delta.1,resize:event.modifierFlags.contains(.shift))
     }
+    override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -244,7 +385,10 @@ enum WorkspaceRoute:String {
     }
 }
 final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:810),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let window:NSWindow
+    private let hosted:Bool
+    private(set) var contentSurface:NSView=NSView()
+    private let titleLabel=NSTextField(labelWithString:"Tools")
     let player=AVPlayerView()
     let tabs=NSTabView()
     let status=NSTextField(wrappingLabelWithString:"Ready · local tools, no automatic downloads or public sharing")
@@ -266,6 +410,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let externalDraft=NSButton(title:"Preview agent draft…",target:nil,action:nil)
     let draftTemplate=NSButton(title:"Preview template",target:nil,action:nil)
     let installTemplate=NSButton(title:"Add to Canvas…",target:nil,action:nil)
+    let applyLegacyLayout=NSButton(title:"Apply to Blood preview…",target:nil,action:nil)
     let canvasID=NSTextField(),canvasVersion=NSTextField(),canvasTitle=NSTextField(),canvasText=NSTextField()
     let canvasLicense=NSPopUpButton()
     let canvasState=NSTextField(wrappingLabelWithString:"No reviewed canvas candidate.")
@@ -275,7 +420,16 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let popBoard=NSButton(title:"Float selected tool",target:nil,action:nil)
     let boardApps=NSPopUpButton(),boardItems=NSPopUpButton()
     let spatialBoard=SpatialBoardView(frame:.zero)
+    let addCreate=NSButton(title:"Add / Create…",target:nil,action:nil)
+    let zoomOut=NSButton(title:"−",target:nil,action:nil),zoomIn=NSButton(title:"+",target:nil,action:nil),fitCanvas=NSButton(title:"Fit",target:nil,action:nil)
+    let zoomLabel=NSTextField(labelWithString:"100%")
+    let snapBoard=NSButton(checkboxWithTitle:"Snap to grid",target:nil,action:nil)
+    let historyItems=NSPopUpButton(),undoProposal=NSButton(title:"Undo last proposal…",target:nil,action:nil)
+    let reviewProposal=NSButton(title:"Review private proposal…",target:nil,action:nil),copyBoard=NSButton(title:"Copy canvas objects…",target:nil,action:nil)
+    private var boardHistory:[BoardHistoryItem]=[]
+    private var boardPrevious=false,boardIsActive=false
     private var boardRevision:String?
+    var hasBoardSnapshot:Bool{boardRevision != nil && !closing}
     private var boardDraftMode=false
     let promoteBoardDraft=NSButton(title:"Review and place draft…",target:nil,action:nil)
     let cancelBoardDraft=NSButton(title:"Discard draft…",target:nil,action:nil)
@@ -283,7 +437,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let wider=NSButton(title:"Wider",target:nil,action:nil),narrower=NSButton(title:"Narrower",target:nil,action:nil),taller=NSButton(title:"Taller",target:nil,action:nil),shorter=NSButton(title:"Shorter",target:nil,action:nil)
     let editSharedDraft=NSButton(title:"Preview shared draft edits…",target:nil,action:nil)
     let boardLegacy=NSButton(title:"Original Canvas…",target:nil,action:nil),boardImport=NSButton(title:"Import board…",target:nil,action:nil),boardExport=NSButton(title:"Export selected tool…",target:nil,action:nil),boardExportAll=NSButton(title:"Export all board tools…",target:nil,action:nil)
-    let boardRefresh=NSButton(title:"Refresh tools",target:nil,action:nil),boardAdd=NSButton(title:"Add tool…",target:nil,action:nil),boardUp=NSButton(title:"Move up…",target:nil,action:nil),boardDown=NSButton(title:"Move down…",target:nil,action:nil),boardResize=NSButton(title:"Resize…",target:nil,action:nil),boardRemove=NSButton(title:"Remove…",target:nil,action:nil),boardRestore=NSButton(title:"Undo board change…",target:nil,action:nil),sharedDraft=NSButton(title:"Open shared draft…",target:nil,action:nil)
+    let boardRefresh=NSButton(title:"Refresh tools",target:nil,action:nil),boardAdd=NSButton(title:"Add tool…",target:nil,action:nil),boardUp=NSButton(title:"Move up…",target:nil,action:nil),boardDown=NSButton(title:"Move down…",target:nil,action:nil),boardResize=NSButton(title:"Toggle compact…",target:nil,action:nil),boardRemove=NSButton(title:"Remove…",target:nil,action:nil),boardRestore=NSButton(title:"Undo selected change…",target:nil,action:nil),sharedDraft=NSButton(title:"Open shared draft…",target:nil,action:nil)
     let canvasRefresh=NSButton(title:"Refresh Canvas",target:nil,action:nil)
     let canvasCancel=NSButton(title:"Discard preview…",target:nil,action:nil)
     let canvasRollbackReview=NSButton(title:"Review previous version",target:nil,action:nil)
@@ -334,10 +488,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let stop=NSButton(title:"Stop browser",target:nil,action:nil)
     let bridge:ToolBridge,root:URL
     var busy=false,hasCatalog=false,hasPublication=false,hasVideo=false,hasBrowser=false,closing=false
+    private var reviewModalActive=false
+    private var mediaInitialized=false,templatesInitialized=false
     var last:ToolReply?,publicationReview:ToolReply?,installedId:String?
-    init(bridge:ToolBridge,root:URL,route:WorkspaceRoute = .catalog){
-        self.bridge=bridge;self.root=root;super.init()
-        window.title="Paradise · Tools";window.delegate=self;window.contentMinSize=NSSize(width:760,height:650);window.backgroundColor=ParadiseTheme.background
+    init(bridge:ToolBridge,root:URL,route:WorkspaceRoute = .catalog,hostedIn:NSWindow?=nil){
+        self.bridge=bridge;self.root=root;self.hosted=hostedIn != nil
+        self.window=hostedIn ?? NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:810),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+        super.init()
+        if !hosted{window.title="Paradise · Tools";window.delegate=self;window.contentMinSize=NSSize(width:760,height:650);window.backgroundColor=ParadiseTheme.background}
         search.placeholderString="Name or description";forkID.placeholderString="New fork ID";forkTitle.placeholderString="Fork title";remixIndex.placeholderString="Block index";remixText.placeholderString="New literal text"
         search.widthAnchor.constraint(greaterThanOrEqualToConstant:200).isActive=true
         for field in [forkID,forkTitle,templateID,templateTitle]{field.widthAnchor.constraint(greaterThanOrEqualToConstant:150).isActive=true}
@@ -368,17 +526,25 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             field.setAccessibilityLabel(field.placeholderString ?? "Canvas editor field")
         }
         for control in [exportTheme,exportSwap,exportExpand,exportWidget]{control.target=self;control.action=#selector(canvasExportEdited)}
-        spatialBoard.heightAnchor.constraint(equalToConstant:320).isActive=true
+        spatialBoard.heightAnchor.constraint(greaterThanOrEqualToConstant:340).isActive=true
         spatialBoard.widthAnchor.constraint(greaterThanOrEqualToConstant:440).isActive=true
         spatialBoard.onSelect={[weak self] id in
             guard let self=self else{return}
-            if let i=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==id}){self.boardItems.selectItem(at:i)}
+            if let i=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==id}){self.boardItems.selectItem(at:i);self.refresh()}
         }
         spatialBoard.onGeometry={[weak self] id,rect,revision in self?.reviewGeometry(id:id,rect:rect,revision:revision)}
+        spatialBoard.onCamera={[weak self] scale in self?.zoomLabel.stringValue="\(Int((scale*100).rounded()))%"}
+        zoomLabel.setAccessibilityLabel("Canvas zoom percentage")
+        historyItems.setAccessibilityLabel("Choose a reviewed Canvas history entry")
+        let cameraControls:[(NSButton,Selector,String)]=[(zoomOut,#selector(zoomBoardOut),"Zoom out"),(zoomIn,#selector(zoomBoardIn),"Zoom in"),(fitCanvas,#selector(fitBoard),"Fit board"),(snapBoard,#selector(toggleBoardSnap),"Snap to 25-unit grid"),(addCreate,#selector(showBoardCreate),"Add or create a tool"),(reviewProposal,#selector(reviewBoardProposal),"Review selected private proposal file"),(copyBoard,#selector(copyBoardSnapshot),"Copy visible Canvas objects"),(undoProposal,#selector(restoreProposal),"Undo last private proposal")]
+        for (button,action,label) in cameraControls{button.target=self;button.action=action;button.setAccessibilityLabel(label)}
+        spatialBoard.toolTip="Drag a card; use its lower-right handle to resize. Space-drag or drag the empty board to pan. Pinch or Command-scroll to zoom."
+        historyItems.target=self;historyItems.action=#selector(historySelectionChanged)
+        boardApps.target=self;boardApps.action=#selector(historySelectionChanged)
         boardItems.target=self;boardItems.action=#selector(selectSpatialBoard)
         let spatialButtons:[(NSButton,Selector,String)]=[(moveLeft,#selector(nudgeLeft),"Move left"),(moveRight,#selector(nudgeRight),"Move right"),(moveUp,#selector(nudgeUp),"Move up"),(moveDown,#selector(nudgeDown),"Move down"),(wider,#selector(nudgeWider),"Increase width"),(narrower,#selector(nudgeNarrower),"Decrease width"),(taller,#selector(nudgeTaller),"Increase height"),(shorter,#selector(nudgeShorter),"Decrease height")]
         for (button,action,label) in spatialButtons{button.target=self;button.action=action;button.setAccessibilityLabel(label)}
-        let canvasControls:[(NSButton,Selector)]=[(promoteBoardDraft,#selector(promoteSpatialDraft)),(cancelBoardDraft,#selector(cancelSpatialDraft)),(popBoard,#selector(floatBoard)),(boardLegacy,#selector(legacyBoard)),(boardImport,#selector(importBoard)),(boardExport,#selector(exportBoardSelected)),(boardExportAll,#selector(exportBoardAll)),(editSharedDraft,#selector(editRemixDraft)),(boardRefresh,#selector(readBoard)),(boardAdd,#selector(addBoard)),(boardUp,#selector(moveBoardUp)),(boardDown,#selector(moveBoardDown)),(boardResize,#selector(resizeBoard)),(boardRemove,#selector(removeBoard)),(boardRestore,#selector(restoreBoard)),(sharedDraft,#selector(openSharedDraft)),(canvasStage,#selector(stageCanvasLiteral)),(canvasLayoutImport,#selector(stageCanvasLayout)),(canvasRefresh,#selector(readCanvasStatus)),(canvasCancel,#selector(cancelCanvas)),(canvasRollbackReview,#selector(reviewCanvasRollback)),(canvasRollback,#selector(approveCanvasRollback)),(exportReview,#selector(reviewCanvasExport)),(exportSave,#selector(approveCanvasExport)),(exportReveal,#selector(revealCanvasExport))]
+        let canvasControls:[(NSButton,Selector)]=[(applyLegacyLayout,#selector(approveLegacyLayout)),(promoteBoardDraft,#selector(promoteSpatialDraft)),(cancelBoardDraft,#selector(cancelSpatialDraft)),(popBoard,#selector(floatBoard)),(boardLegacy,#selector(legacyBoard)),(boardImport,#selector(importBoard)),(boardExport,#selector(exportBoardSelected)),(boardExportAll,#selector(exportBoardAll)),(editSharedDraft,#selector(editRemixDraft)),(boardRefresh,#selector(readBoard)),(boardAdd,#selector(addBoard)),(boardUp,#selector(moveBoardUp)),(boardDown,#selector(moveBoardDown)),(boardResize,#selector(resizeBoard)),(boardRemove,#selector(removeBoard)),(boardRestore,#selector(restoreBoard)),(sharedDraft,#selector(openSharedDraft)),(canvasStage,#selector(stageCanvasLiteral)),(canvasLayoutImport,#selector(stageCanvasLayout)),(canvasRefresh,#selector(readCanvasStatus)),(canvasCancel,#selector(cancelCanvas)),(canvasRollbackReview,#selector(reviewCanvasRollback)),(canvasRollback,#selector(approveCanvasRollback)),(exportReview,#selector(reviewCanvasExport)),(exportSave,#selector(approveCanvasExport)),(exportReveal,#selector(revealCanvasExport))]
         for (button,action) in canvasControls{button.target=self;button.action=action;button.setAccessibilityLabel(button.title)}
         templateSections.orientation = .vertical;templateSections.alignment = .leading;templateSections.spacing=6
         themePreview.setContentHuggingPriority(.required,for:.horizontal)
@@ -399,6 +565,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let item=NSTabViewItem(identifier:label);item.label=label
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
             content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+            if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
             if scrollable{let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc}else{item.view=content};tabs.addTabViewItem(item)
         }
         func heading(_ title:String)->NSTextField{
@@ -416,13 +583,18 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tab("Browser",[heading("Browse safely"),note("Open an offline preview without a browser, account or Internet connection."),
             line([nativePreview]),heading("Optional browser runtime"),note("Check for the optional browser. It uses a fresh, isolated profile and opens only with your approval."),
             line([browser,read,details,stop])])
-        var editorViews:[NSView]=[heading("Canvas editor"),note("Create and preview a private tool. No account, code execution or network access needed."),canvasState,
-            line([canvasRefresh,canvasCancel]),heading("1. Create or import"),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
+        var editorViews:[NSView]=[note("Make it yours. Your objects stay private until you share them."),
+            line([addCreate,boardApps,boardAdd,boardRefresh]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+            note("Drag a selected card or its corner, then review the exact change. Space-drag pans; pinch or Command-scroll zooms. Arrow keys move; Shift-arrows resize."),
+            line([boardItems,boardUp,boardDown,boardResize,boardRemove]),line([moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]),
+            line([historyItems,boardRestore,undoProposal]),line([reviewProposal,copyBoard]),line([popBoard,boardLegacy,boardImport,boardExport,boardExportAll]),line([promoteBoardDraft,cancelBoardDraft]),
+            heading("Create or import a tool"),note("Create a private literal tool. No account, code execution or network access needed."),canvasState,
+            line([canvasRefresh,canvasCancel]),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
             heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
-            line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),heading("Arrange your Canvas"),note("Drag a card or its corner, then review the exact change. Keyboard arrows also move cards; Shift-arrows resize."),line([boardRefresh,boardApps,boardAdd]),spatialBoard,line([moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]),line([boardItems,boardUp,boardDown,boardResize,boardRemove,boardRestore]),line([popBoard,boardLegacy,boardImport,boardExport,boardExportAll]),line([promoteBoardDraft,cancelBoardDraft])]
-        let reviewViews:[NSView]=[heading("2. Review and add"),note("Check Action details for the exact recipe and permissions. Preview on Canvas before choosing to add it."),
-            installTemplate,heading("3. Restore a version"),line([canvasRollbackReview,canvasRollback]),
+            line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft])]
+        let reviewViews:[NSView]=[heading("Review your creation"),note("Review the exact tool before saving. Board placement is a separate reviewed change."),
+            line([installTemplate,applyLegacyLayout]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
             note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
         editorViews.append(contentsOf:reviewViews)
         let exportViews:[NSView]=[heading("Share a local layout file"),note("Save a CC0 layout file, optionally including a reviewed widget you own. Nothing is posted or opened automatically."),
@@ -436,16 +608,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:280).isActive=true
         tabs.setContentHuggingPriority(.defaultLow,for:.vertical)
         scroll.setContentHuggingPriority(.defaultHigh,for:.vertical)
-        let title=NSTextField(labelWithString:"Tools");title.font=NSFont.systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);title.textColor=ParadiseTheme.heading
-        title.setAccessibilityLabel("Canvas tools")
+        titleLabel.font=NSFont.systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);titleLabel.textColor=ParadiseTheme.heading
+        titleLabel.setAccessibilityLabel("Workspace view")
         let outputLabel=NSTextField(labelWithString:"Action details")
         outputLabel.font=NSFont.systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);outputLabel.textColor=ParadiseTheme.text
         status.font=NSFont.systemFont(ofSize:ParadiseTheme.labelSize);status.textColor=ParadiseTheme.secondary;status.setAccessibilityLabel("Tools status")
-        let stack=NSStackView(views:[title,tabs,outputLabel,scroll,status])
+        let stack=NSStackView(views:[titleLabel,tabs,outputLabel,scroll,status])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceSM;stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
         for view in [tabs,scroll,status] as [NSView]{view.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
-        window.contentView=stack;window.center()
-        tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self
+        contentSurface=stack
+        if !hosted{window.contentView=contentSurface;window.center()}
+        tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self;updateRouteTitle()
         refresh()
     }
     func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{!busy && !closing}
@@ -454,10 +627,50 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let next=tabView.indexOfTabViewItem(item)
         guard next>=0,next != visibleTab else{return}
         tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
-        visibleTab=next
+        visibleTab=next;updateRouteTitle()
         output.string=tabOutput[next] ?? ""
         status.stringValue=tabStatus[next] ?? "Ready · no automatic downloads or public sharing"
         refresh()
+        if hosted,next==WorkspaceRoute.canvas.index || next==WorkspaceRoute.media.index {
+            // A parent route request might already be initializing this tab.
+            // Coalesce via the busy/ready guards when the UI turn completes.
+            DispatchQueue.main.async{[weak self] in
+                guard let self=self,self.visibleTab==next,!self.busy,!self.closing else{return}
+                self.startRoute(next==WorkspaceRoute.canvas.index ? .canvas:.media)
+            }
+        }
+    }
+    private func updateRouteTitle(){
+        titleLabel.stringValue=visibleTab==WorkspaceRoute.canvas.index ? "Canvas":"Tools"
+        if !hosted{window.title="Paradise · "+titleLabel.stringValue}
+    }
+    @discardableResult func selectRoute(_ route:WorkspaceRoute)->Bool{
+        guard !busy,!closing,!reviewModalActive else{return false}
+        tabs.selectTabViewItem(at:route.index);return visibleTab==route.index
+    }
+    // Used by the verified host adapter, or by the standalone Canvas route. No
+    // network, account, runtime, or implicit creation is performed on entry.
+    func startCanvas(){guard selectRoute(.canvas),!boardDraftMode,!hasBoardSnapshot,canvasReview==nil else{return};readBoard()}
+    func startRoute(_ route:WorkspaceRoute){
+        guard selectRoute(route),canvasReview==nil,!boardDraftMode else{return}
+        switch route{
+        case .canvas:startCanvas()
+        case .media:
+            guard !mediaInitialized else{return}
+            request(["kind":"media-status"]){r in
+                self.hasVideo=r.ok && r.count==1
+                self.request(["kind":"media-copy-status"]){c in self.receivedCopy=c.ok && c.count==1;self.mediaInitialized=r.ok && c.ok}
+            }
+        case .templates:
+            if templatesInitialized{startCanvas();return}
+            request(["kind":"theme-status"]){t in
+                if t.ok,let saved=t.appearance,["light","dark"].contains(saved){
+                    self.appearances.selectItem(at:saved=="light" ? 1:0);self.previewTheme();self.themeState.stringValue="Saved appearance: "+saved
+                }
+                self.loadCanvasStatus(after:{self.loadTemplates(after:{ready in self.templatesInitialized=ready && t.ok;if self.canvasReview==nil && !self.hasBoardSnapshot{self.readBoard()}})})
+            }
+        case .catalog,.browser,.remix:break
+        }
     }
     func displayed(_ review:ToolReply?)->Bool{
         guard let review=review,review.ok,review.reviewTicket != nil,review.reviewDigest != nil else{return false}
@@ -466,9 +679,23 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func refresh(){
         editSharedDraft.isEnabled = !busy && !closing && canvasSource=="community"
         spatialBoard.enabled = !busy && !closing && boardRevision != nil
-        for button in [moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]{button.isEnabled=spatialBoard.enabled}
-        for button in [popBoard,boardLegacy,boardImport,boardRefresh,boardAdd,boardUp,boardDown,boardResize,boardRemove,boardRestore,sharedDraft]{button.isEnabled = !busy && !closing && !boardDraftMode}
-        for button in [boardExport,boardExportAll]{button.isEnabled = !busy && !closing}
+        let selectedBoard=boardItems.selectedItem?.representedObject as? String
+        let hasSelection=selectedBoard.map{visibleBoard[$0] != nil} ?? false
+        let canEditBoard=spatialBoard.enabled && !boardDraftMode
+        for button in [moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]{button.isEnabled=spatialBoard.enabled && hasSelection}
+        for button in [zoomOut,zoomIn,fitCanvas,snapBoard]{button.isEnabled=spatialBoard.enabled}
+        for button in [boardLegacy,boardImport,boardRefresh,sharedDraft,addCreate]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        for button in [popBoard,boardResize,boardRemove]{button.isEnabled=canEditBoard && hasSelection}
+        boardUp.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem>0
+        boardDown.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem<boardItems.numberOfItems-1
+        boardLegacy.isEnabled=canEditBoard && boardIsActive
+        boardApps.isEnabled=canEditBoard && boardApps.numberOfItems>0;boardAdd.isEnabled=boardApps.isEnabled && boardApps.selectedItem != nil && visibleBoard.count<4
+        boardItems.isEnabled=spatialBoard.enabled && !visibleBoard.isEmpty
+        historyItems.isEnabled=canEditBoard && !boardHistory.isEmpty
+        boardRestore.isEnabled=canEditBoard && (historyItems.selectedItem != nil || (boardHistory.isEmpty && boardPrevious))
+        undoProposal.isEnabled=canEditBoard && lastProposal()!=nil
+        reviewProposal.isEnabled=canEditBoard;copyBoard.isEnabled=canEditBoard
+        boardExport.isEnabled = !busy && !closing && hasSelection;boardExportAll.isEnabled = !busy && !closing && !visibleBoard.isEmpty
         promoteBoardDraft.isHidden = !boardDraftMode;cancelBoardDraft.isHidden = !boardDraftMode
         promoteBoardDraft.isEnabled = !busy && !closing && boardDraftMode;cancelBoardDraft.isEnabled=promoteBoardDraft.isEnabled
         catalog.isEnabled = !busy;find.isEnabled = !busy && hasCatalog;search.isEnabled=find.isEnabled
@@ -481,7 +708,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         templateID.isEnabled = !busy && templates.numberOfItems>0;templateTitle.isEnabled=templateID.isEnabled;templateVersion.isEnabled=templateID.isEnabled;licenseChoice.isEnabled=templateID.isEnabled
         for field in sectionFields.values{field.isEnabled=templateID.isEnabled}
         externalDraft.isEnabled = !busy;draftTemplate.isEnabled = !busy && starterForm() != nil
-        installTemplate.isEnabled = !busy && canvasPromotionReady()
+        installTemplate.isEnabled = !busy && !closing && canvasPromotionReady()
+        if hosted{installTemplate.title=canvasReview?.candidateHasWidget==false ? "Review Blood layout…":"Review creation…"}
+        applyLegacyLayout.isHidden = !hosted || (canvasSource != "layout" && canvasSource != "community") || canvasReview?.candidateHasWidget != true
+        applyLegacyLayout.isEnabled=installTemplate.isEnabled && !applyLegacyLayout.isHidden
         canvasStage.isEnabled = !busy && canvasLiteralForm() != nil
         canvasLayoutImport.isEnabled = !busy;canvasRefresh.isEnabled = !busy;canvasCancel.isEnabled = !busy
         canvasRollbackReview.isEnabled = !busy && canvasPreviousAvailable
@@ -494,14 +724,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
-        guard !busy && !closing else{return};busy=true;last=nil;status.stringValue="Working locally…";refresh()
+        guard !busy && !closing && !reviewModalActive else{return};busy=true;last=nil;status.stringValue="Working locally…";refresh()
         var request=m;request["approved"]=true
         bridge.request(request){r in
             self.busy=false;self.last=r
             if !self.closing{
                 self.status.stringValue=r?.ok == true ? "Local action completed" : (r == nil ? "Local workspace unavailable. Close and reopen this panel." : "Action not completed. See Action details.")
                 if let r=r,!r.ok{self.output.string=r.text}
-                if let r=r{done(r)}else{for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.spatialBoard.update([],revision:nil)};self.refresh()
+                if let r=r{done(r)}else{for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.boardPrevious=false;self.boardIsActive=false;self.boardHistory.removeAll();self.historyItems.removeAllItems();self.spatialBoard.update([],revision:nil)};self.refresh()
             }
         }
     }
@@ -594,13 +824,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             self.output.string=r.text
         }
     }
-    @objc func refreshTemplates(){
+    @objc func refreshTemplates(){loadTemplates()}
+    private func loadTemplates(after:@escaping(Bool)->Void={_ in}){
         request(["kind":"template-list"]){r in
             self.templates.removeAllItems()
             if r.ok{for item in r.templates ?? [] where item.sections.count==3 && Set(item.sections.map{$0.key}).count==3{
                 self.templates.addItem(withTitle:item.title);self.templates.itemArray.last?.representedObject=item
             }}
-            self.selectTemplate();self.output.string=r.text
+            self.selectTemplate();self.output.string=r.text;after(r.ok)
         }
     }
     @objc func selectTemplate(){
@@ -726,7 +957,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         stageCanvas(["kind":"canvas-stage-agent","path":url.path],source:"agent")
     }
     func receiveRemixRoute(){
-        guard !busy,!closing,!boardDraftMode,canvasSource != "community" else{return}
+        guard !busy,!closing,!boardDraftMode,canvasSource != "community",!reviewModalActive else{return}
         tabs.selectTabViewItem(at:WorkspaceRoute.remix.index)
         guard visibleTab == WorkspaceRoute.remix.index else{return}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -758,10 +989,13 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource="community";self.reviewedLiteral=form;self.canvasCandidate=true
         }
     }
-    @objc func readBoard(){
+    @objc func readBoard(){loadBoard()}
+    private func loadBoard(preferredAppID:String?=nil,after:@escaping(Bool)->Void={_ in}){
         invalidateCanvasReview();request(["kind":"publication-list"]){r in
+            let selected=preferredAppID ?? (self.boardApps.selectedItem?.representedObject as? String)
             self.boardApps.removeAllItems();if r.ok{for item in r.items ?? []{self.boardApps.addItem(withTitle:item.id+" · "+item.version);self.boardApps.itemArray.last?.representedObject=item.id}}
-            self.request(["kind":"canvas-board-status"]){self.displayBoard($0)}
+            if let selected=selected,let index=self.boardApps.itemArray.firstIndex(where:{$0.representedObject as? String==selected}){self.boardApps.selectItem(at:index)}
+            self.request(["kind":"canvas-board-status"]){reply in self.displayBoard(reply);after(reply.ok && reply.boardRevision != nil && r.ok)}
         }
     }
     private func displayBoard(_ r:ToolReply){
@@ -769,18 +1003,64 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard r.ok,let items=r.boardItems else{return}
         if let draft=r.boardDraft{boardDraftMode=draft}
         let selected=boardItems.selectedItem?.representedObject as? String
+        let previousEntry=r.boardRevision==boardRevision ? (historyItems.selectedItem?.representedObject as? String):nil
+        boardPrevious=r.boardPrevious ?? false;boardIsActive=r.boardActive==true
+        boardHistory=boardDraftMode ? [] : (r.boardHistory ?? [])
+        historyItems.removeAllItems()
+        for item in boardHistory where item.undone != true{
+            let actorLabel=item.actor=="proposal" ? "Private proposal":(item.actor=="legacy" ? "Previous version":"Local change")
+            let label=actorLabel+" · "+item.kind+" · "+String(item.entryId.prefix(8))
+            historyItems.addItem(withTitle:label);historyItems.itemArray.last?.representedObject=item.entryId
+        }
+        if let previousEntry=previousEntry,let i=historyItems.itemArray.firstIndex(where:{$0.representedObject as? String==previousEntry}){historyItems.selectItem(at:i)}
         let oldBoard=visibleBoard
         boardRevision=r.boardRevision;boardItems.removeAllItems();visibleBoard.removeAll()
         for row in items{visibleBoard[row.id]=row;boardItems.addItem(withTitle:row.title+" · "+row.size+" · "+String(row.id.prefix(6)));boardItems.itemArray.last?.representedObject=row.id}
         if let selected=selected,let i=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==selected}){boardItems.selectItem(at:i)}
-        spatialBoard.update(items,revision:boardRevision);selectSpatialBoard()
+        spatialBoard.update(items,revision:boardRevision,active:boardDraftMode || r.boardActive==true,legacyText:boardDraftMode ? nil:r.boardLegacyText,legacyHeld:!boardDraftMode && r.boardLegacyHeld==true);selectSpatialBoard()
         for id in Array(detachedBoard.keys){
             guard let row=visibleBoard[id] else{detachedBoard.removeValue(forKey:id)?.0.close();continue}
             detachedBoard[id]?.0.title=row.title;detachedBoard[id]?.1.stringValue=row.text
             if let r=row.rect,r.valid,oldBoard[id]?.rect != row.rect,let panel=detachedBoard[id]?.0{panel.setContentSize(NSSize(width:max(180,CGFloat(r.w)*0.65),height:max(100,CGFloat(r.h)*0.45)))}
         }
     }
-    @objc func selectSpatialBoard(){spatialBoard.selected=boardItems.selectedItem?.representedObject as? String;spatialBoard.needsDisplay=true}
+    @objc func selectSpatialBoard(){spatialBoard.selected=boardItems.selectedItem?.representedObject as? String;refresh()}
+    @objc func zoomBoardOut(){spatialBoard.zoom(by:0.8)}
+    @objc func zoomBoardIn(){spatialBoard.zoom(by:1.25)}
+    @objc func fitBoard(){spatialBoard.fitBoard()}
+    @objc func toggleBoardSnap(){spatialBoard.snapping=snapBoard.state == .on}
+    @objc func historySelectionChanged(){refresh()}
+    @objc func showBoardCreate(){
+        guard !busy,!closing,!boardDraftMode else{return}
+        let entries:[(String,Selector,Bool)]=[("Add selected installed tool",#selector(addBoard),boardAdd.isEnabled),("Create a literal tool",#selector(focusLiteral),true),("Choose a starter",#selector(focusStarter),true),("Preview a private agent draft…",#selector(reviewExternalDraft),true),("Review private board proposal…",#selector(reviewBoardProposal),reviewProposal.isEnabled),("Open a shared draft…",#selector(openSharedDraft),true),("Import portable board…",#selector(importBoard),true)]
+        let menu=NSMenu();menu.autoenablesItems=false
+        for (title,action,enabled) in entries{let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.isEnabled=enabled;menu.addItem(item)}
+        menu.popUp(positioning:nil,at:NSPoint(x:0,y:addCreate.bounds.height),in:addCreate)
+    }
+    @objc func focusLiteral(){window.makeFirstResponder(canvasID);canvasID.scrollToVisible(canvasID.bounds)}
+    @objc func focusStarter(){
+        if templates.numberOfItems==0{refreshTemplates()};window.makeFirstResponder(templates);templates.scrollToVisible(templates.bounds)
+    }
+    @objc func reviewBoardProposal(){
+        guard !busy,!closing,!boardDraftMode,boardRevision != nil else{return}
+        let panel=NSOpenPanel();panel.title="Select a private Canvas proposal";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        reviewedBoardRequest(["kind":"canvas-board-agent-review","path":url.path],title:"Review this exact private proposal?")
+    }
+    @objc func copyBoardSnapshot(){
+        guard !busy,!closing,!boardDraftMode,let revision=boardRevision,visibleBoard.count<=4 else{return}
+        let ordered=boardItems.itemArray.compactMap{$0.representedObject as? String}.compactMap{visibleBoard[$0]}
+        guard ordered.count==visibleBoard.count,ordered.allSatisfy({$0.rect?.valid==true}) else{return}
+        let objects:[[String:Any]]=ordered.compactMap{row in
+            guard let rect=row.rect else{return nil}
+            return ["id":row.id,"digest":row.digest,"size":row.size,"title":row.title,"text":row.text,"rect":rect.wire]
+        }
+        let snapshot:[String:Any]=["revision":revision,"objects":objects]
+        guard let bytes=try? JSONSerialization.data(withJSONObject:snapshot,options:[.sortedKeys]),bytes.count<=12000,
+            let text=String(data:bytes,encoding:.utf8),confirm("Copy these visible objects?","Your clipboard will contain the current Canvas's literal text and geometry. Only share it with an agent you trust. Nothing is sent automatically.") else{return}
+        let clipboard=NSPasteboard.general;clipboard.clearContents()
+        if clipboard.setString(text,forType:.string){status.stringValue="Canvas snapshot copied locally."}
+    }
     @objc func nudgeLeft(){spatialBoard.nudge(dx:-25,dy:0,resize:false)}
     @objc func nudgeRight(){spatialBoard.nudge(dx:25,dy:0,resize:false)}
     @objc func nudgeUp(){spatialBoard.nudge(dx:0,dy:-25,resize:false)}
@@ -824,7 +1104,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         panel.contentView=view;if let r=row.rect,r.valid{panel.setContentSize(NSSize(width:max(180,CGFloat(r.w)*0.65),height:max(100,CGFloat(r.h)*0.45)))};panel.center();detachedBoard[id]=(panel,label);panel.makeKeyAndOrderFront(nil)
     }
     private func changeBoard(_ action:String,_ field:String?=nil,_ value:String?=nil){
-        invalidateCanvasReview();var q:[String:Any]=["kind":"canvas-board-review","action":action];if let field=field,let value=value{q[field]=value}
+        invalidateCanvasReview();var q:[String:Any]=["kind":"canvas-board-review","action":action]
+        if let field=field,let value=value,let revision=boardRevision{
+            q=["kind":"canvas-board-review","action":"batch","expectedRevision":revision,"actions":[["action":action,field:value]]]
+        }else if field != nil{return}
         request(q){r in
             self.output.string=r.text
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
@@ -838,17 +1121,29 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func moveBoardDown(){boardAction("down")}
     @objc func resizeBoard(){boardAction("resize")}
     @objc func removeBoard(){boardAction("remove")}
-    @objc func restoreBoard(){changeBoard("restore")}
+    private func lastProposal()->BoardHistoryItem?{
+        let undone=Set(boardHistory.compactMap{$0.undoOf})
+        return boardHistory.first(where:{$0.actor=="proposal" && $0.undoOf==nil && $0.undone != true && !undone.contains($0.entryId)})
+    }
+    private func reviewUndo(_ entryId:String){
+        guard !boardDraftMode,let revision=boardRevision,boardHistory.contains(where:{$0.entryId==entryId && $0.undone != true}) else{return}
+        reviewedBoardRequest(["kind":"canvas-board-review","action":"undo","entryId":entryId,"expectedRevision":revision],title:"Undo this exact reviewed change?")
+    }
+    @objc func restoreProposal(){if let entry=lastProposal(){reviewUndo(entry.entryId)}}
+    @objc func restoreBoard(){
+        if let entry=historyItems.selectedItem?.representedObject as? String{reviewUndo(entry)}else if boardHistory.isEmpty && boardPrevious{changeBoard("restore")}
+    }
     @objc func legacyBoard(){changeBoard("legacy")}
-    private func reviewedBoardRequest(_ q:[String:Any]){
+    private func reviewedBoardRequest(_ q:[String:Any],title:String="Review this exact portable board?",after:@escaping(Bool)->Void={_ in}){
         invalidateCanvasReview();request(q){r in
             self.output.string=r.text
-            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
-            guard self.confirmCanvasReview("Review this exact portable board?",r) else{self.request(["kind":"canvas-board-cancel"]);return}
+            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{after(false);return}
+            guard self.confirmCanvasReview(title,r) else{self.request(["kind":"canvas-board-cancel"]){_ in after(false)};return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
                 if result.ok,q["kind"] as? String =="canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
                 self.displayBoard(result)
                 if let path=result.exportPath{self.canvasExportPath=path}
+                after(result.ok)
             }
         }
     }
@@ -874,8 +1169,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let action:[String:Any]=["kind":"canvas-stage-template","templateId":form.templateId,"id":form.id,"version":form.version,"title":form.title,"license":form.license,"values":form.values]
         stageCanvas(action,source:"template",starter:form)
     }
-    private func canvasReviewChoice(_ heading:String,_ r:ToolReply,allowKeep:Bool=false)->NSApplication.ModalResponse{
-        guard displayed(r),let digest=r.reviewDigest,r.text.utf8.count<=40000 else{return .abort}
+    private func canvasReviewChoice(_ heading:String,_ r:ToolReply,allowKeep:Bool=false,primaryTitle:String?=nil)->NSApplication.ModalResponse{
+        guard !reviewModalActive,displayed(r),let digest=r.reviewDigest,r.text.utf8.count<=40000 else{return .abort}
+        reviewModalActive=true;defer{reviewModalActive=false}
         let alert=NSAlert();alert.messageText=heading
         alert.informativeText="Review the exact local recipe, capabilities and digest. Nothing runs or publishes automatically."
         let scroll=NSScrollView(frame:NSRect(x:0,y:0,width:510,height:240))
@@ -884,7 +1180,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         detail.autoresizingMask=[.width];detail.textContainer?.widthTracksTextView=true
         detail.string=r.text+"\n\nReview digest: "+digest
         scroll.documentView=detail;scroll.hasVerticalScroller=true;alert.accessoryView=scroll
-        alert.addButton(withTitle:allowKeep ? "Add to canvas" : "Approve exact action")
+        alert.addButton(withTitle:primaryTitle ?? (allowKeep ? "Add to canvas" : "Approve exact action"))
         if allowKeep{alert.addButton(withTitle:"Keep in tools")}
         alert.addButton(withTitle:"Cancel")
         return alert.runModal()
@@ -893,22 +1189,54 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         canvasReviewChoice(heading,r) == .alertFirstButtonReturn
     }
     // Called only following explicit UI approval (or by the bounded native smoke).
-    func confirmedTemplateInstall(place:Bool=true){
+    func confirmedTemplateInstall(place:Bool=true,legacyPreview:Bool=false){
         guard canvasPromotionReady(),let r=canvasReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
+        let saveForBoard=hosted && r.candidateHasWidget==true && !legacyPreview
+        // In the inline surface, non-legacy creation first saves the exact tool.
+        // Adding it to the spatial board is its own review, never a side effect
+        // of a selected-widget projection write or of keeping an installation.
+        let kind=saveForBoard ? "canvas-keep":(place ? "canvas-promote":"canvas-keep")
         invalidateCanvasReview()
-        request(["kind":place ? "canvas-promote":"canvas-keep","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
+        request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
             self.output.string=v.text
             if v.ok{self.canvasCandidate=false;self.exportWidget.state = .off}
             if let id=v.installedId{self.installedId=id}
             self.updateCanvasState(v)
+            if self.hosted && !saveForBoard && v.ok{self.canvasState.stringValue="Legacy Blood preview updated. The spatial board is unchanged."}
+            guard saveForBoard,v.ok,v.placement=="kept",let id=v.installedId else{return}
+            self.canvasState.stringValue="Saved to Tools. The board is unchanged."
+            self.loadBoard(preferredAppID:id){ready in
+                guard place,ready,!self.boardDraftMode,let revision=self.boardRevision,self.visibleBoard.count<4 else{
+                    if place{self.canvasState.stringValue="Saved to Tools. Board not changed; refresh or make room before placing it."};return
+                }
+                self.reviewedBoardRequest(["kind":"canvas-board-review","action":"batch","expectedRevision":revision,"actions":[["action":"add","appId":id]]],title:"Place this exact saved tool on Canvas?"){placed in
+                    self.canvasState.stringValue=placed ? "Reviewed tool placed on your Canvas.":"Saved to Tools. Board placement was not completed."
+                }
+            }
         }
     }
     @objc func approveTemplate(){
         guard canvasPromotionReady(),let review=canvasReview else{return}
         let canKeep = review.candidateHasWidget == true
+        if hosted{
+            if !canKeep{
+                if canvasReviewChoice("Apply this reviewed legacy layout to the Blood preview?",review,primaryTitle:"Apply to Blood preview") == .alertFirstButtonReturn{confirmedTemplateInstall(legacyPreview:true)}
+                return
+            }
+            let canPlace=hasBoardSnapshot && !boardDraftMode && visibleBoard.count<4
+            let choice=canvasReviewChoice("Save this exact tool?",review,allowKeep:canPlace,primaryTitle:canPlace ? "Save & review board placement":"Save to Tools")
+            if choice == .alertFirstButtonReturn{confirmedTemplateInstall(place:canPlace)}
+            else if canPlace && choice == .alertSecondButtonReturn{confirmedTemplateInstall(place:false)}
+            return
+        }
         let choice=canvasReviewChoice("Approve this exact canvas candidate?",review,allowKeep:canKeep)
         if choice == .alertFirstButtonReturn{confirmedTemplateInstall()}
         else if canKeep && choice == .alertSecondButtonReturn{confirmedTemplateInstall(place:false)}
+    }
+    @objc func approveLegacyLayout(){
+        guard hosted,(canvasSource=="layout" || canvasSource=="community"),canvasPromotionReady(),let review=canvasReview,
+            canvasReviewChoice("Apply this exact legacy layout to the Blood preview? The spatial board remains unchanged.",review,primaryTitle:"Apply to Blood preview") == .alertFirstButtonReturn else{return}
+        confirmedTemplateInstall(legacyPreview:true)
     }
     @objc func cancelCanvas(){
         guard confirm("Discard the staged canvas preview?","The approved canvas and installed tools are unchanged.") else{return}
@@ -975,8 +1303,15 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func readBrowser(){request(["kind":"browser-read"]){r in self.output.string=r.text}}
     @objc func openDetails(){request(["kind":"browser-details"]){r in self.output.string=r.text}}
     @objc func stopBrowser(){request(["kind":"browser-stop"]){r in self.hasBrowser=false;self.output.string=r.text}}
-    func windowWillClose(_ n:Notification){closing=true;for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll();webPreview?.stop();player.player?.pause();bridge.close();NSApp.terminate(nil)}
+    func closeResources(){
+        guard !closing else{return};closing=true;busy=true;spatialBoard.enabled=false
+        for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll()
+        boardRevision=nil;boardHistory.removeAll();historyItems.removeAllItems();spatialBoard.update([],revision:nil)
+        webPreview?.stop();player.player?.pause();bridge.close();refresh()
+    }
+    func windowWillClose(_ n:Notification){closeResources();if !hosted{NSApp.terminate(nil)}}
 }
+#if !PARADISE_INLINE_CANVAS
 // The launcher owns this anonymous pipe. Only the fixed marker is meaningful;
 // there is deliberately no path, URL, identity, or action payload in the input.
 func installRemixRoutePipe(_ panel:ToolPanel)->Bool {
@@ -1016,7 +1351,6 @@ let app=NSApplication.shared;app.setActivationPolicy(.regular)
 let panel=ToolPanel(bridge:bridge,root:root,route:route);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if routePipe && !installRemixRoutePipe(panel){exit(2)}
 if !smoke && route == .remix {panel.openSharedDraft()}
-if !smoke && route == .canvas {panel.readBoard()}
 if smoke {
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:15);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
     guard !panel.find.isEnabled,!panel.install.isEnabled,!panel.remove.isEnabled else{exit(3)}
@@ -1026,6 +1360,16 @@ if smoke {
           WorkspaceRoute(rawValue:"remix")?.index==3,panel.visibleTab==0 else{exit(22)}
     let g=BoardRect(x:100,y:200,w:400,h:500)
     guard g.valid,g.adjusted(dx:-1000,dy:1000,resize:false)==BoardRect(x:0,y:500,w:400,h:500),g.adjusted(dx:1000,dy:-1000,resize:true)==BoardRect(x:100,y:200,w:900,h:100) else{exit(91)}
+    var camera=BoardCamera(),v=NSRect(x:8,y:8,width:640,height:360);let anchor=NSPoint(x:184,y:120)
+    guard let before=camera.world(anchor,in:v) else{exit(92)}
+    camera.scale(by:2,at:anchor,in:v)
+    guard let after=camera.world(anchor,in:v),abs(after.x-before.x)<0.000001,abs(after.y-before.y)<0.000001,let roundTrip=camera.screen(before,in:v),abs(roundTrip.x-anchor.x)<0.000001,abs(roundTrip.y-anchor.y)<0.000001 else{exit(93)}
+    let frame=camera.frame(g,in:v);guard abs(frame.width-512)<0.000001,abs(frame.height-360)<0.000001 else{exit(94)}
+    camera.pan(by:NSPoint(x:-100000,y:100000),in:v);guard camera.offset==NSPoint(x:-1,y:0) else{exit(95)}
+    camera.scale(by:1000,at:anchor,in:v);guard camera.zoom==4 else{exit(96)}
+    camera.scale(by:0.00001,at:anchor,in:v);guard camera==BoardCamera() else{exit(97)}
+    v.size.width=0;guard camera.world(anchor,in:v)==nil else{exit(98)}
+    print("PASS: native Canvas camera cursor-anchor round trip, bounded pan, zoom and geometry independence.")
     panel.output.string="Synthetic Discover details";panel.tabs.selectTabViewItem(at:2)
     guard panel.visibleTab==2,panel.output.string.isEmpty,!panel.hasBrowser else{exit(23)}
     panel.output.string="Synthetic Browser details";panel.tabs.selectTabViewItem(at:0)
@@ -1121,14 +1465,13 @@ if smoke {
     bridge.close();bridge.child.waitUntilExit()
     guard bridge.child.terminationStatus==0 else{exit(12)}
     print("PASS: native catalog import/search, reviewed local publication installation, AVPlayer ready, cache removal and unavailable browser fail-closed.")
- }else{panel.request(["kind":"media-status"]){r in panel.hasVideo=r.ok && r.count==1;panel.request(["kind":"media-copy-status"]){c in
-    panel.receivedCopy=c.ok && c.count==1
-    if route == .templates || route == .canvas{panel.request(["kind":"theme-status"]){t in
-        if t.ok,let saved=t.appearance,["light","dark"].contains(saved){panel.appearances.selectItem(at:saved=="light" ? 1:0);panel.previewTheme();panel.themeState.stringValue="Saved appearance: "+saved}
-        panel.loadCanvasStatus(after:{panel.refreshTemplates()})
-    }}
-}};app.run()}
+ }else{
+    if route != .remix{panel.startRoute(route)}
+    app.run()
+ }
 
 
 }
 }
+
+#endif

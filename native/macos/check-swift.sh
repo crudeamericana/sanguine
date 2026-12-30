@@ -11,7 +11,7 @@ check() {
   printf '\nTypechecking %s\n' "$file"
   swiftc -swift-version 5 -typecheck "$@" "$ROOT/native/macos/$file" || status=1
 }
-check launcher.swift -framework AppKit "$ROOT/native/macos/paradise-theme.swift"
+check launcher.swift -D PARADISE_INLINE_CANVAS -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/phase3-tools.swift"
 check terminal.swift -framework AppKit
 check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift"
 check node-control.swift -framework AppKit
