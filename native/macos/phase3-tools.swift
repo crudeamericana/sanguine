@@ -430,6 +430,27 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var boardPrevious=false,boardIsActive=false
     private var boardRevision:String?
     var hasBoardSnapshot:Bool{boardRevision != nil && !closing}
+    var canLeaveHostedRoute:Bool{!closing && !busy && !reviewModalActive}
+    var canReceiveHostedRemix:Bool{canLeaveHostedRoute && !boardDraftMode && canvasSource != "community"}
+    var onSearchInvalidated:(()->Void)?
+    // Only current live, visible, accepted board titles. Drafts and widget
+    // text are deliberately not included in the navigation search snapshot.
+    func hostedSearchRevision()->String?{
+        guard hosted,canLeaveHostedRoute,visibleTab==WorkspaceRoute.canvas.index,!boardDraftMode,boardIsActive,bridge.child.isRunning else{return nil}
+        return boardRevision
+    }
+    func hostedSearchEntries()->[(id:String,title:String)]{
+        guard hostedSearchRevision() != nil else{return []}
+        return boardItems.itemArray.compactMap{item in
+            guard let id=item.representedObject as? String,let row=visibleBoard[id] else{return nil}
+            return (id:id,title:row.title)
+        }
+    }
+    @discardableResult func selectHostedSearchEntry(_ id:String)->Bool{
+        guard hostedSearchRevision() != nil,visibleBoard[id] != nil,
+              let index=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==id}) else{return false}
+        boardItems.selectItem(at:index);selectSpatialBoard();spatialBoard.scrollToVisible(spatialBoard.bounds);return true
+    }
     private var boardDraftMode=false
     let promoteBoardDraft=NSButton(title:"Review and place draft…",target:nil,action:nil)
     let cancelBoardDraft=NSButton(title:"Discard draft…",target:nil,action:nil)
@@ -724,7 +745,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
-        guard !busy && !closing && !reviewModalActive else{return};busy=true;last=nil;status.stringValue="Working locally…";refresh()
+        guard !busy && !closing && !reviewModalActive else{return};onSearchInvalidated?();busy=true;last=nil;status.stringValue="Working locally…";refresh()
         var request=m;request["approved"]=true
         bridge.request(request){r in
             self.busy=false;self.last=r
@@ -956,12 +977,12 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard panel.runModal() == .OK,let url=panel.url else{return}
         stageCanvas(["kind":"canvas-stage-agent","path":url.path],source:"agent")
     }
-    func receiveRemixRoute(){
-        guard !busy,!closing,!boardDraftMode,canvasSource != "community",!reviewModalActive else{return}
+    @discardableResult func receiveRemixRoute()->Bool{
+        guard !busy,!closing,!boardDraftMode,canvasSource != "community",!reviewModalActive else{return false}
         tabs.selectTabViewItem(at:WorkspaceRoute.remix.index)
-        guard visibleTab == WorkspaceRoute.remix.index else{return}
+        guard visibleTab == WorkspaceRoute.remix.index else{return false}
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-        openSharedDraft()
+        openSharedDraft();return true
     }
     @objc func openSharedDraft(){
         invalidateCanvasReview()
@@ -1304,7 +1325,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func openDetails(){request(["kind":"browser-details"]){r in self.output.string=r.text}}
     @objc func stopBrowser(){request(["kind":"browser-stop"]){r in self.hasBrowser=false;self.output.string=r.text}}
     func closeResources(){
-        guard !closing else{return};closing=true;busy=true;spatialBoard.enabled=false
+        guard !closing else{return};closing=true;onSearchInvalidated?();busy=true;spatialBoard.enabled=false
         for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll()
         boardRevision=nil;boardHistory.removeAll();historyItems.removeAllItems();spatialBoard.update([],revision:nil)
         webPreview?.stop();player.player?.pause();bridge.close();refresh()

@@ -10,19 +10,43 @@ final class DemoBridge {
     let queue = DispatchQueue(label:"sanguine.local-demo")
     private var pending=Data()
     private var failed=false
+    private let lifecycleLock=NSLock()
+    private var shutdownRequested=false
+    private var isClosing:Bool{
+        lifecycleLock.lock();defer{lifecycleLock.unlock()}
+        return shutdownRequested
+    }
     init(executable: String, script: String, extra: [String] = []) throws {
         child.executableURL = URL(fileURLWithPath: executable)
         child.arguments = [script] + extra
         child.environment = ["PATH":"/usr/bin:/bin"]
         child.standardInput = input; child.standardOutput = output; child.standardError = FileHandle.nullDevice
         try child.run()
+        guard fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else{
+            try? input.fileHandleForWriting.close()
+            if child.isRunning{child.terminate()}
+            throw NSError(domain:"Sanguine",code:5)
+        }
+    }
+    func close(){
+        // Closing is route-lifetime scoped, not queued behind a pending provider
+        // read. The shell can then reap this exact fixed child at shutdown.
+        lifecycleLock.lock()
+        guard !shutdownRequested else{lifecycleLock.unlock();return}
+        shutdownRequested=true;lifecycleLock.unlock()
+        if child.isRunning{child.terminate()}
+        queue.async{[self] in
+            self.failed=true;self.pending.removeAll()
+            try? self.input.fileHandleForWriting.close()
+            try? self.output.fileHandleForReading.close()
+        }
     }
     func call(_ request: [String:Any], done: @escaping (DemoReply?) -> Void) {
         queue.async {
             let response:DemoReply?
             do{
                 let data=try JSONSerialization.data(withJSONObject:request)
-                guard !self.failed,data.count<=12000,self.child.isRunning else{throw NSError(domain:"Sanguine",code:1)}
+                guard !self.failed,!self.isClosing,data.count<=12000,self.child.isRunning else{throw NSError(domain:"Sanguine",code:1)}
                 try self.input.fileHandleForWriting.write(contentsOf:data+Data([10]))
                 // Chunked reads eliminate a FileHandle call for every byte.
                 // Bound each frame independently and retain only an unread suffix.
@@ -36,11 +60,12 @@ final class DemoBridge {
                 // One request yields exactly one response; reject unsolicited
                 // data rather than risk desynchronizing future user commands.
                 guard self.pending.isEmpty else{throw NSError(domain:"Sanguine",code:4)}
+                guard !self.isClosing else{throw NSError(domain:"Sanguine",code:6)}
                 response=try JSONDecoder().decode(DemoReply.self,from:frame)
             }catch{
                 self.failed=true;self.pending.removeAll()
                 try? self.input.fileHandleForWriting.close()
-                if self.child.isRunning{self.child.terminate()}
+                self.close()
                 response=nil
             }
             DispatchQueue.main.async { done(response) }
@@ -269,13 +294,67 @@ private final class AppearancePipeReader {
     }
 }
 
+// A presentation-only transcript. Never used to construct a host request,
+// never serialized or persisted; retain only the exact typed prompt and reply.
+private struct LocalAgentDisplayTranscript{
+    private struct Turn{
+        let prompt:String
+        var reply:String?=nil
+        var ok=false
+        var rendered:String{
+            "You\n"+prompt+"\n\n"+(reply.map{(ok ? "Agent":"Request failed")+"\n"+$0} ?? "Awaiting reply…")
+        }
+    }
+    private static let maxTurns=8,maxBytes=64*1024
+    private var turns:[Turn]=[]
+    var text:String{turns.map{$0.rendered}.joined(separator:"\n\n")}
+    private mutating func trim(){
+        while turns.count>Self.maxTurns || (turns.count>1 && text.utf8.count>Self.maxBytes){turns.removeFirst()}
+    }
+    mutating func begin(_ prompt:String)->Bool{
+        guard !prompt.isEmpty,prompt.utf8.count<=8192,turns.last.map({$0.reply != nil}) ?? true else{return false}
+        turns.append(Turn(prompt:prompt));trim();return true
+    }
+    mutating func finish(_ reply:String,ok:Bool)->Bool{
+        guard !turns.isEmpty,turns[turns.count-1].reply==nil else{return false}
+        // Preserve the exact response or fall back to the original response
+        // pane; never imply a truncated preview is the complete review.
+        guard reply.utf8.count<=20000 else{turns.removeLast();return false}
+        turns[turns.count-1].reply=reply;turns[turns.count-1].ok=ok;trim();return true
+    }
+    mutating func clear(){turns.removeAll()}
+    static func selfTest()->Bool{
+        var trial=LocalAgentDisplayTranscript()
+        guard trial.begin("first"),!trial.begin("concurrent"),trial.finish("exact reply",ok:true),
+              trial.text=="You\nfirst\n\nAgent\nexact reply",
+              !trial.finish("repeat",ok:true),!trial.begin(String(repeating:"a",count:8193)) else{return false}
+        for index in 0..<12{
+            guard trial.begin("\(index)"+String(repeating:"p",count:8190)),
+                  trial.finish(String(repeating:"r",count:19000),ok:index%2==0),
+                  trial.turns.count<=Self.maxTurns,trial.text.utf8.count<=Self.maxBytes else{return false}
+        }
+        guard !trial.text.contains("first"),trial.begin("oversize"),
+              !trial.finish(String(repeating:"r",count:20001),ok:true),!trial.text.contains("oversize") else{return false}
+        trial.clear();return trial.text.isEmpty
+    }
+}
+
 final class LocalAgentPanel:NSObject,NSWindowDelegate {
-    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let window:NSWindow
+    private let hosted:Bool
+    private let onShowChat:(()->Void)?
+    private var hostedVisible=false,resourcesClosed=false
+    private(set) var contentSurface:NSView=NSView()
+    var hasHostedAppearance:Bool{hosted && sharedAppearance != nil}
     let pet=NSPanel(contentRect:NSRect(x:0,y:0,width:300,height:340),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
     let showPet=NSButton(title:"Show companion",target:nil,action:nil)
     let petChat=NSButton(title:"Talk to your agent",target:nil,action:nil)
     let petPin=NSButton(checkboxWithTitle:"Keep above windows",target:nil,action:nil)
     let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
+    private let routeHeartbeat=NSTextField(wrappingLabelWithString:"No agent connected")
+    private let conversationTitle=NSTextField(labelWithString:"Conversation")
+    private let conversation=NSTextField(wrappingLabelWithString:"")
+    private var displayTranscript=LocalAgentDisplayTranscript()
     let petView=CompanionPetView(frame:.zero)
     let petReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
     let petColor=NSPopUpButton(),petAccessory=NSPopUpButton(),petAnimation=NSPopUpButton()
@@ -315,14 +394,20 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let response=NSTextField(wrappingLabelWithString:"Choose an AI to start chatting. You can use Paradise without one.")
     fileprivate let advancedToggle=NSButton(checkboxWithTitle:"Advanced connections",target:nil,action:nil)
     fileprivate let advancedConnections=NSStackView()
+    private let connectionDisclosure=NSButton(title:"AI connections",target:nil,action:nil)
+    private let connectionDetails=NSStackView()
     fileprivate let connectionMode=NSSegmentedControl(labels:["Local","ChatGPT","API key"],trackingMode:.selectOne,target:nil,action:nil)
     fileprivate let localConnections=NSStackView(),planConnections=NSStackView(),apiConnections=NSStackView()
     let bridge:DemoBridge
     var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
-    init(bridge:DemoBridge){
-        self.bridge=bridge;super.init()
-        window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self;window.backgroundColor=ParadiseTheme.background
+    init(bridge:DemoBridge,hostedIn:NSWindow?=nil,onShowChat:(()->Void)?=nil){
+        self.bridge=bridge
+        self.hosted=hostedIn != nil
+        self.onShowChat=onShowChat
+        self.window=hostedIn ?? NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+        super.init()
+        if !hosted{window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self;window.backgroundColor=ParadiseTheme.background}
         for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion)),(scanSpecs,#selector(scanHardware)),(reviewDownload,#selector(reviewModelDownload)),(downloadStatus,#selector(checkDownload)),(cancelDownload,#selector(cancelModelDownload)),(providerInfo,#selector(showProviderOptions)),(mcpConnect,#selector(connectMCP)),(mcpList,#selector(listMCP)),(mcpReview,#selector(reviewMCP)),(mcpClose,#selector(disconnectMCP)),(externalSetup,#selector(showExternalSetup)),(planStatus,#selector(readPlanStatus)),(planSignIn,#selector(beginPlan)),(planCancel,#selector(cancelPlan)),(planLoad,#selector(loadPlanModels)),(planUse,#selector(usePlanModel)),(planSignOut,#selector(signOutPlan)),(planUsage,#selector(openPlanUsage)),(providerAgentInfo,#selector(showProviderAgents))]{b.target=self;b.action=a}
         prompt.placeholderString="Message your agent";prompt.target=self;prompt.action=#selector(turn);prompt.setAccessibilityLabel("Message your agent")
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
@@ -346,20 +431,44 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         connectionMode.setAccessibilityLabel("AI connection type");connectionMode.selectedSegment=0
         connectionMode.target=self;connectionMode.action=#selector(selectConnectionMode)
         selectConnectionMode()
+        routeHeartbeat.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold)
+        routeHeartbeat.textColor=ParadiseTheme.accentText
+        routeHeartbeat.setAccessibilityLabel("Agent activity status")
+        conversationTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold)
+        conversationTitle.textColor=ParadiseTheme.text;conversationTitle.isHidden=true
+        conversation.font = .systemFont(ofSize:ParadiseTheme.bodySize);conversation.textColor=ParadiseTheme.text
+        conversation.isSelectable=true;conversation.isHidden=true
+        conversation.setAccessibilityLabel("Temporary local conversation display")
+        conversation.toolTip="This display is not sent as additional context. It is cleared when the connection changes."
         let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=ParadiseTheme.spaceSM
         let divider=NSBox();divider.boxType = .separator
-        let stack=NSStackView(views:[heading,hint,prompt,grant,cloudKey,chatActions,response,divider,section("AI connections"),connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections])
+        connectionDisclosure.setButtonType(.pushOnPushOff)
+        connectionDisclosure.bezelStyle = .rounded;connectionDisclosure.target=self
+        connectionDisclosure.action=#selector(toggleConnectionDetails);connectionDisclosure.state = .on
+        connectionDisclosure.setAccessibilityLabel("Show AI connections")
+        connectionDetails.orientation = .vertical;connectionDetails.alignment = .leading;connectionDetails.spacing=ParadiseTheme.spaceSM
+        for view in [connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections] as [NSView]{connectionDetails.addArrangedSubview(view)}
+        let stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
         stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
-        let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
-        let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
-        scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
-        for view in [hint,response,prompt,cloudKey,connectionMode,divider] as [NSView]{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+        // The hosted stack is mounted directly into the shell's existing
+        // scrolling route. The separate fallback retains its own scroll view.
+        let layoutWidth:NSLayoutDimension
+        if hosted{
+            contentSurface=stack;layoutWidth=stack.widthAnchor
+        }else{
+            let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
+            let content=NSView();content.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
+            NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:content.leadingAnchor),stack.trailingAnchor.constraint(equalTo:content.trailingAnchor),stack.topAnchor.constraint(equalTo:content.topAnchor),stack.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+            scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
+            contentSurface=scroll;layoutWidth=content.widthAnchor
+        }
+        for view in [routeHeartbeat,hint,conversation,response,prompt,cloudKey,divider,connectionDetails] as [NSView]{view.widthAnchor.constraint(equalTo:layoutWidth,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+        connectionMode.widthAnchor.constraint(equalTo:connectionDetails.widthAnchor).isActive=true
         response.font = .systemFont(ofSize:ParadiseTheme.bodySize);response.textColor=ParadiseTheme.text;response.setAccessibilityLabel("Agent response")
         cloudKey.setAccessibilityLabel("API key for this message")
         for b in [discover,connect,compatible,acp,cloud,send,stop,showPet,scanSpecs,reviewDownload,downloadStatus,cancelDownload,providerInfo,mcpConnect,mcpList,mcpReview,mcpClose,externalSetup,planStatus,planSignIn,planCancel,planLoad,planUse,planSignOut,planUsage,providerAgentInfo]{b.setAccessibilityLabel(b.title)}
-        window.contentView=scroll;window.center()
+        if !hosted{window.contentView=contentSurface;window.center()}
         pet.title="Paradise · Companion";pet.isReleasedWhenClosed=false;pet.isMovableByWindowBackground=true;pet.isFloatingPanel=false;pet.hidesOnDeactivate=false;pet.level = .normal;pet.backgroundColor=ParadiseTheme.background
         petView.widthAnchor.constraint(equalToConstant:260).isActive=true
         petView.heightAnchor.constraint(equalToConstant:126).isActive=true
@@ -389,6 +498,23 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         apiConnections.isHidden=connectionMode.selectedSegment != 2
     }
     @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on}
+    @objc private func toggleConnectionDetails(){
+        connectionDetails.isHidden = connectionDisclosure.state != .on
+        if !hosted || hostedVisible{window.recalculateKeyViewLoop()}
+    }
+    func setHostedVisible(_ visible:Bool){
+        guard hosted,hostedVisible != visible else{return}
+        hostedVisible=visible
+        if !visible{
+            // Retain conversation/selected connection and authorized in-flight
+            // work, but never retain an unused credential or one-turn grant
+            // in a hidden route. Optional detached pet remains user-owned.
+            cloudKey.stringValue="";grant.state = .off
+        }else{
+            refresh()
+            if connected,!busy,!closed{window.makeFirstResponder(cloudMode ? cloudKey : prompt)}
+        }
+    }
     func refresh(){
         cloudKey.isHidden = !cloudMode || !connected
         cloudKey.toolTip = "Required for the next message only; never saved."
@@ -413,30 +539,49 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             "idle":"Agent selected · idle","working":"Request sent · awaiting reply","waiting-approval":"Waiting for your approval",
             "done":"Last request completed","failed":"Last request failed","unknown":"Status unknown · no progress reported"]
         petStatus.stringValue=labels[state] ?? labels["unknown"]!
+        routeHeartbeat.stringValue=petStatus.stringValue
         let cosmetics=sharedAppearance ?? CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
         petColor.isEnabled=sharedAppearance==nil;petAccessory.isEnabled=sharedAppearance==nil
         petAnimation.isEnabled = sharedAppearance==nil && petReduced.state != .on
         _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
     }
+    @discardableResult private func acceptAppearance(_ recipe:[String:Any]?)->Bool{
+        // Same data-only validation used by the standalone supervised pipe.
+        // Invalid, closed or revoked appearance is cleared, never authority.
+        let valid = !closed && (recipe.map{CompanionPetView.validSharedAppearance($0)} ?? true)
+        if valid{sharedAppearance=recipe}else{sharedAppearance=nil}
+        appearanceLabel.stringValue=sharedAppearance == nil ? "Free appearance · Customize earned looks in Community":"Community appearance · Selected in your unlocked profile"
+        refreshHeartbeatAppearance()
+        return valid
+    }
+    @discardableResult func applyHostedAppearance(_ cosmetics:[String:Any]?)->Bool{
+        guard hosted else{return false};return acceptAppearance(cosmetics)
+    }
     func startAppearancePipe(){
+        guard !hosted,appearanceReader==nil else{return}
         let reader=AppearancePipeReader();appearanceReader=reader
-        reader.start{[weak self] recipe in
-            guard let self=self else{return}
-            self.sharedAppearance=recipe
-            self.appearanceLabel.stringValue=recipe == nil ? "Free appearance · Customize earned looks in Community":"Community appearance · Selected in your unlocked profile"
-            self.refreshHeartbeatAppearance()
-        }
+        reader.start{[weak self] recipe in _=self?.acceptAppearance(recipe)}
     }
     @objc func updatePetAppearance(){refreshHeartbeatAppearance()}
     @objc func hidePet(){pet.orderOut(nil)}
     private func stopHeartbeatTimer(){heartbeatTimer?.invalidate();heartbeatTimer=nil}
+    private func renderDisplayTranscript(){
+        conversation.stringValue=displayTranscript.text
+        let empty=conversation.stringValue.isEmpty
+        conversationTitle.isHidden=empty;conversation.isHidden=empty
+    }
+    private func clearDisplayTranscript(){
+        displayTranscript.clear();renderDisplayTranscript()
+        response.stringValue="";response.isHidden=false;last=nil
+    }
     private func agentTransportLost(){
         guard !closed else{return}
+        clearDisplayTranscript()
         stopHeartbeatTimer();transportLost=true;closed=true;connected=false;busy=false
         heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil;planMode=false
         planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
         response.stringValue="Local agent connection lost. Reopen AI chat to reconnect."
-        if bridge.child.isRunning{bridge.child.terminate()}
+        grant.state = .off;acceptAppearance(nil);bridge.close()
         refresh()
     }
     private func observeHeartbeat(_ beat:AgentHeartbeat?,kind:String){
@@ -458,6 +603,15 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         guard !busy && !closed else{return}
         let kind=m["kind"] as? String ?? ""
         let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
+        if ["select","compatible","acp","cloud","plan-start","plan-select","plan-model-select","plan-signout","disconnect"].contains(kind){
+            clearDisplayTranscript()
+        }
+        // Do not copy grants, credentials, tools, reviews or provider details.
+        // Only approved prompt text can enter the temporary display; the host
+        // still receives the original request, untouched.
+        let displayTurn=kind=="prompt" && dispatched && displayTranscript.begin(m["text"] as? String ?? "")
+        if displayTurn{renderDisplayTranscript()}
+        response.isHidden=displayTurn
         busy=true;last=nil;stopHeartbeatTimer()
         if dispatched{
             heartbeatTransient="working"
@@ -468,21 +622,33 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             }
         }
         refresh()
-        bridge.call(m){r in
+        bridge.call(m){[weak self] r in
+            guard let self=self else{return}
             self.stopHeartbeatTimer();self.busy=false
             if !self.closed {
                 self.heartbeatTransient=nil
                 guard let r=r else{self.agentTransportLost();return}
                 self.last=r;self.response.stringValue=r.text
+                if displayTurn{
+                    let displayed=self.displayTranscript.finish(r.text,ok:r.ok)
+                    self.renderDisplayTranscript();self.response.isHidden=displayed
+                }
                 self.observeHeartbeat(r.heartbeat,kind:kind)
                 done(r)
             }
             self.refresh()
-            if self.connected && ["select","compatible","acp","cloud","plan-model-select"].contains(kind){
-                self.window.contentView?.layoutSubtreeIfNeeded()
-                let nextField: NSView = self.cloudMode ? self.cloudKey : self.prompt
-                nextField.scrollToVisible(nextField.bounds)
-                self.window.makeFirstResponder(nextField)
+            if self.connected && !self.closed && ["select","compatible","acp","cloud","plan-model-select"].contains(kind){
+                if self.hosted && !self.planWaiting && !self.downloadActive{
+                    self.connectionDisclosure.state = .off;self.toggleConnectionDetails()
+                }
+                // An asynchronous completion may arrive while another pillar is
+                // visible. Keep its state, never steal the shell's focus.
+                if !self.hosted || self.hostedVisible{
+                    self.contentSurface.layoutSubtreeIfNeeded()
+                    let nextField: NSView = self.cloudMode ? self.cloudKey : self.prompt
+                    nextField.scrollToVisible(nextField.bounds)
+                    self.window.makeFirstResponder(nextField)
+                }
             }
         }
     }
@@ -498,12 +664,15 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         request(["kind":"select","name":model,"approved":true]){r in self.connected=r.ok}
     }
     func confirm(_ message:String,_ detail:String,heartbeatApproval:Bool=false)->Bool{
+        // A prepared tool/download review may return after navigating away.
+        // Fail closed instead of presenting an unrelated approval or authorizing it.
+        guard !closed, !hosted || hostedVisible else{return false}
         let before=heartbeatTransient
         if heartbeatApproval{heartbeatTransient="waiting-approval";refreshHeartbeatAppearance()}
         let a=NSAlert();a.messageText=message;a.informativeText=detail;a.addButton(withTitle:"Continue");a.addButton(withTitle:"Cancel")
         let accepted=a.runModal() == .alertFirstButtonReturn
         if heartbeatApproval{heartbeatTransient=before;refreshHeartbeatAppearance()}
-        return accepted && !closed
+        return accepted && !closed && (!hosted || hostedVisible)
     }
     @objc func selectCompatible(){
         guard let port=Int(compatiblePort.stringValue),(1024...65535).contains(port),!compatibleModel.stringValue.isEmpty,
@@ -562,7 +731,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         request(["kind":"cloud","provider":ids[index],"model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
     }
     @objc func turn(){
-        guard connected,!busy,!closed else{return}
+        guard connected,!busy,!closed,(!hosted || hostedVisible) else{return}
         guard !prompt.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{response.stringValue="Write a message first.";return}
         guard prompt.stringValue.utf8.count<=8192 else{response.stringValue="That message is too long. Shorten it and try again.";return}
         if planMode {guard confirm("Use your ChatGPT plan for this message?","The selected ChatGPT account allowance is shared with your existing usage. Only this typed prompt is sent. No API-key fallback or tool permissions.",heartbeatApproval:true) else{return};request(["kind":"prompt","text":prompt.stringValue,"grants":[],"planApproved":true,"approved":true]){_ in};return}
@@ -576,17 +745,50 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             request(["kind":"prompt","text":prompt.stringValue,"grants":grants,"approved":true]){_ in}
         }
     }
-    @objc func showCompanion(){refreshHeartbeatAppearance();pet.makeKeyAndOrderFront(nil)}
-    @objc func showChat(){window.makeKeyAndOrderFront(nil)}
+    @objc func showCompanion(){guard !resourcesClosed else{return};refreshHeartbeatAppearance();pet.makeKeyAndOrderFront(nil)}
+    @objc func showChat(){
+        if hosted{onShowChat?()}else{window.makeKeyAndOrderFront(nil)}
+    }
     @objc func pinCompanion(){let pinned=petPin.state == .on;pet.isFloatingPanel=pinned;pet.level=pinned ? .floating : .normal}
-    func windowWillClose(_ notification:Notification){pet.orderOut(nil);disconnect()}
-    @objc func quitAgent(){disconnect();NSApp.terminate(nil)}
+    func windowWillClose(_ notification:Notification){if !hosted{closeResources()}}
+    @objc func quitAgent(){closeResources();if !hosted{NSApp.terminate(nil)}}
     @objc func disconnect(){
-        closed=true;connected=false;planMode=false;planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
-        stopHeartbeatTimer();heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil
-        if bridge.child.isRunning{bridge.child.terminate()}
+        guard !closed else{return}
+        closed=true;connected=false;planMode=false;planWaiting=false;planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
+        clearDisplayTranscript()
+        grant.state = .off;stopHeartbeatTimer();heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil
+        acceptAppearance(nil);bridge.close()
         response.stringValue="Disconnected. Your existing service was not modified."
         refresh()
+    }
+#if PARADISE_HOSTED_AGENT
+    // Exercise a real mounted AppKit surface during packaged native smoke.
+    // No provider calls, model downloads or external service access.
+    func hostedPresentationSelfTest()->Bool{
+        guard hosted,contentSurface.window === window,window.contentView !== contentSurface,
+              !busy,!connected,!closed,last==nil,!pet.isVisible,displayTranscript.text.isEmpty,
+              LocalAgentDisplayTranscript.selfTest() else{return false}
+        let shell=window.contentView
+        setHostedVisible(true)
+        cloudKey.stringValue="synthetic-unsent";grant.state = .on
+        setHostedVisible(false)
+        guard cloudKey.stringValue.isEmpty,grant.state == .off,
+              !confirm("Hidden approval must not open","Synthetic fixture") else{return false}
+        let recipe=CompanionPetView.freeRecipe(color:1,accessory:1,animation:0)
+        guard applyHostedAppearance(recipe),hasHostedAppearance,
+              !applyHostedAppearance(["status":"working"]),!hasHostedAppearance,
+              applyHostedAppearance(recipe),applyHostedAppearance(nil) else{return false}
+        setHostedVisible(true)
+        return !hasHostedAppearance && window.contentView === shell && !busy && !connected && last==nil && petLifecycleState=="disconnected"
+    }
+#endif
+    func closeResources(){
+        guard !resourcesClosed else{return};resourcesClosed=true;hostedVisible=false
+        // No shell window or delegate ownership. End only the agent's own child,
+        // optional pet and scoped presentation state; repeated shutdown is safe.
+        pet.orderOut(nil);disconnect();bridge.close()
+        cloudKey.stringValue="";grant.state = .off;stopHeartbeatTimer();planPoll?.invalidate();planPoll=nil
+        clearDisplayTranscript();acceptAppearance(nil);petView.clear()
     }
 }
 
@@ -700,6 +902,7 @@ final class Companion: NSObject {
 final class PanelApplicationDelegate:NSObject,NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
 }
+#if !PARADISE_HOSTED_AGENT
 @main struct CompanionEntry {
 static func main(){
 let app = NSApplication.shared
@@ -876,3 +1079,5 @@ if agentSmoke {
 
 }
 }
+
+#endif

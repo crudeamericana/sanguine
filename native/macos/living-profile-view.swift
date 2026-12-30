@@ -93,6 +93,11 @@ final class LivingProfileView:NSView {
     func cancelDrawing(){
         activeBrush=nil;activePoints=[];activeStrokeColor=nil;needsDisplay=true
     }
+    // The host may detach this surface without closing the primary window.
+    // Stop the current animation immediately and discard transient input.
+    func suspendPresentation(){
+        cancelDrawing();stopTimer();frameIndex=finalFrame;needsDisplay=true
+    }
     override var acceptsFirstResponder:Bool{drawingBrush != nil}
     override func keyDown(with event:NSEvent){
         if drawingBrush != nil,event.keyCode==53,activeBrush != nil{cancelDrawing();return}

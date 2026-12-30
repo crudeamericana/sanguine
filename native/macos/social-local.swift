@@ -9,6 +9,19 @@ import Darwin
 final class LocalSocialBridge {
     let rootPath:String
     private let process=Process(), input=Pipe(), output=Pipe()
+    var child:Process{process}
+    var isRunning:Bool{process.isRunning}
+    private let lifecycleLock=NSLock()
+    private var stopping=false
+    private var stopRequested:Bool{lifecycleLock.lock();defer{lifecycleLock.unlock()};return stopping}
+    @discardableResult private func markStopping()->Bool{
+        lifecycleLock.lock();defer{lifecycleLock.unlock()}
+        guard !stopping else{return false};stopping=true;return true
+    }
+    private func stopProcess(){
+        markStopping()
+        if process.isRunning{process.terminate()}
+    }
     private let worker=DispatchQueue(label:"paradise.local.social.pipe")
     private var buffer=Data()
     private var closed=false
@@ -42,13 +55,13 @@ final class LocalSocialBridge {
         guard !closed else{return}
         closed=true;buffer.removeAll();try? input.fileHandleForWriting.close()
         try? output.fileHandleForReading.close()
-        if process.isRunning{process.terminate()}
+        stopProcess()
     }
     func send(_ request:[String:Any],completion:@escaping ([String:Any])->Void){
         worker.async{
             var reply:[String:Any]=["ok":false,"unlocked":false,"text":"Local service unavailable."]
             do{
-                guard !self.closed,self.process.isRunning else{throw NSError(domain:"Paradise",code:1)}
+                guard !self.closed,!self.stopRequested,self.process.isRunning else{throw NSError(domain:"Paradise",code:1)}
                 var bytes=try JSONSerialization.data(withJSONObject:request)
                 defer{bytes.resetBytes(in:0..<bytes.count)}
                 guard bytes.count<=Self.frameLimit else{throw NSError(domain:"Paradise",code:2)}
@@ -80,7 +93,19 @@ final class LocalSocialBridge {
             DispatchQueue.main.async{completion(reply)}
         }
     }
-    func close(){worker.async{self.failClosed()}}
+    // Normal close is serialized after the one bounded in-flight response.
+    // EOF is the graceful vault/state lease-release path; never SIGTERM first.
+    // If this worker stalls, the launcher may send the child its graceful
+    // SIGTERM after a bounded wait (the real bridge also drains on signal).
+    func close(){
+        guard markStopping() else{return}
+        worker.async{
+            guard !self.closed else{return}
+            self.closed=true;self.buffer.removeAll()
+            try? self.input.fileHandleForWriting.close()
+            try? self.output.fileHandleForReading.close()
+        }
+    }
 }
 // Selected input can be a FIFO, link or special file. Open nonblocking,
 // require a regular file and read only the exact bounded size.
@@ -144,7 +169,10 @@ private func communityRasterSelfTest()->Bool{
 final class AppearancePipe {
     private var live:Bool
     private var sequence=0
-    init(enabled:Bool){
+    private let onRemix:(()->Bool)?
+    private let onAppearance:(([String:Any]?)->Bool)?
+    init(enabled:Bool,onRemix:(()->Bool)?=nil,onAppearance:(([String:Any]?)->Bool)?=nil){
+        self.onRemix=onRemix;self.onAppearance=onAppearance
         var info=stat()
         live=enabled && fstat(STDOUT_FILENO,&info)==0 && (info.st_mode & mode_t(S_IFMT))==mode_t(S_IFIFO)
         if live{live=fcntl(STDOUT_FILENO,F_SETFL,O_NONBLOCK) != -1 && fcntl(STDOUT_FILENO,F_SETNOSIGPIPE,1) != -1}
@@ -152,6 +180,10 @@ final class AppearancePipe {
     func send(_ cosmetics:[String:Any]?)->Bool{emit(kind:cosmetics==nil ? "clear":"appearance",cosmetics:cosmetics)}
     func openRemix()->Bool{emit(kind:"remix",cosmetics:nil)}
     private func emit(kind:String,cosmetics:[String:Any]?)->Bool{
+        // Same-process presentation callbacks carry only the existing vetted
+        // cosmetic recipe or the fixed private-draft route, never a host request.
+        if kind=="remix",let callback=onRemix{return callback()}
+        if kind != "remix",let callback=onAppearance{return callback(cosmetics)}
         guard live,sequence<Int.max-1 else{return false}
         sequence+=1
         var frame:[String:Any]=["version":1,"kind":kind,"sequence":sequence]
@@ -202,6 +234,23 @@ final class CommunityBoardSketch:NSView {
         sketch.clear();return sketch.cards.isEmpty && sketch.isHidden
     }
 }
+// Presentation-only card draws in its effective appearance; no network,
+// file or mutation capabilities on the view.
+private final class CommunityPostCard:NSStackView {
+    var selected=false{didSet{needsDisplay=true}}
+    override func draw(_ dirtyRect:NSRect){
+        let rect=bounds.insetBy(dx:0.5,dy:0.5)
+        if rect.width>0,rect.height>0{
+            let path=NSBezierPath(roundedRect:rect,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+            ParadiseTheme.surface.setFill();path.fill()
+            (selected ? ParadiseTheme.accent:ParadiseTheme.border).setStroke()
+            path.lineWidth=1;path.stroke()
+        }
+        super.draw(dirtyRect)
+    }
+    override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+}
+
 final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudioPlayerDelegate{
     static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
@@ -210,7 +259,23 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var identityRoutePending=true
     private var tabTransition=false
     private var vaultButtons:[NSButton]=[],lockedButtons:[NSButton]=[]
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    let window:NSWindow
+    let contentSurface=NSView()
+    private let hosted:Bool
+    private var hostedVisible:Bool
+    private var presentationGeneration:UInt64=0
+    private var searchGeneration:UInt64=0
+    private var needsHostedRefresh=false
+    private var needsHostedCancel=false
+    private var hostedValidation=false
+    private var reviewing=false
+    private var hostStatusSeen=false
+    private let onSearchInvalidated:(()->Void)?
+    private var miniaturizeObserver:NSObjectProtocol?
+    private var presentationActive:Bool{!hosted || (hostedVisible && contentSurface.window===window)}
+    var canLeaveHostedRoute:Bool{!busy && !reviewing && !hostedValidation}
+    private var presentationReady:Bool{presentationActive && !hostedValidation && !needsHostedRefresh}
+    var hasHostedSurface:Bool{hosted && presentationReady && !closing && bridge.isRunning && hostStatusSeen}
     let bridge:LocalSocialBridge
     private let appearancePipe:AppearancePipe
     let status=NSTextField(wrappingLabelWithString:"Locked. Your workspace is private.")
@@ -248,6 +313,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let message=NSTextField(),feedQuery=NSTextField(),postID=NSComboBox(),replyText=NSTextField()
     let feedMode=NSPopUpButton()
     let communityRows=NSStackView(),communityContext=NSStackView()
+    private let communityContextClose=NSButton(title:"Back to feed",target:nil,action:nil)
+    private weak var selectedCardButton:NSButton?
+    private var feedScrollOrigin:NSPoint?
     private let communityCreationSection=NSStackView()
     private let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
     private let creationWidgetPicker=NSPopUpButton()
@@ -260,7 +328,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private let communityNext=NSButton(title:"Next page",target:nil,action:nil)
     private var communityCards:[[String:Any]]=[],communityWorks:[[String:Any]]=[]
     private var communitySelected:[String:Any]?,communityCreation:[String:Any]?
-    private var communityCursor:[String:Any]?,communityMode="",communityQuery=""
+    private var communityCursor:[String:Any]?,communityPageCursor:[String:Any]?,communityMode="",communityQuery=""
     private var communityPostActions:[NSButton]=[],communityCreatorActions:[NSButton]=[],communityCreationActions:[NSButton]=[]
     private var communityPortfolioOpen:NSButton?,communityUse:NSButton?,communityRemix:NSButton?,communityDownload:NSButton?,communityReveal:NSButton?,communityLike:NSButton?,communityPortfolioMore:NSButton?
     private var communityPortfolioCursor:[String:Any]?,communityPortfolioActor:String?
@@ -282,11 +350,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let reduced=NSButton(checkboxWithTitle:"Reduced motion",target:nil,action:nil),hide=NSButton(checkboxWithTitle:"Hide companion",target:nil,action:nil),hideCosmetics=NSButton(checkboxWithTitle:"Hide cosmetics",target:nil,action:nil),publicProfile=NSButton(checkboxWithTitle:"Show cosmetic profile locally",target:nil,action:nil)
     private var busy=false,unlocked=false,closing=false
     private var mutators:[NSButton]=[]
-    init(bridge:LocalSocialBridge,route:String="feed",appearancePipeEnabled:Bool=false){
-        appearancePipe=AppearancePipe(enabled:appearancePipeEnabled)
-        self.bridge=bridge;self.desiredRoute=route;super.init()
+    init(bridge:LocalSocialBridge,route:String="feed",appearancePipeEnabled:Bool=false,
+         hostedIn:NSWindow?=nil,onRemix:(()->Bool)?=nil,onAppearance:(([String:Any]?)->Bool)?=nil,onSearchInvalidated:(()->Void)?=nil){
+        hosted=hostedIn != nil;hostedVisible=hostedIn==nil
+        window=hostedIn ?? NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:640),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        appearancePipe=AppearancePipe(enabled:appearancePipeEnabled && hostedIn==nil,onRemix:hostedIn==nil ? nil:onRemix,onAppearance:hostedIn==nil ? nil:onAppearance)
+        self.onSearchInvalidated=onSearchInvalidated
+        self.bridge=bridge;self.desiredRoute=Self.routes.contains(route) ? route:"feed";super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(applicationHidden(_:)),name:NSApplication.didHideNotification,object:nil)
-        window.title="Paradise · Community";window.delegate=self;window.minSize=NSSize(width:740,height:580);window.backgroundColor=ParadiseTheme.background
+        if !hosted{window.title="Paradise · Community";window.delegate=self;window.minSize=NSSize(width:740,height:580);window.backgroundColor=ParadiseTheme.background}
+        else{miniaturizeObserver=NotificationCenter.default.addObserver(forName:NSWindow.didMiniaturizeNotification,object:window,queue:.main){[weak self] _ in self?.stopProfileAudio()}}
         let heading=NSTextField(labelWithString:"Community");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading;heading.setAccessibilityLabel("Community")
         let notice=NSTextField(wrappingLabelWithString:"Find people and creations on this device. Your work stays private until you share it. A local key identifies an account, not a verified person.");notice.font = .systemFont(ofSize:ParadiseTheme.bodySize);notice.textColor=ParadiseTheme.secondary
         pass.placeholderString="Local passphrase (16+ UTF-8 bytes)";actor.placeholderString="Choose or paste your local identity ID";actor.completes=false;actor.setAccessibilityLabel("Local identity");pass.setAccessibilityLabel("Vault passphrase");profileName.placeholderString="Display name (80 UTF-8 bytes maximum)";profileBio.placeholderString="Short bio (256 UTF-8 bytes maximum)";message.placeholderString="What's on your mind?"
@@ -337,18 +410,19 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         // The same protected actions remain reachable. Ordinary posts do not display
         // unrelated creation controls; an available saved-file location stays separate.
         communityCreationSection.orientation = .vertical;communityCreationSection.alignment = .leading;communityCreationSection.spacing=ParadiseTheme.spaceSM
-        let creationViews:[NSView]=[section("Creation"),rowButtons([detailButton,previewButton,useButton,remixButton,downloadButton]),
+        let creationViews:[NSView]=[section("Creation"),rowButtons([detailButton,previewButton]),rowButtons([useButton,remixButton,downloadButton]),
             communityLayoutPreview,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),
             rowButtons([seedButton,unseedButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
         for view in creationViews{communityCreationSection.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true}}
         communityCreationSection.isHidden=true
-        let contextViews:[NSView]=[communitySelectionLabel,rowButtons([creatorButton,likeButton,repostButton,repliesButton]),replyText,replyButton,
-            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),communityCreationSection,revealButton]
+        communityContextClose.target=self;communityContextClose.action=#selector(dismissCommunityContext);communityContextClose.setAccessibilityLabel("Close post details and return to feed")
+        let contextViews:[NSView]=[communityContextClose,communitySelectionLabel,rowButtons([creatorButton,repliesButton]),rowButtons([likeButton,repostButton]),replyText,replyButton,
+            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),communityCreationSection]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
         let homeViews:[NSView]=[section("Your feed"),row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("Share something"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
-            communityContext,section("Posts"),communityRows,communityNext]
+            revealButton,communityContext,section("Posts"),communityRows,communityNext]
         let home=stack(homeViews)
         livingTitle.placeholderString="Profile canvas title"
         livingSignature.placeholderString="Short literal signature"
@@ -441,7 +515,132 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:ParadiseTheme.bodySize);output.textColor=ParadiseTheme.text;output.backgroundColor=ParadiseTheme.surface;output.textContainerInset=NSSize(width:ParadiseTheme.spaceMD,height:ParadiseTheme.spaceSM);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Community status")
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
         let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=ParadiseTheme.spaceMD;all.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG);all.translatesAutoresizingMaskIntoConstraints=false
-        let container=NSView();container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)]);window.contentView=container;window.center();clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
+        let container=contentSurface;container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)])
+        if !hosted{window.contentView=container;window.center()}
+        clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
+        bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.transportEnded()}}
+        if !bridge.isRunning{transportEnded()}
+    }
+    private func transportEnded(){
+        guard !closing else{return}
+        hostStatusSeen=false;presentationGeneration &+= 1;needsHostedRefresh=false;needsHostedCancel=false;hostedValidation=false
+        unlocked=false;busy=false;clearPrivateViews();refreshButtons()
+        status.stringValue="Local community host closed. Reopen Paradise to recover."
+    }
+    private func invalidateHostedSearch(){
+        searchGeneration &+= 1
+        if hosted{onSearchInvalidated?()}
+    }
+    func hostedSearchScope()->(actor:String,revision:String)?{
+        guard hosted,presentationActive,presentationReady,!closing,bridge.isRunning,!busy,!reviewing,unlocked,let actor=selectedActor,
+              routeName()=="feed",!communityCards.isEmpty else{return nil}
+        return (actor,String(searchGeneration))
+    }
+    private func searchExcerpt(_ raw:String,limit:Int,fallback:String)->String{
+        var result="",count=0,pendingSpace=false
+        for scalar in raw.unicodeScalars{
+            switch scalar.properties.generalCategory{
+            case .control,.format,.surrogate,.lineSeparator,.paragraphSeparator:
+                pendingSpace = !result.isEmpty;continue
+            default:break
+            }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar){pendingSpace = !result.isEmpty;continue}
+            let bytes=String(scalar).utf8.count
+            guard count+bytes+(pendingSpace ? 1:0)<=limit else{break}
+            if pendingSpace{result.append(" ");count+=1;pendingSpace=false}
+            result.unicodeScalars.append(scalar);count+=bytes
+        }
+        return result.isEmpty ? fallback:result
+    }
+    func hostedSearchEntries()->[(id:String,title:String,subtitle:String)]{
+        guard hostedSearchScope() != nil else{return []}
+        return communityCards.prefix(25).compactMap{item in
+            guard let id=item["id"] as? String,!id.isEmpty,id.utf8.count<=128 else{return nil}
+            let title=cardCreation(item)?["title"] as? String ?? item["text"] as? String ?? "Post"
+            let author=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12))
+            return (id,searchExcerpt(title,limit:256,fallback:"Post"),searchExcerpt(author,limit:160,fallback:"Local signed key"))
+        }
+    }
+    func selectHostedSearchEntry(_ id:String)->Bool{
+        guard hostedSearchScope() != nil,let index=communityCards.firstIndex(where:{$0["id"] as? String==id}) else{return false}
+        return selectCommunityIndex(index)
+    }
+    func selectHostedRoute(_ route:String)->Bool{
+        guard hosted,!closing,canLeaveHostedRoute,Self.routes.contains(route) else{return false}
+        if route==desiredRoute && routeName()==route{return true}
+        if route != "profile"{stopProfileAudio()}
+        invalidateHostedSearch()
+        desiredRoute=route
+        if route != "account" && (!unlocked || selectedActor==nil){
+            identityRoutePending=true
+            tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
+            status.stringValue=unlocked ? "Choose your local identity first." : "Unlock your own vault first."
+            return true
+        }
+        identityRoutePending=false
+        tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
+        if presentationActive{
+            output.string=""
+            if route=="account"{accountStatus()}else{refreshRoute(route)}
+        }else{needsHostedRefresh=true}
+        return true
+    }
+    func setHostedVisible(_ visible:Bool){
+        guard hosted,!closing,visible != hostedVisible else{return}
+        hostedVisible=visible;presentationGeneration &+= 1;invalidateHostedSearch()
+        if !visible{
+            pass.stringValue=""
+            stopProfileAudio();livingPreview.suspendPresentation();livingDraftPreview.suspendPresentation()
+            drawingActor=nil
+            // Launcher prevents ordinary route departure while requests or
+            // approval dialogs are outstanding. Forced hides still suppress
+            // stale responses and all follow-up confirmation UI.
+            needsHostedRefresh=true
+            if busy || reviewing{needsHostedCancel=true}
+        }else if !busy{
+            if needsHostedRefresh{refreshHostedState()}
+            else if !hostStatusSeen{accountStatus()}
+        }
+        refreshButtons()
+    }
+    private func refreshHostedState(){
+        guard hosted,presentationActive,!closing,bridge.isRunning,!busy,!reviewing else{return}
+        needsHostedRefresh=false;hostedValidation=true;output.string=""
+        let cancel=needsHostedCancel;needsHostedCancel=false
+        let priorActor=selectedActor,priorRoute=routeName()
+        let restoredSelection=communitySelected?["id"] as? String
+        let restoredScroll=communityRows.enclosingScrollView?.contentView.bounds.origin
+        let restoredReturnScroll=feedScrollOrigin
+        let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
+        let page=mode==communityMode && feedQuery.stringValue==communityQuery ? communityPageCursor:nil
+        // Every return revalidates local identity and refreshes visible feed
+        // before old private actions/search become available. Cancel a stale
+        // prepared token only if departure interrupted a request or review.
+        let readStatus={
+            self.call(["command":"status"]){r in
+                guard r["ok"] as? Bool==true,r["unlocked"] as? Bool==true,
+                      let statusData=r["data"] as? [String:Any],statusData["identities"] is [[String:Any]] else{
+                    self.hostedValidation=false;self.unlocked=false;self.clearPrivateViews();self.refreshButtons()
+                    self.status.stringValue="Current identity unavailable. Refresh identities or reopen Paradise.";return
+                }
+                self.show(r)
+                // A changed identity may have already opened its desired
+                // route. The nested feed request releases the hold on reply.
+                if self.busy{
+                    if self.routeName() != "feed"{self.hostedValidation=false}
+                    return
+                }
+                guard self.unlocked,self.selectedActor != nil else{self.hostedValidation=false;self.refreshButtons();return}
+                let route=self.routeName()
+                if route=="feed"{
+                    if priorRoute=="feed",priorActor==self.selectedActor{
+                        self.requestCommunityFeed(cursor:page,restoreActor:priorActor,restoreSelection:restoredSelection,restoreScroll:restoredScroll,restoreReturnScroll:restoredReturnScroll)
+                    }else{self.requestCommunityFeed()}
+                }else{self.hostedValidation=false;self.refreshButtons();self.refreshRoute(route)}
+            }
+        }
+        if cancel && unlocked{call(["command":"cancel"]){_ in readStatus()}}
+        else{readStatus()}
     }
     func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=ParadiseTheme.text;return field}
     func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);f.textColor=ParadiseTheme.text;return f}
@@ -450,12 +649,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
     func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=NSView();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=10;s.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-28).isActive=true};for view in views{if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true;if let name=field.placeholderString, !name.isEmpty{field.setAccessibilityLabel(name)}};if view===communityRows || view===communityContext{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true}};return sc}
     func refreshButtons(){
-        for b in mutators{b.isEnabled=unlocked && selectedActor != nil && !busy}
-        for b in vaultButtons{b.isEnabled=unlocked && !busy}
-        for b in lockedButtons{b.isEnabled = !unlocked && !busy}
-        pass.isEnabled = !unlocked && !busy
-        actor.isEnabled=unlocked && !busy
-        let active=unlocked && selectedActor != nil
+        // No cached feed, account details or interactive forms are displayed
+        // while the hosted private snapshot is being revalidated.
+        tabs.isHidden=hosted && (needsHostedRefresh || hostedValidation)
+        for b in mutators{b.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
+        for b in vaultButtons{b.isEnabled=presentationReady && unlocked && !busy}
+        for b in lockedButtons{b.isEnabled = presentationReady && !unlocked && !busy}
+        pass.isEnabled = presentationReady && !unlocked && !busy
+        actor.isEnabled=presentationReady && !busy && unlocked
+        let active=presentationReady && unlocked && selectedActor != nil
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
         refreshCommunityControls(active:active && !busy)
         let appearanceReady=active && recognitionLoaded && !busy
@@ -492,6 +694,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private func routeName()->String{(tabs.selectedTabViewItem?.identifier as? String) ?? "account"}
     func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{
         guard let route=tabViewItem?.identifier as? String else{return false}
+        if tabTransition{return true}
+        guard presentationReady,!reviewing else{return false}
         if route=="account"{return !busy}
         guard unlocked,selectedActor != nil,!busy else{
             if !busy{desiredRoute=route;identityRoutePending=true;status.stringValue=unlocked ? "Choose your local identity first." : "Unlock your own vault first."}
@@ -500,7 +704,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         return true
     }
     func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
-        guard !tabTransition,let route=tabViewItem?.identifier as? String else{return}
+        guard !tabTransition,presentationActive,let route=tabViewItem?.identifier as? String else{return}
+        invalidateHostedSearch()
         if route != "profile"{stopProfileAudio()}
         output.string=""
         if route=="account"{accountStatus();return}
@@ -529,6 +734,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     private func clearPrivateViews(){
         appearancePipe.clear()
+        invalidateHostedSearch()
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
         clearCommunity()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
@@ -556,7 +762,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         return true
     }
     func confirm(_ title:String,_ body:String)->Bool{
-        guard !closing,body.utf8.count<=32768 else{status.stringValue="Exact review too large or unavailable. Nothing approved.";return false}
+        guard !closing,presentationReady,!reviewing,body.utf8.count<=32768 else{status.stringValue="Exact review too large or unavailable. Nothing approved.";return false}
         let a=NSAlert();a.messageText=title
         if body.utf8.count<=512{a.informativeText=body}
         else{
@@ -568,7 +774,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             pane.hasVerticalScroller=true;pane.documentView=details;a.accessoryView=pane
         }
         a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel")
-        return a.runModal() == .alertFirstButtonReturn
+        return runHostedModal{a.runModal()} == .alertFirstButtonReturn
+    }
+    private func runHostedModal(_ modal:()->NSApplication.ModalResponse)->NSApplication.ModalResponse{
+        guard !closing,presentationReady,!reviewing,!busy else{return .abort}
+        reviewing=true;invalidateHostedSearch()
+        let generation=presentationGeneration
+        defer{
+            reviewing=false
+            if needsHostedRefresh,presentationActive,!busy{refreshHostedState()}
+        }
+        let result=modal()
+        return !closing && presentationActive && generation==presentationGeneration ? result:.abort
     }
     func show(_ r:[String:Any]){
         status.stringValue=(r["text"] as? String) ?? "Local response"
@@ -599,12 +816,21 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         refreshButtons()
     }
     func call(_ q:[String:Any],then:(([String:Any])->Void)?=nil){
-        guard !closing,!busy else{return};busy=true;refreshButtons();status.stringValue="Working locally…"
+        guard !closing,presentationActive,!busy else{return};busy=true;invalidateHostedSearch();refreshButtons();status.stringValue="Working locally…"
+        let generation=presentationGeneration
         bridge.send(q){r in
             guard !self.closing else{return}
             self.busy=false
+            guard self.presentationActive,self.presentationGeneration==generation else{
+                self.needsHostedRefresh=true;self.hostedValidation=false
+                if r["unlocked"] as? Bool==false{self.unlocked=false;self.clearPrivateViews()}
+                if self.presentationActive{self.refreshHostedState()}
+                self.refreshButtons();return
+            }
+            if q["command"] as? String=="status",r["ok"] as? Bool==true,r["unlocked"] is Bool{self.hostStatusSeen=true}
             // A dead or locked transport invalidates all visible private data,
             // regardless of whether this request has a custom completion.
+            if r["unlocked"] as? Bool==false{self.hostedValidation=false}
             if r["unlocked"] as? Bool==false{self.show(r);return}
             if let then=then{then(r)}else{self.show(r)};self.refreshButtons()
         }
@@ -696,9 +922,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         for view in communityRows.arrangedSubviews{communityRows.removeArrangedSubview(view);view.removeFromSuperview()}
     }
     private func clearCommunity(){
-        clearCommunityRaster()
+        invalidateHostedSearch();clearCommunityRaster()
+        selectedCardButton=nil;feedScrollOrigin=nil
         removeCommunityRows();communityCards=[];communityWorks=[];communitySelected=nil;communityCreation=nil
-        communityCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
+        communityCursor=nil;communityPageCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
         communityAvailable=nil;communityExportPath=nil;communityRemixSource=nil;communityPortfolioCursor=nil;communityPortfolioActor=nil
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
     }
@@ -726,14 +953,27 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         activity.textColor=ParadiseTheme.secondary
         let select=NSButton(title:"Open post",target:self,action:#selector(selectCommunityCard(_:)))
         select.tag=index;select.setAccessibilityLabel("Open \(kind) by \(name)")
-        let card=NSStackView(views:[heading,body,activity,select])
+        var metadata=[String]()
+        if let creation=creation{
+            if let k=creation["kind"] as? String{metadata.append(k=="reviewed-tool" ? "Reviewed tool":k.capitalized)}
+            if let v=creation["version"] as? String{metadata.append("v"+String(v.prefix(24)))}
+            if let license=creation["license"] as? String{metadata.append(String(license.prefix(40)))}
+        }
+        let creationTitle=NSTextField(wrappingLabelWithString:String((title ?? "").prefix(128)))
+        creationTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);creationTitle.textColor=ParadiseTheme.heading
+        creationTitle.isHidden=title==nil || title==text
+        let detail=NSTextField(wrappingLabelWithString:metadata.joined(separator:" · "))
+        detail.font = .systemFont(ofSize:ParadiseTheme.metadataSize);detail.textColor=ParadiseTheme.secondary;detail.isHidden=metadata.isEmpty
+        select.title=creation==nil ? "Read post":"View creation"
+        let card=CommunityPostCard(views:[heading,creationTitle,body,detail,activity,select])
         card.orientation = .vertical;card.alignment = .leading;card.spacing=ParadiseTheme.spaceSM
         card.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceMD,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceMD,right:ParadiseTheme.spaceMD)
-        for field in [heading,body,activity]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
+        for field in [heading,creationTitle,body,detail,activity]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
         return card
     }
     private func renderCommunityCards(_ items:[[String:Any]]){
-        clearCommunityRaster()
+        invalidateHostedSearch();clearCommunityRaster()
+        selectedCardButton=nil;feedScrollOrigin=nil
         removeCommunityRows()
         communityCards=Array(items.prefix(25));communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
         postID.stringValue=""
@@ -773,9 +1013,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             routeName()=="account" && !communityNext.isEnabled && communityContext.isHidden && communityCreationSection.isHidden
     }
     @objc func selectCommunityCard(_ sender:NSButton){
-        guard unlocked,!busy,communityCards.indices.contains(sender.tag) else{return}
-        let item=communityCards[sender.tag]
-        guard let id=item["id"] as? String else{return}
+        _ = selectCommunityIndex(sender.tag)
+    }
+    @discardableResult private func selectCommunityIndex(_ index:Int,reveal:Bool=true)->Bool{
+        guard presentationReady,unlocked,selectedActor != nil,!busy,communityCards.indices.contains(index) else{return false}
+        let item=communityCards[index]
+        guard let id=item["id"] as? String else{return false}
+        let cards=communityRows.arrangedSubviews.compactMap{$0 as? CommunityPostCard}
+        if communitySelected==nil{feedScrollOrigin=communityRows.enclosingScrollView?.contentView.bounds.origin}
+        for (i,card) in cards.enumerated(){card.selected=i==index}
+        selectedCardButton=cards.indices.contains(index) ? cards[index].arrangedSubviews.last as? NSButton:nil
         clearCommunityRaster();communitySelected=item;communityCreation=cardCreation(item);communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
         postID.stringValue=id
         let name=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12))
@@ -783,21 +1030,54 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communitySelectionLabel.stringValue="Selected · \(name) · \(title)"
         status.stringValue="Context actions are ready. Nothing changes until you approve."
         refreshButtons()
-        window.contentView?.layoutSubtreeIfNeeded();communityContext.scrollToVisible(communityContext.bounds)
+        contentSurface.layoutSubtreeIfNeeded()
+        if reveal{communityContext.scrollToVisible(communityContext.bounds);window.makeFirstResponder(communityContextClose)}
+        return true
     }
-    private func requestCommunityFeed(cursor:[String:Any]?=nil){
+    @objc private func dismissCommunityContext(){
+        guard presentationActive,!busy else{return}
+        let button=selectedCardButton,origin=feedScrollOrigin
+        selectedCardButton=nil;feedScrollOrigin=nil
+        clearCommunityRaster()
+        communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
+        postID.stringValue="";replyText.stringValue=""
+        for card in communityRows.arrangedSubviews.compactMap({$0 as? CommunityPostCard}){card.selected=false}
+        refreshButtons();contentSurface.layoutSubtreeIfNeeded()
+        if let scroll=communityRows.enclosingScrollView,let origin=origin{
+            scroll.contentView.scroll(to:origin);scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        if let button=button{window.makeFirstResponder(button)}
+        status.stringValue="Back to your feed."
+    }
+    private func requestCommunityFeed(cursor:[String:Any]?=nil,restoreActor:String?=nil,restoreSelection:String?=nil,
+                                      restoreScroll:NSPoint?=nil,restoreReturnScroll:NSPoint?=nil){
         let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
         let query=feedQuery.stringValue
         var request:[String:Any]=["command":"feed","mode":mode,"query":query,"limit":25]
         if let cursor=cursor{request["cursor"]=cursor}
+        let revalidation=hostedValidation
         call(request){r in
             self.show(r)
             guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]] else{
-                self.clearCommunity();self.refreshButtons();return
+                self.clearCommunity()
+                if revalidation{self.hostedValidation=false}
+                self.refreshButtons();return
             }
-            self.communityCursor=data["nextCursor"] as? [String:Any];self.communityMode=mode;self.communityQuery=query
+            self.communityCursor=data["nextCursor"] as? [String:Any];self.communityPageCursor=cursor;self.communityMode=mode;self.communityQuery=query
             self.IDs(self.postID,items)
             self.renderCommunityCards(items)
+            if revalidation{self.hostedValidation=false;self.refreshButtons()}
+            // Never restore a selection or viewport across actor changes.
+            // Only restore a post that is still in this fresh authorized page.
+            if let owner=restoreActor,owner==self.selectedActor{
+                if let selected=restoreSelection,let index=self.communityCards.firstIndex(where:{$0["id"] as? String==selected}){
+                    if self.selectCommunityIndex(index,reveal:false){self.feedScrollOrigin=restoreReturnScroll}
+                }
+                if let scroll=self.communityRows.enclosingScrollView,let origin=restoreScroll{
+                    self.contentSurface.layoutSubtreeIfNeeded()
+                    scroll.contentView.scroll(to:origin);scroll.reflectScrolledClipView(scroll.contentView)
+                }
+            }
         }
     }
     @objc func feed(){requestCommunityFeed()}
@@ -810,7 +1090,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard unlocked,selectedActor != nil,!busy else{return}
         let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
         chooser.prompt="Select creation"
-        guard chooser.runModal() == .OK,let url=chooser.url else{return}
+        guard runHostedModal({chooser.runModal()}) == .OK,let url=chooser.url else{return}
         let popup=NSPopUpButton();popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
         let title=NSTextField(string:String(url.deletingPathExtension().lastPathComponent.prefix(128)))
         let description=NSTextField();description.placeholderString="Short introduction to your creation"
@@ -824,7 +1104,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let a=NSAlert();a.messageText="Prepare a creation post"
         a.informativeText="Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
         a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");a.addButton(withTitle:"Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else{return}
+        guard runHostedModal({a.runModal()}) == .alertFirstButtonReturn else{return}
         let index=popup.indexOfSelectedItem
         guard (0...4).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
             title.stringValue.utf8.count<=128,description.stringValue.utf8.count<=512,
@@ -1041,7 +1321,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         stopProfileAudio();status.stringValue=flag ? "Audio finished.":"Audio playback stopped."
     }
     private func startProfileAudio(result:[String:Any],actor:String?){
-        guard unlocked,routeName()=="profile",window.isVisible,!window.isMiniaturized,!NSApp.isHidden,
+        guard presentationActive,unlocked,routeName()=="profile",window.isVisible,!window.isMiniaturized,!NSApp.isHidden,
             let actor=actor,actor==profileMediaActor,profileAudioID != nil,
             let data=result["data"] as? [String:Any],let path=data["exportPath"] as? String,
             let digest=data["digest"] as? String,let size=data["size"] as? Int,
@@ -1464,7 +1744,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         details.font = .monospacedSystemFont(ofSize:11,weight:.regular);details.string=exact
         pane.hasVerticalScroller=true;pane.documentView=details;a.accessoryView=pane
         a.addButton(withTitle:"Approve exact design");a.addButton(withTitle:"Cancel")
-        return a.runModal() == .alertFirstButtonReturn
+        return runHostedModal({a.runModal()}) == .alertFirstButtonReturn
     }
     private func prepareLiving(visibility:String,commit:Bool){
         guard livingLoaded,let owner=selectedActor,let design=livingDesign() else{return}
@@ -1536,14 +1816,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func readPublicJSON(_ title:String)->[String:Any]?{
         let p=NSOpenPanel();p.title=title;p.canChooseDirectories=false;p.allowsMultipleSelection=false
-        guard p.runModal() == .OK,let url=p.url else{return nil}
+        guard runHostedModal({p.runModal()}) == .OK,let url=p.url else{return nil}
         guard let bytes=readSelectedRegular(url.path,limit:64*1024),let value=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else{status.stringValue="Invalid selected regular public contact/session file.";return nil}
         return value
     }
     func savePublicJSON(_ value:Any,_ name:String){
         guard JSONSerialization.isValidJSONObject(value),let bytes=try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]),bytes.count<=64*1024 else{status.stringValue="Invalid public object.";return}
         let p=NSSavePanel();p.nameFieldStringValue=name
-        if p.runModal() == .OK,let url=p.url{do{try bytes.write(to:url,options:.withoutOverwriting);status.stringValue="Signed public contact/session saved."}catch{status.stringValue="File save refused; no overwrite."}}
+        if runHostedModal({p.runModal()}) == .OK,let url=p.url{do{try bytes.write(to:url,options:.withoutOverwriting);status.stringValue="Signed public contact/session saved."}catch{status.stringValue="File save refused; no overwrite."}}
     }
     func reviewed(_ action:[String:Any],then:@escaping ([String:Any])->Void){
         call(["command":"prepare","action":action]){r in
@@ -1559,21 +1839,83 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     @objc func prepareReviewRequest(){reviewed(["command":"review-request-export","repo":repositoryID.stringValue,"draft":draftID.stringValue,"reviewer":reviewerKey.stringValue,"expiresAt":Int(Date().timeIntervalSince1970*1000)+300000]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.outgoingReviewDigest=d["id"] as? String}}}
     @objc func createReviewSession(){guard confirm("Create short-lived receive session?",reviewerKey.stringValue) else{return};call(["command":"review-channel-session","peer":reviewerKey.stringValue,"expiresAt":Int(Date().timeIntervalSince1970*1000)+240000,"approved":true]){r in self.show(r);if let d=r["data"] as? [String:Any],let v=d["session"]{self.savePublicJSON(v,"Paradise-receive-session.json")}}}
     @objc func sealReviewPacket(){guard let digest=outgoingReviewDigest,let session=readPublicJSON("Select intended recipient's signed receive session"),confirm("Seal exact private review?",digest+"\nRecipient: "+reviewerKey.stringValue) else{return};call(["command":"review-channel-seal","peer":reviewerKey.stringValue,"session":session,"approvedDigest":digest,"approved":true]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.encryptedReviewDigest=d["digest"] as? String}}}
-    @objc func saveReviewPacket(){guard let digest=encryptedReviewDigest else{return};let p=NSSavePanel();p.nameFieldStringValue="Paradise-review.json";guard p.runModal() == .OK,let u=p.url,confirm("Write encrypted packet to selected owner-only folder?",digest) else{return};call(["command":"review-file-write","root":u.deletingLastPathComponent().resolvingSymlinksInPath().path,"filename":u.lastPathComponent,"approvedDigest":digest,"approved":true])}
-    @objc func openReviewPacket(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let u=p.url else{return};call(["command":"review-file-read","root":u.deletingLastPathComponent().resolvingSymlinksInPath().path,"filename":u.lastPathComponent,"approved":true]){r in self.show(r);guard let d=r["data"] as? [String:Any],let digest=d["digest"] as? String,self.confirm("Open exact encrypted review packet?",digest) else{return};self.call(["command":"review-channel-open","approvedDigest":digest,"approved":true])}}
+    @objc func saveReviewPacket(){guard let digest=encryptedReviewDigest else{return};let p=NSSavePanel();p.nameFieldStringValue="Paradise-review.json";guard runHostedModal({p.runModal()}) == .OK,let u=p.url,confirm("Write encrypted packet to selected owner-only folder?",digest) else{return};call(["command":"review-file-write","root":u.deletingLastPathComponent().resolvingSymlinksInPath().path,"filename":u.lastPathComponent,"approvedDigest":digest,"approved":true])}
+    @objc func openReviewPacket(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard runHostedModal({p.runModal()}) == .OK,let u=p.url else{return};call(["command":"review-file-read","root":u.deletingLastPathComponent().resolvingSymlinksInPath().path,"filename":u.lastPathComponent,"approved":true]){r in self.show(r);guard let d=r["data"] as? [String:Any],let digest=d["digest"] as? String,self.confirm("Open exact encrypted review packet?",digest) else{return};self.call(["command":"review-channel-open","approvedDigest":digest,"approved":true])}}
     @objc func inspectReviewRequest(){call(["command":"review-request-inspect"]){r in self.show(r);if let d=r["data"] as? [String:Any],let c=d["composer"] as? [String:Any],let digest=c["approvalDigest"] as? String{self.reviewDigest.stringValue=digest}}}
     @objc func approveReviewRequest(){reviewed(["command":"review-request-approve","approvedDigest":reviewDigest.stringValue]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.outgoingReviewDigest=d["id"] as? String}}}
     @objc func importReviewResponse(){reviewed(["command":"review-response-import"]){r in self.show(r);if let d=r["data"] as? [String:Any],let id=d["id"] as? String{self.reviewID.stringValue=id;if !self.reviewDigest.stringValue.isEmpty{self.approvalDigest.stringValue=self.reviewDigest.stringValue}}}}
     @objc func clearReviewSession(){outgoingReviewDigest=nil;encryptedReviewDigest=nil;call(["command":"review-channel-reset"])}
-    func secretPrompt(_ title:String)->String?{let a=NSAlert();a.messageText=title;a.informativeText="Use a separate passphrase of at least 16 UTF-8 bytes. It will not be stored in the UI.";let field=NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:24));a.accessoryView=field;a.addButton(withTitle:"Continue");a.addButton(withTitle:"Cancel");let result=a.runModal() == .alertFirstButtonReturn ? field.stringValue:nil;field.stringValue="";return result}
+    func secretPrompt(_ title:String)->String?{let a=NSAlert();a.messageText=title;a.informativeText="Use a separate passphrase of at least 16 UTF-8 bytes. It will not be stored in the UI.";let field=NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:24));a.accessoryView=field;a.addButton(withTitle:"Continue");a.addButton(withTitle:"Cancel");let result=runHostedModal({a.runModal()}) == .alertFirstButtonReturn ? field.stringValue:nil;field.stringValue="";return result}
     @objc func backup(){guard let secret=secretPrompt("Encrypted identity recovery backup"),confirm("Export identity recovery package?","Encrypted local keys and workspace key only. Save separately from your device. This is not a backup of your workspace data.") else{return}
         call(["command":"backup","passphrase":secret,"approved":true]){r in
             guard r["ok"] as? Bool == true,let raw=r["recovery"] as? String,let data=Data(base64Encoded:raw),data.count<=256*1024 else{self.show(r);return}
-            let p=NSSavePanel();p.nameFieldStringValue="Paradise-recovery.enc";if p.runModal() == .OK,let url=p.url{do{try data.write(to:url,options:.withoutOverwriting);self.status.stringValue="Encrypted recovery saved."}catch{self.status.stringValue="Unable to save without overwriting."}}
+            let p=NSSavePanel();p.nameFieldStringValue="Paradise-recovery.enc";if self.runHostedModal({p.runModal()}) == .OK,let url=p.url{do{try data.write(to:url,options:.withoutOverwriting);self.status.stringValue="Encrypted recovery saved."}catch{self.status.stringValue="Unable to save without overwriting."}}
         }
     }
-    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard p.runModal() == .OK,let url=p.url else{return};guard let bytes=readSelectedRegular(url.path,limit:192*1024),let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
-    func windowWillClose(_ notification:Notification){closing=true;stopProfileAudio();clearPrivateViews();NotificationCenter.default.removeObserver(self);bridge.close();NSApp.terminate(nil)}
+    @objc func recover(){let p=NSOpenPanel();p.canChooseDirectories=false;p.allowsMultipleSelection=false;guard runHostedModal({p.runModal()}) == .OK,let url=p.url else{return};guard let bytes=readSelectedRegular(url.path,limit:192*1024),let old=secretPrompt("Recovery package passphrase"),let next=secretPrompt("New local vault passphrase"),confirm("Restore only into empty vault?","Existing vaults are never replaced. Workspace files must be restored independently.") else{return};call(["command":"recover","recovery":bytes.base64EncodedString(),"passphrase":old,"newPassphrase":next,"approved":true]){r in self.show(r);if r["unlocked"] as? Bool == true{self.accountStatus()}}}
+#if PARADISE_HOSTED_COMMUNITY
+    // Installed-shell smoke: the account remains locked and the same
+    // presentation is restored without any vault mutation or modal prompt.
+    func hostedPresentationSelfTest()->Bool{
+        guard hasHostedSurface,!unlocked,selectedActor==nil,!busy,!reviewing,
+              hostedSearchScope()==nil,hostedSearchEntries().isEmpty else{return false}
+        let savedStatus=status.stringValue,root=window.contentView
+        setHostedVisible(false)
+        let hiddenRefused = !presentationActive && hostedSearchEntries().isEmpty && profileAudioPlayer==nil &&
+            !confirm("Synthetic hidden confirmation","Never display approval while hidden")
+        setHostedVisible(true)
+        let end=Date().addingTimeInterval(12)
+        while !hasHostedSurface && Date()<end{RunLoop.current.run(until:Date(timeIntervalSinceNow:0.025))}
+        status.stringValue=savedStatus
+        return hiddenRefused && hasHostedSurface && window.contentView===root &&
+            !unlocked && selectedActor==nil && hostedSearchEntries().isEmpty && profileAudioPlayer==nil
+    }
+#endif
+    // Native package QA only. The caller has already created a real
+    // synthetic feed in the private host. No fabricated UI state is injected.
+    fileprivate func smokeHostedCommunity(actor:String)->Bool{
+        guard hosted,window.contentView !== contentSurface,contentSurface.window===window else{return false}
+        func wait(_ check:()->Bool)->Bool{
+            let deadline=Date().addingTimeInterval(12)
+            while Date()<deadline{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.025))}
+            return false
+        }
+        setHostedVisible(true)
+        guard wait({self.hasHostedSurface && self.hostedSearchScope()?.actor==actor}),
+            let first=hostedSearchScope(),let entry=hostedSearchEntries().first,
+            !selectHostedRoute("invalid-command"),!selectHostedSearchEntry("not-in-feed"),
+            selectHostedSearchEntry(entry.id),!communityContext.isHidden,
+            communitySelected?["id"] as? String==entry.id else{return false}
+        dismissCommunityContext()
+        guard communityContext.isHidden,canLeaveHostedRoute else{return false}
+        setHostedVisible(false)
+        let outer=contentSurface.superview
+        contentSurface.removeFromSuperview()
+        guard hostedSearchScope()==nil,hostedSearchEntries().isEmpty,!selectHostedSearchEntry(entry.id),
+              profileAudioPlayer==nil,contentSurface.window==nil else{return false}
+        guard let outer=outer else{return false}
+        outer.addSubview(contentSurface);contentSurface.frame=outer.bounds
+        setHostedVisible(true)
+        guard wait({self.hostedSearchScope()?.actor==actor}),
+              hostedSearchScope()?.revision != first.revision,window.contentView===outer else{return false}
+        lock()
+        guard wait({!self.unlocked && !self.busy}),hostedSearchEntries().isEmpty,communityRows.arrangedSubviews.isEmpty else{return false}
+        closeResources()
+        return wait({!self.bridge.isRunning})
+    }
+    func closeResources(){
+        guard !closing else{return}
+        closing=true;hostedVisible=false;hostedValidation=false;needsHostedRefresh=false;needsHostedCancel=false;presentationGeneration &+= 1
+        invalidateHostedSearch()
+        stopProfileAudio();livingPreview.suspendPresentation();livingDraftPreview.suspendPresentation()
+        clearPrivateViews();unlocked=false;refreshButtons()
+        if let observer=miniaturizeObserver{NotificationCenter.default.removeObserver(observer);miniaturizeObserver=nil}
+        NotificationCenter.default.removeObserver(self);bridge.close()
+    }
+    func windowWillClose(_ notification:Notification){
+        guard !hosted else{return}
+        closeResources();NSApp.terminate(nil)
+    }
 }
 private func nativeLivingSmoke(_ args:[String])->Bool{
     // Only called by package QA with a new synthetic owner-only root.
@@ -1678,8 +2020,25 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         ask(second,["command":"lock"])?["ok"] as? Bool==true else{return false}
     preview.clear()
     print("PASS: native profile renderer and real signed private/save/publish/reopened vault bridge.")
+    // Reopen the synthetic account via the real private bridge, then exercise
+    // hosted view attachment, private search revocation, lock, and shutdown.
+    guard ask(second,["command":"unlock","passphrase":secret,"create":false,"approved":true])?["ok"] as? Bool==true,
+        ask(second,["command":"select","actor":actor,"approved":true])?["ok"] as? Bool==true else{return false}
+    let shell=NSWindow(contentRect:NSRect(x:0,y:0,width:880,height:720),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let outer=NSView(frame:NSRect(x:0,y:0,width:880,height:720))
+    shell.title="Synthetic hosted Community";shell.contentView=outer;shell.isReleasedWhenClosed=false
+    var invalidations=0
+    let hosted=LocalSocialPanel(bridge:second,route:"feed",hostedIn:shell,onRemix:{false},onAppearance:{_ in true},onSearchInvalidated:{invalidations+=1})
+    outer.addSubview(hosted.contentSurface);hosted.contentSurface.frame=outer.bounds
+    hosted.contentSurface.autoresizingMask=[.width,.height]
+    shell.makeKeyAndOrderFront(nil)
+    defer{hosted.closeResources();shell.orderOut(nil)}
+    guard shell.title=="Synthetic hosted Community",shell.delegate==nil,
+          hosted.smokeHostedCommunity(actor:actor),invalidations>0 else{return false}
+    print("PASS: real local Community feed in the existing shell, route hide/reopen, scoped search, lock, and private host shutdown.")
     return true
 }
+#if !PARADISE_HOSTED_COMMUNITY
 @main struct LocalSocialEntry {
     static func main(){
         var a=Array(CommandLine.arguments.dropFirst())
@@ -1695,3 +2054,5 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true);app.run()
     }
 }
+
+#endif

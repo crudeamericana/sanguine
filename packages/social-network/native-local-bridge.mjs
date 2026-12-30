@@ -78,7 +78,35 @@ export async function createNativeLocalService(root,sharedRoot=null){
  function perform(input){const work=queue.then(async()=>{try{return await command(input)}catch(e){return {ok:false,text:String(e.message).slice(0,400)}}});queue=work.catch(()=>{});return work}
  return Object.freeze({perform,close:async()=>{await queue;await lock()}});
 }
-async function main(){const root=process.argv[2];if(![3,4].includes(process.argv.length))throw Error('Trusted local root required');const service=await createNativeLocalService(root,process.argv[3]??null);try{
- for await(const line of boundedLocalLines(process.stdin)){let reply;try{const input=JSON.parse(line);if((input?.kind==='protocol-hello'||input?.format==='paradise.local.v1')&&canonical(input)!==line)throw Error('Noncanonical protocol frame');reply=await service.perform(input);let bytes=Buffer.byteLength(JSON.stringify(reply));if(bytes>LIMIT)reply={ok:false,text:'Local response too large'}}catch{reply={ok:false,text:'Invalid local request'}}process.stdout.write(JSON.stringify(reply)+'\n');}
- }finally{await service.close()}}
+async function main(){
+ const root=process.argv[2];
+ if(![3,4].includes(process.argv.length))throw Error('Trusted local root required');
+ const service=await createNativeLocalService(root,process.argv[3]??null);
+ // Stop accepting new frames on shell shutdown, but let the already accepted
+ // command and the exact private service queue finish. SIGTERM is not a
+ // permission to abandon a vault/private-state lease or unlink a foreign lock.
+ let stopping=false;
+ const stop=()=>{if(stopping)return;stopping=true;process.stdin.destroy()};
+ process.on('SIGTERM',stop);process.on('SIGINT',stop);
+ // A closed parent response pipe is also a shutdown, not a reason to exit
+ // before the private service closes. Other output failures retain failure.
+ process.stdout.on('error',error=>{if(error.code!=='EPIPE')process.exitCode=1;stop()});
+ try{
+  for await(const line of boundedLocalLines(process.stdin)){
+   if(stopping)break;
+   let reply;
+   try{
+    const input=JSON.parse(line);
+    if((input?.kind==='protocol-hello'||input?.format==='paradise.local.v1')&&canonical(input)!==line)throw Error('Noncanonical protocol frame');
+    reply=await service.perform(input);
+    if(Buffer.byteLength(JSON.stringify(reply))>LIMIT)reply={ok:false,text:'Local response too large'}
+   }catch{reply={ok:false,text:'Invalid local request'}}
+   if(stopping)break;
+   process.stdout.write(JSON.stringify(reply)+'\n');
+  }
+ }catch(error){if(!stopping)throw error}
+ finally{
+  try{await service.close()}finally{process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop)}
+ }
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{process.exitCode=1});

@@ -102,6 +102,27 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.contentSurface.window===window}
     var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
 #endif
+#if PARADISE_HOSTED_COMMUNITY
+    private var communityHome:NSView?,communitySurface:NSView?
+    private var inlineCommunity:LocalSocialPanel?
+    private var communityGeneration:UUID?
+    private let communityBack=NSButton(title:"Community home",target:nil,action:nil)
+    var hasInlineCommunity:Bool{inlineCommunity?.contentSurface.window===window && inlineCommunity?.hasHostedSurface==true}
+    var communityHostStopped:Bool{inlineCommunity?.bridge.isRunning != true}
+    func hostedCommunitySelfTest()->Bool{inlineCommunity?.hostedPresentationSelfTest()==true}
+#endif
+#if PARADISE_HOSTED_AGENT
+    private var agentHome:NSView?,agentSurface:NSView?
+    private var inlineAgent:LocalAgentPanel?
+    private let agentBack=NSButton(title:"Agent home",target:nil,action:nil)
+    var hasInlineAgent:Bool{inlineAgent?.contentSurface.window===window && inlineAgent?.bridge.child.isRunning==true}
+    var agentHostStopped:Bool{inlineAgent?.bridge.child.isRunning != true}
+    var agentSessionIdle:Bool{inlineAgent?.connected==false && inlineAgent?.busy==false && inlineAgent?.last==nil}
+    func hostedAgentSelfTest()->Bool{inlineAgent?.hostedPresentationSelfTest()==true}
+#endif
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+    private let searchButton=NSButton(title:"Search Paradise",target:nil,action:nil)
+#endif
     var settingsPage:NSView?,developerPage:NSView?
     var pageWidths:[ObjectIdentifier:NSLayoutConstraint]=[:]
     var area:LauncherArea = .workspace
@@ -167,7 +188,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // A verified Remix handoff returns the primary shell to its Canvas
         // route. Opening the isolated editor below remains the same trusted
         // handoff and independently reviewed draft; it is not publication.
-        showArea(.workspace)
+        guard showArea(.workspace) else{return}
 #if PARADISE_INLINE_CANVAS
         openTools("remix")
         return
@@ -270,8 +291,14 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure])
         rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=ParadiseTheme.spaceSM
         rail.widthAnchor.constraint(equalToConstant:180).isActive=true
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        searchButton.target=self;searchButton.action=#selector(openSearch)
+        searchButton.keyEquivalent="k";searchButton.keyEquivalentModifierMask = .command
+        searchButton.setAccessibilityLabel("Search Paradise");searchButton.toolTip="Find open local items (Command-K)"
+        rail.insertArrangedSubview(searchButton,at:4)
+#endif
         for view in rail.arrangedSubviews{view.widthAnchor.constraint(equalTo:rail.widthAnchor).isActive=true}
-        if let separator=rail.arrangedSubviews[4] as? NSBox{separator.boxType = .separator}
+        if let separator=rail.arrangedSubviews.first(where:{$0 is NSBox}) as? NSBox{separator.boxType = .separator}
         pageHost.orientation = .vertical;pageHost.alignment = .leading;pageHost.spacing=ParadiseTheme.spaceXXL
         let scroll=routeScroll;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
         let content=ParadiseScrollDocument();content.addSubview(pageHost);pageHost.translatesAutoresizingMaskIntoConstraints=false
@@ -302,19 +329,63 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #else
         window.minSize=NSSize(width:760,height:520)
 #endif
+#if PARADISE_HOSTED_COMMUNITY
+        communityHome=pages[.community];communityBack.target=self;communityBack.action=#selector(showCommunityHome)
+#endif
+#if PARADISE_HOSTED_AGENT
+        agentHome=pages[.agent];agentBack.target=self;agentBack.action=#selector(showAgentHome)
+#endif
         window.center()
         renderNavigation()
         window.initialFirstResponder=workspaceNav
         window.recalculateKeyViewLoop()
         sample.isEnabled = !FileManager.default.fileExists(atPath:root.appendingPathComponent("workspace/approved-widget.txt").path)
     }
-    private func showArea(_ next:LauncherArea){
+    // A route switch cannot move a review/approval to a different screen.
+    // Navigation remains presentation-only; local hosts start on explicit actions.
+    private func canLeaveCurrentArea(for next:LauncherArea)->Bool{
+        guard !shuttingDown else{return false}
+        guard area != next else{return true}
+#if PARADISE_INLINE_CANVAS
+        if area == .workspace && inlinePanel?.canLeaveHostedRoute==false{return false}
+#endif
+#if PARADISE_HOSTED_COMMUNITY
+        if area == .community && inlineCommunity?.canLeaveHostedRoute==false{return false}
+#endif
+#if PARADISE_HOSTED_AGENT
+        if area == .agent && inlineAgent?.busy==true{return false}
+#endif
+        return true
+    }
+    private func synchronizeHostedVisibility(){
+#if PARADISE_HOSTED_COMMUNITY
+        inlineCommunity?.setHostedVisible(area == .community && communitySurface != nil && pages[.community] === communitySurface)
+#endif
+#if PARADISE_HOSTED_AGENT
+        inlineAgent?.setHostedVisible(area == .agent && agentSurface != nil && pages[.agent] === agentSurface)
+#endif
+    }
+    private func hideCurrentHostedRoute(){
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        ParadiseSearchPanel.invalidate(in:window)
+#endif
+#if PARADISE_HOSTED_COMMUNITY
+        if area == .community{inlineCommunity?.setHostedVisible(false)}
+#endif
+#if PARADISE_HOSTED_AGENT
+        if area == .agent{inlineAgent?.setHostedVisible(false)}
+#endif
+    }
+    @discardableResult private func showArea(_ next:LauncherArea)->Bool{
+        guard canLeaveCurrentArea(for:next) else{renderNavigation();status.stringValue="Finish the current local action first.";return false}
         let changed=area != next
         if changed{
+            hideCurrentHostedRoute()
             routeOffsets[area]=routeScroll.contentView.bounds.minY
             area=next;settingsOpen=false;developerOpen=false
         }
         renderNavigation()
+        synchronizeHostedVisibility()
         if changed{
             routeScroll.layoutSubtreeIfNeeded()
             let clip=routeScroll.contentView
@@ -322,6 +393,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             clip.scroll(to:NSPoint(x:0,y:min(max(0,routeOffsets[next] ?? 0),limit)))
             routeScroll.reflectScrolledClipView(clip)
         }
+        return true
     }
     @objc func selectArea(_ sender:NSButton){
         guard [workspaceNav,communityNav,agentNav].contains(where:{$0===sender}),let next=LauncherArea(rawValue:sender.tag) else{return}
@@ -330,7 +402,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             renderNavigation();status.stringValue="Finish the current Canvas action first.";return
         }
 #endif
-        showArea(next)
+        guard showArea(next) else{return}
         // If full keyboard access permits this button to take focus, restore
         // it to the still-mounted navigation rather than a detached page.
         _=window.makeFirstResponder(sender)
@@ -466,11 +538,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_INLINE_CANVAS
     @objc func openWorkspace(){openTools("canvas")}
     @objc func openBloodWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
-    private func scrollCanvasToTop(){
-        routeScroll.layoutSubtreeIfNeeded()
-        routeScroll.contentView.scroll(to:.zero)
-        routeScroll.reflectScrolledClipView(routeScroll.contentView)
-    }
+    private func scrollCanvasToTop(){scrollRouteToTop()}
     @objc func showCanvasHome(){
         guard !shuttingDown,let home=canvasHome,inlinePanel?.busy != true else{return}
         pages[.workspace]=home;showArea(.workspace);scrollCanvasToTop()
@@ -478,6 +546,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #else
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
 #endif
+    private func scrollRouteToTop(){
+        routeScroll.layoutSubtreeIfNeeded()
+        routeScroll.contentView.scroll(to:.zero)
+        routeScroll.reflectScrolledClipView(routeScroll.contentView)
+    }
     @objc func openTerminal(){
         // Only the human-operated local terminal, fixed packaged executable.
         let fm=FileManager.default
@@ -518,27 +591,70 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }catch{status.stringValue="Couldn't open the Blood guide."}
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
-    @objc func openLocalAgent(){let d=root.appendingPathComponent("agent-plan");do{try privateDir(d);child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs"),bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path],cwd:root)}catch{status.stringValue="AI connections unavailable"}}
+    @objc func openLocalAgent(){
+        let d=root.appendingPathComponent("agent-plan")
+        do{
+            guard canLeaveCurrentArea(for:.agent) else{status.stringValue="Finish the current local action first.";return}
+            try privateDir(d)
+#if PARADISE_HOSTED_AGENT
+            let panel:LocalAgentPanel
+            if let existing=inlineAgent, !existing.closed{
+                guard existing.bridge.child.isRunning else{throw NSError(domain:"Paradise",code:1)}
+                panel=existing
+            }else{
+                guard inlineAgent?.bridge.child.isRunning != true else{status.stringValue="Waiting for the local Agent connection to close.";return}
+                inlineAgent?.closeResources()
+                let bridge=try DemoBridge(executable:bin("node").path,script:resource("packages/agent-host/local-bridge.mjs"),extra:["11434",bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path])
+                panel=LocalAgentPanel(bridge:bridge,hostedIn:window,onShowChat:{[weak self] in self?.openLocalAgent()})
+                let bar=NSStackView(views:[agentBack]);bar.orientation = .horizontal
+                let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
+                panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
+                panel.contentSurface.heightAnchor.constraint(greaterThanOrEqualToConstant:560).isActive=true
+                inlineAgent=panel;agentSurface=surface
+            }
+            guard let surface=agentSurface else{throw NSError(domain:"Paradise",code:1)}
+            let changed=pages[.agent] !== surface
+            pages[.agent]=surface
+            guard showArea(.agent) else{return}
+            if changed{scrollRouteToTop()}
+            status.stringValue="Agent · optional local connection"
+#else
+            child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs"),bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path],cwd:root)
+#endif
+        }catch{status.stringValue="AI connections unavailable. Reopen Paradise to recover."}
+    }
+#if PARADISE_HOSTED_AGENT
+    @objc private func showAgentHome(){
+        guard !shuttingDown,inlineAgent?.busy != true,let home=agentHome else{return}
+        inlineAgent?.setHostedVisible(false)
+        pages[.agent]=home;_ = showArea(.agent);scrollRouteToTop()
+    }
+#endif
     @objc func openPhase3(){openTools("catalog")}
     @objc func openTemplates(){openTools("templates")}
     @objc func openBrowser(){openTools("browser")}
     @objc func openMedia(){openTools("media")}
-    func openTools(_ route:String){
+    @discardableResult func openTools(_ route:String)->Bool{
+        guard canLeaveCurrentArea(for:.workspace) else{status.stringValue="Finish the current local action first.";return false}
         let d=root.appendingPathComponent("phase3-tools")
 #if PARADISE_INLINE_CANVAS
-        guard !shuttingDown,let selected=WorkspaceRoute(rawValue:route) else{return}
+        guard !shuttingDown,let selected=WorkspaceRoute(rawValue:route) else{return false}
         do{
             try privateDir(d)
             // Exactly the same fixed packaged bridge and private roots as the
             // previously supervised Tools window. No arbitrary route payload.
             let panel:ToolPanel
             if let existing=inlinePanel{
-                guard existing.bridge.child.isRunning,!existing.closing else{status.stringValue="Canvas connection closed. Reopen Paradise to recover.";return}
-                guard existing.selectRoute(selected) else{status.stringValue="Finish the current Canvas action first.";return}
+                guard existing.bridge.child.isRunning,!existing.closing else{status.stringValue="Canvas connection closed. Reopen Paradise to recover.";return false}
+                if selected == .remix && !existing.canReceiveHostedRemix{status.stringValue="Finish or discard the current private Canvas draft first.";return false}
+                guard existing.selectRoute(selected) else{status.stringValue="Finish the current Canvas action first.";return false}
                 panel=existing
             }else{
                 let bridge=try ToolBridge(node:bin("node").path,script:resource("packages/phase3-host/native-bridge.mjs"),root:d.path,appStore:root.appendingPathComponent("app-store").path,workspace:root.appendingPathComponent("workspace").path)
                 panel=ToolPanel(bridge:bridge,root:d,route:selected,hostedIn:window)
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+                panel.onSearchInvalidated={[weak self] in if let window=self?.window{ParadiseSearchPanel.invalidate(in:window)}}
+#endif
                 let bar=NSStackView(views:[canvasBack,bloodPreview]);bar.orientation = .horizontal;bar.spacing=ParadiseTheme.spaceSM
                 let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
                 panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
@@ -548,14 +664,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             guard let surface=inlineSurface else{throw NSError(domain:"Paradise",code:1)}
             let changed=pages[.workspace] !== surface
             pages[.workspace]=surface;showArea(.workspace)
+            guard area == .workspace else{return false}
             if changed{scrollCanvasToTop()}
-            if selected == .remix{panel.receiveRemixRoute()}
-            else{panel.startRoute(selected)}
-            status.stringValue="Canvas · local workspace"
-        }catch{status.stringValue="Canvas unavailable. Try opening it again."}
+            if selected == .remix{
+                guard panel.receiveRemixRoute() else{status.stringValue="Your private draft is retained; open it when Canvas is ready.";return false}
+            }else{panel.startRoute(selected)}
+            status.stringValue="Canvas · local workspace";return true
+        }catch{status.stringValue="Canvas unavailable. Try opening it again.";return false}
 #else
-        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path,route],cwd:root)}
-        catch{status.stringValue="Workspace tools unavailable"}
+        do{try privateDir(d);child("workspace tools",bin("phase3-tools"),[bin("node").path,resource("packages/phase3-host/native-bridge.mjs"),d.path,root.appendingPathComponent("app-store").path,root.appendingPathComponent("workspace").path,route],cwd:root);return children["workspace tools"]?.isRunning==true}
+        catch{status.stringValue="Workspace tools unavailable";return false}
 #endif
     }
     @objc func openSocialLocal(){openSocial("feed")}
@@ -563,6 +681,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     @objc func openRooms(){openSocial("rooms")}
     @objc func openAppearance(){openSocial("profile")}
     func openSocial(_ route:String){
+        guard canLeaveCurrentArea(for:.community) else{status.stringValue="Finish the current local action first.";return}
         let d=root.appendingPathComponent("local-social")
         do{
             let shared=root.appendingPathComponent("app-store")
@@ -576,9 +695,140 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 try privateDir(url)
                 guard canonicalPath(url.path)==exact else{throw NSError(domain:"Sanguine",code:1)}
             }
+#if PARADISE_HOSTED_COMMUNITY
+            guard LocalSocialPanel.routes.contains(route) else{return}
+            let panel:LocalSocialPanel
+            if let existing=inlineCommunity,existing.bridge.isRunning{
+                guard existing.selectHostedRoute(route) else{status.stringValue="Finish the current Community action first.";return}
+                panel=existing
+            }else{
+                inlineCommunity?.closeResources()
+                let generation=UUID()
+                communityGeneration=generation
+                let bridge=try LocalSocialBridge(node:bin("node").path,script:resource("packages/social-network/native-local-bridge.mjs"),root:owner+"/local-social",appStoreRoot:owner+"/app-store")
+                panel=LocalSocialPanel(bridge:bridge,route:route,hostedIn:window,
+                    onRemix:{[weak self] in self?.openHostedRemix(generation) ?? false},
+                    onAppearance:{[weak self] cosmetics in self?.applyHostedAppearance(cosmetics,generation:generation) ?? false},
+                    onSearchInvalidated:{[weak self] in self?.invalidateHostedSearch()})
+                let bar=NSStackView(views:[communityBack]);bar.orientation = .horizontal
+                let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
+                panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
+                panel.contentSurface.heightAnchor.constraint(greaterThanOrEqualToConstant:560).isActive=true
+                inlineCommunity=panel;communitySurface=surface
+            }
+            guard let surface=communitySurface else{throw NSError(domain:"Paradise",code:1)}
+            let changed=pages[.community] !== surface
+            pages[.community]=surface
+            guard showArea(.community) else{return}
+            if changed{scrollRouteToTop()}
+            status.stringValue="Community · local workspace"
+#else
             child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),owner+"/local-social",route,owner+"/app-store"],cwd:root)
+#endif
         }catch{status.stringValue="Local social workspace unavailable"}
     }
+#if PARADISE_HOSTED_COMMUNITY
+    @objc private func showCommunityHome(){
+        guard !shuttingDown,inlineCommunity?.canLeaveHostedRoute != false,let home=communityHome else{return}
+        inlineCommunity?.setHostedVisible(false)
+        pages[.community]=home;_ = showArea(.community);scrollRouteToTop()
+    }
+    private func openHostedRemix(_ generation:UUID)->Bool{
+        guard !shuttingDown,communityGeneration==generation,area == .community,
+              inlineCommunity?.bridge.isRunning==true,inlineCommunity?.canLeaveHostedRoute != false else{return false}
+        // Callback is emitted only by the existing exact approved local
+        // handoff; the workspace host independently validates that handoff.
+        return openTools("remix")
+    }
+    private func applyHostedAppearance(_ cosmetics:[String:Any]?,generation:UUID)->Bool{
+        guard communityGeneration==generation else{return false}
+        if shuttingDown && cosmetics != nil{return false}
+#if PARADISE_HOSTED_AGENT
+        // No implicit Agent start or retained recipe. The already-open local
+        // panel independently validates inert cosmetic fields.
+        guard let panel=inlineAgent,!panel.closed,panel.bridge.child.isRunning else{return cosmetics==nil}
+        return panel.applyHostedAppearance(cosmetics)
+#else
+        return cosmetics==nil
+#endif
+    }
+    private func invalidateHostedSearch(){
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_AGENT
+        ParadiseSearchPanel.invalidate(in:window)
+#endif
+    }
+#endif
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+    // Explicit Step 4 source preview only; the Step 3 package does not
+    // define PARADISE_LOCAL_SEARCH or ship its prototype module.
+    private func fixedSearchEntries()->[ParadiseSearchEntry]{
+        // A route selection is presentation only. The fixed allowlist never
+        // includes destructive, metered, provider, credential or publish actions.
+        [
+            .init(id:"canvas",kind:"route",title:"Canvas",context:"Your local creative workspace"),
+            .init(id:"community",kind:"route",title:"Community",context:"Feed and people"),
+            .init(id:"agent",kind:"route",title:"Agent",context:"Optional AI connections"),
+            .init(id:"tools",kind:"route",title:"Canvas tools",context:"Create and arrange"),
+            .init(id:"templates",kind:"route",title:"Starter layouts",context:"Canvas"),
+            .init(id:"feed",kind:"route",title:"Feed & people",context:"Community"),
+            .init(id:"profile",kind:"route",title:"Profile & appearance",context:"Community"),
+            .init(id:"repositories",kind:"route",title:"Repositories",context:"Community"),
+            .init(id:"rooms",kind:"route",title:"Rooms",context:"Community"),
+            .init(id:"connections",kind:"route",title:"AI chat & connections",context:"Agent"),
+            .init(id:"settings",kind:"route",title:"Settings & help",context:"Local controls")
+        ]
+    }
+    private func searchSnapshot()->ParadiseSearchSnapshot{
+        var entries=fixedSearchEntries(),scopes:[String:ParadiseSearchScope]=[:]
+#if PARADISE_INLINE_CANVAS
+        if area == .workspace,let panel=inlinePanel,hasInlineBoard,let revision=panel.hostedSearchRevision(){
+            scopes["canvas"]=ParadiseSearchScope(actor:"local",revision:revision)
+            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:"widget",title:$0.title,context:"Canvas · local tool",action:.openItem,scope:"canvas",actor:"local",revision:revision)}
+        }
+#endif
+        if area == .community,let panel=inlineCommunity,hasInlineCommunity,let scope=panel.hostedSearchScope(){
+            scopes["community"]=ParadiseSearchScope(actor:scope.actor,revision:scope.revision)
+            entries += panel.hostedSearchEntries().map{ParadiseSearchEntry(id:$0.id,kind:"post",title:$0.title,context:$0.subtitle,action:.openItem,scope:"community",actor:scope.actor,revision:scope.revision)}
+        }
+        return ParadiseSearchSnapshot(entries:entries,scopes:scopes)
+    }
+    @objc func openSearch(){
+        guard !shuttingDown else{return}
+        _=ParadiseSearchPanel.show(in:window,snapshot:{[weak self] in self?.searchSnapshot() ?? ParadiseSearchSnapshot(entries:[])},onNavigate:{[weak self] entry in self?.navigateSearch(entry)})
+    }
+    private func navigateSearch(_ entry:ParadiseSearchEntry){
+        guard !shuttingDown else{return}
+        if entry.action == .openItem{
+            // Even after palette validation, recheck actual current panel
+            // revision and visibility; selecting does not mutate host state.
+#if PARADISE_INLINE_CANVAS
+            if entry.scope=="canvas",area == .workspace,let panel=inlinePanel,hasInlineBoard,entry.actor=="local",entry.revision==panel.hostedSearchRevision(){
+                _=panel.selectHostedSearchEntry(entry.id);return
+            }
+#endif
+            if entry.scope=="community",area == .community,let panel=inlineCommunity,hasInlineCommunity,let scope=panel.hostedSearchScope(),entry.actor==scope.actor,entry.revision==scope.revision{
+                _=panel.selectHostedSearchEntry(entry.id);return
+            }
+            return
+        }
+        guard entry.action == .openRoute,entry.scope==nil,entry.actor==nil,entry.revision==nil,
+              fixedSearchEntries().contains(where:{$0.id==entry.id}) else{return}
+        switch entry.id{
+        case "canvas":_ = showArea(.workspace)
+        case "community":_ = showArea(.community)
+        case "agent":_ = showArea(.agent)
+        case "tools":openPhase3()
+        case "templates":openTemplates()
+        case "feed":openSocialLocal()
+        case "profile":openAppearance()
+        case "repositories":openRepos()
+        case "rooms":openRooms()
+        case "connections":openLocalAgent()
+        case "settings":if !settingsOpen{toggleSettings()}
+        default:break
+        }
+    }
+#endif
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
         do{try privateDir(d);child("private recall",bin("companion"),["--private-recall",bin("node").path,resource("packages/recall/native-bridge.mjs"),d.path],cwd:root)}
@@ -641,6 +891,27 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             running.append(host)
         }
 #endif
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+        ParadiseSearchPanel.invalidate(in:window)
+#endif
+#if PARADISE_HOSTED_COMMUNITY
+        if let panel=inlineCommunity{
+            panel.closeResources()
+            // Normal EOF must let the private service release its exact
+            // vault and state leases. Only send SIGTERM after this bounded
+            // grace, and the real bridge also drains accepted work on signal.
+            let deadline=Date().addingTimeInterval(3)
+            while panel.bridge.isRunning && Date()<deadline{Thread.sleep(forTimeInterval:0.025)}
+            running.append(panel.bridge.child)
+            communityGeneration=nil
+        }
+#endif
+#if PARADISE_HOSTED_AGENT
+        if let panel=inlineAgent{
+            panel.closeResources()
+            running.append(panel.bridge.child)
+        }
+#endif
         for p in running where p.isRunning{p.terminate()}
         // Terminal performs bounded child-group shutdown on SIGTERM. Give it
         // that window; no new helper can open from an asynchronous callback.
@@ -678,6 +949,9 @@ struct LauncherEntry {
             l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty,
                   l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{exit(41)}
             l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{exit(42)}
+#if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+            guard ParadiseSearchPanel.selfTest() else{exit(57)}
+#endif
             let originalPage=l.pageHost.arrangedSubviews.first
             l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(51)}
             l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty,
@@ -705,6 +979,18 @@ struct LauncherEntry {
             l.workspaceNav.performClick(nil);guard wait({l.hasInlineBoard}),l.window.contentView===shell else{exit(55)}
             l.openBloodWorkspace()
 #endif
+#if PARADISE_HOSTED_COMMUNITY
+            l.openSocialLocal()
+            guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.hostedCommunitySelfTest() else{exit(58)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{exit(59)}
+            l.communityNav.performClick(nil);guard wait({l.hasInlineCommunity}),l.window.contentView===shell else{exit(60)}
+#endif
+#if PARADISE_HOSTED_AGENT
+            l.openLocalAgent()
+            guard wait({l.hasInlineAgent}),l.agentSessionIdle,l.window.contentView===shell,l.children["local agent"]==nil,l.hostedAgentSelfTest() else{exit(61)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{exit(62)}
+            l.agentNav.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{exit(63)}
+#endif
             guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
             guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
             l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
@@ -728,9 +1014,18 @@ struct LauncherEntry {
 #if PARADISE_INLINE_CANVAS
             guard l.inlineHostStopped else{exit(56)}
 #endif
+#if PARADISE_HOSTED_COMMUNITY
+            guard l.communityHostStopped else{exit(64)}
+#endif
+#if PARADISE_HOSTED_AGENT
+            guard l.agentHostStopped else{exit(65)}
+#endif
             print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
 #if PARADISE_INLINE_CANVAS
             print("PASS: primary same-process AppKit Canvas surface stayed attached to the primary shell and received a board snapshot through the separate native host.")
+#endif
+#if PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
+            print("PASS: explicit local Community and optional disconnected Agent surfaces mount, switch and close in the primary shell; no social or agent child window was launched.")
 #endif
         }else{
 #if PARADISE_INLINE_CANVAS
