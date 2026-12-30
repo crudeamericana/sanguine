@@ -9,7 +9,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-**Unified Step 2 candidate:** [Native Canvas implementation and verification](docs/paradise-unified-step2.md) — same-window AppKit Canvas source, view-only camera and direct manipulation, reviewed typed batches and private agent proposals, bounded durable undo/recovery and memoized Blood rendering. Complete native compilation, actual gestures/visual acceptance and private installer remain held. No new dependencies; Blood 0.0.23.
+**Unified Step 2 candidate:** [Native Canvas implementation and verification](docs/paradise-unified-step2.md) — same-window AppKit Canvas source, view-only camera and direct manipulation, reviewed typed batches and private agent proposals, bounded durable undo/recovery and memoized Blood rendering. **378/378 portable tests passed, zero failures or skips** ([exact public Ubuntu proof](https://github.com/crudeamericana/sanguine/actions/runs/52711870846)); 5/5 independent protocol checks passed. Complete native compilation, actual gestures/visual acceptance and private installer remain held. No new dependencies; Blood 0.0.23.
 
 **Unified Step 1 candidate:** [implementation and verification](docs/paradise-unified-step1.md) — persistent route shell, deterministic shared Sanguine palette, contextual Community/Agent/Tools. **342/342 portable checks passed** on one free standard Ubuntu runner against the exact source, including the real Unix ACP socket fixture ([verified run](https://github.com/crudeamericana/sanguine/actions/runs/52599252597)). Five independent protocol checks passed. Native compilation and actual same-window renderer integration are explicitly held.
 
