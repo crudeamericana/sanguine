@@ -278,7 +278,10 @@ pub fn refresh_workspace(mut state: Workspace) needs { std.sys.Fs } {
         if present != state.has_widget || text != state.widget_text {
             state.has_widget = present
             state.widget_text = move text
-            state.scene_revision += 1
+            // Keep the legacy projection warm, but it is not visible while
+            // the accepted board is active. Leaving the board already bumps
+            // the revision and displays the latest accepted legacy widget.
+            if !state.board_active { state.scene_revision += 1 }
         }
     }
     if appearance is .Some(value) {
@@ -359,7 +362,16 @@ fn theme_space_lg() -> f32 { 16.0 }
 fn theme_space_xl() -> f32 { 24.0 }
 // END GENERATED PARADISE THEME
 
-fn panel(mut v: ui.View<Msg>, key: str, title: str, height: f32, value: str, detail: str, appearance: Appearance) {
+// Intern matching styles once per rendered group, not once per panel.
+// These IDs belong to this draw only; never retain them in Workspace.
+priv struct PanelStyles {
+    surface: ui.StyleId,
+    head: ui.StyleId,
+    body: ui.StyleId,
+    soft: ui.StyleId,
+}
+
+fn panel_styles(mut v: ui.View<Msg>, appearance: Appearance) -> PanelStyles {
     let fill = theme_surface(appearance)
     let ink = theme_text(appearance)
     let border = theme_border(appearance)
@@ -367,10 +379,14 @@ fn panel(mut v: ui.View<Msg>, key: str, title: str, height: f32, value: str, det
     let head = v.style(ui.Style { font: ui.Font.sized(theme_title_size(), ui.FACE_SEMIBOLD), color: .Some(ink) })
     let body = v.style(ui.Style { color: .Some(ink) })
     let soft = v.style(ui.Style { color: .Some(theme_secondary(appearance)) })
-    v.col(key, ui.Box { w: .Fill, h: .Hug, min_h: height, gap: theme_space_sm(), style: surface, pad: ui.Insets.all(theme_space_lg()) }) { mut v =>
-        v.text("title", title, head)
-        v.text("value", value, body)
-        if detail != "" { v.text("detail", detail, soft) }
+    PanelStyles { surface: surface, head: head, body: body, soft: soft }
+}
+
+fn panel(mut v: ui.View<Msg>, key: str, title: str, height: f32, value: str, detail: str, styles: PanelStyles) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, min_h: height, gap: theme_space_sm(), style: styles.surface, pad: ui.Insets.all(theme_space_lg()) }) { mut v =>
+        v.text("title", title, styles.head)
+        v.text("value", value, styles.body)
+        if detail != "" { v.text("detail", detail, styles.soft) }
     }
 }
 
@@ -456,7 +472,8 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
         v.scroll("canvas", ui.Box { w: .Fill, h: .Fill, gap: theme_space_md() }) { mut v =>
             if s.board_active {
                 if s.board.len() == 0 {
-                    panel(mut v, "empty-board", "Make it yours", 136.0, "Your Canvas is empty.", "Add a tool in Tools, or ask your AI to make one.", s.appearance)
+                    let styles = panel_styles(mut v,s.appearance)
+                    panel(mut v, "empty-board", "Make it yours", 136.0, "Your Canvas is empty.", "Add a tool in Tools, or ask your AI to make one.", styles)
                 }
                 let spatial = false
                 for card in s.board {
@@ -477,21 +494,23 @@ pub fn draw(s: Workspace, mut v: ui.View<Msg>) {
                 // drawing stays outside this memoized subtree (the toolkit
                 // deliberately does not memoize custom canvas callbacks).
                 v.col_rev("board-cards", s.scene_revision, ui.Box { w: .Fill, gap: theme_space_md() }) { mut v =>
+                    let styles = panel_styles(mut v,s.appearance)
                     let index = 0u64
                     for card in s.board {
-                        panel(mut v, card.slot_id, if spatial { board_map_title(index) } else { "Your tool" }, if card.expanded { 208.0 } else { 136.0 }, card.text, "", s.appearance)
+                        panel(mut v, card.slot_id, if spatial { board_map_title(index) } else { "Your tool" }, if card.expanded { 208.0 } else { 136.0 }, card.text, "", styles)
                         index += 1
                     }
-                    panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
+                    panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", styles)
                 }
             } else {
                 v.col_rev("legacy-cards", s.scene_revision, ui.Box { w: .Fill, gap: theme_space_md() }) { mut v =>
+                    let styles = panel_styles(mut v,s.appearance)
                     if s.layout.swapped {
-                        panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
-                        panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, s.appearance)
+                        panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", styles)
+                        panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, styles)
                     } else {
-                        panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, s.appearance)
-                        panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", s.appearance)
+                        panel(mut v, "widget", widget_title, height, s.widget_text, widget_detail, styles)
+                        panel(mut v, "status", "Private workspace", 68.0, "Works offline. Share only when you choose.", "", styles)
                     }
                 }
             }

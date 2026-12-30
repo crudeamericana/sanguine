@@ -21,6 +21,15 @@ test('NFC and locale-independent ASCII fold are deterministic',()=>{
   assert.equal(rank(snapshot([scoped('x','CAFE')]),'cafe')[0].id,'x');
   assert.deepEqual(rank(snapshot([scoped('x','Éclair')]),'éclair'),[]);
 });
+test('UTF-8 tie ordering, lazy context scoring and frozen per-call snapshots remain exact',()=>{
+  // UTF-16 code-unit sort would put the supplementary character first.
+  const entries = [scoped('z','\u{10000}'),scoped('a','\uE000'),scoped('r:2','Cafe\u0301'),scoped('r:1','Café')];
+  const frozen = Object.freeze({entries:Object.freeze(entries.map(Object.freeze)), scopes:Object.freeze({community:Object.freeze({actor:'actor:1',revision:'rev:1'})})});
+  assert.deepEqual(ids(rank(frozen,'')),['r:1','r:2','a','z']);
+  assert.deepEqual(ids(rank(frozen,'café')),['r:1','r:2']);
+  assert.deepEqual(ids(rank(snapshot([scoped('c','Other','canvas'),scoped('t','Canvas','Ignored'),scoped('f','C a n v a s')]),'canvas')),['t','c','f']);
+  assert.deepEqual(ids(rank({...frozen,scopes:{community:{actor:'actor:1',revision:'rev:2'}}},'')),[]);
+});
 test('bounds reject oversize query, candidate list, malformed entries, scopes and duplicates',()=>{
   assert.equal(rank(snapshot(Array.from({length:200},(_,i)=>scoped('r:'+i,'Route '+i))), '').length,25);
   assert.deepEqual(rank(snapshot(Array.from({length:201},(_,i)=>scoped('r:'+i,'Route '+i))),''),[]);

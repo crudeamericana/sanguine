@@ -1,0 +1,6 @@
+Package {
+    name: "first_widget"
+    entry: "first_widget.main"
+    caps: [.Stdio]
+    toolchain: "0.0.28"
+}

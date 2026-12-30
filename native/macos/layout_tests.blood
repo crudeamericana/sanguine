@@ -233,3 +233,27 @@ test "unchanged and invalid refresh preserves content revision and held preferen
         assert s.layout_held && !s.layout_dirty && !s.board_active
     }
 }
+
+
+test "hidden legacy widget refresh does not invalidate accepted board cards" {
+    provide { std.sys.MemFs } {
+        let s = sanguine_desktop.Workspace {}
+        std.sys.write_text("canvas-board.txt", "paradise-canvas-board-v2\n")?
+        std.sys.write_text("selected-theme.txt", "sanguine-theme-v1:dark\n")?
+        std.sys.write_text("selected-widget.txt", "First legacy tool")?
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.board_active && s.scene_revision == 1 && s.has_widget
+        assert s.widget_text == "First legacy tool"
+        std.sys.write_text("selected-widget.txt", "Revised legacy tool")?
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.board_active && s.scene_revision == 1 && s.widget_text == "Revised legacy tool"
+        std.sys.write_text("selected-widget.txt", "")?
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.board_active && s.scene_revision == 1 && s.widget_text == "Revised legacy tool"
+        std.sys.write_text("selected-theme.txt", "sanguine-theme-v1:light\n")?
+        sanguine_desktop.refresh_workspace(mut s)
+        assert s.board_active && s.scene_revision == 2 && s.appearance == .Light
+        sanguine_desktop.clear_board_projection(mut s)
+        assert !s.board_active && s.scene_revision == 3 && s.widget_text == "Revised legacy tool"
+    }
+}

@@ -1,0 +1,45 @@
+{
+  "format": "sanguine.blood.migration-candidate.v1",
+  "status": "isolated-not-release-active",
+  "baselineVersion": "0.0.23",
+  "candidateVersion": "0.0.28",
+  "officialRelease": "https://github.com/anomalyco/blood/releases/tag/v0.0.28",
+  "sourceCommit": "c3b7430d145ebedb7248e0b92a86780d14c8c211",
+  "assets": {
+    "linux-x86_64": {
+      "file": "blood-0.0.28-linux-x86_64.tar.gz",
+      "sha256": "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b",
+      "observedBytes": 149681457,
+      "verifiedExecutableSha256": "988ce52183d0709b86602a9cc49d8a83282b25a636c196c384806868568cba10"
+    },
+    "linux-arm64": {
+      "file": "blood-0.0.28-linux-arm64.tar.gz",
+      "sha256": "657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce"
+    },
+    "macos-arm64": {
+      "file": "blood-0.0.28-macos-arm64.tar.gz",
+      "sha256": "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1"
+    }
+  },
+  "observedLinuxVersion": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+  "baselineInputSha256": {
+    "native/macos/main.blood": "421685d6c394d1f0e6de25855e01ebcc42f6e8c0a2cd71ade3c09764166529a7",
+    "native/macos/smoke.blood": "c405cf7e93b4cf3baf469625fe58729b37270441450bce37639ca92b595fc177",
+    "native/macos/layout_tests.blood": "72f71483cb6e81e783242f314c44c07cbf3fa0a2272e264572008afb5da619c5",
+    "native/macos/package.blood": "99911f39ca588f54be731e76dfe7fbeceda094fcbf957a4dc091d46d375891b7",
+    "native/macos/package.lock": "7e68f9e4c1899c2c0b44efea5dc71644c02ea7b468fea47786bb7ece112f10d0",
+    "examples/first-blood-widget/main.blood": "c82c51c75e41811b307785cd6b3fe71e79195547ea9c3bbe2aa77de6439f1302",
+    "examples/first-blood-widget/package.blood": "b3071cf159241a031545ae487e53ae64b2fcb618fba6d2dc013ffe88de8da5c8"
+  },
+  "candidateOverlaySha256": {
+    "first-blood-widget/package.blood": "a30d581614f7c8003615bd72138e62e5c7c78224ee3bd2da4dbd3fe10e0174e0",
+    "native-macos/package.blood": "a46e15c73f2bc54cece570487624181d7b5e24bd7819373762aa8bca299f03cf",
+    "native-macos/package.lock": "f85a4d74af821b25748239cde2b90aa31d09348a4a3ace2601d5da674ac7a13f"
+  },
+  "lockClosure": 10,
+  "addedOfficialTransitives": [
+    "color",
+    "gpu",
+    "motion"
+  ]
+}

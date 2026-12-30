@@ -1,0 +1,10 @@
+Package {
+    name: "sanguine_desktop"
+    entry: "sanguine_desktop.main"
+    toolchain: "0.0.28"
+    caps: [.Fs, .Stdio]
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "ui", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "c3b7430d145ebedb7248e0b92a86780d14c8c211", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

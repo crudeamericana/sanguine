@@ -108,9 +108,9 @@ private enum ParadiseSearchRanking {
         return false
     }
 
-    private static func score(_ entry:ParadiseSearchEntry,_ query:[UInt32])->Int?{
+    private static func score(_ entry:ParadiseSearchEntry,_ query:[UInt32],_ title:[UInt32])->Int?{
         if query.isEmpty{return 8}
-        let t=values(entry.title)
+        let t=title
         if t==query{return 0}
         if values(entry.id)==query{return 1}
         if t.starts(with:query){return 2}
@@ -132,8 +132,9 @@ private enum ParadiseSearchRanking {
         }
         let needle=values(string)
         let sorted=byID.values.filter{!duplicates.contains($0.id)}.compactMap{entry -> (ParadiseSearchEntry,Int,String)? in
-            guard let rank=score(entry,needle) else{return nil}
-            return (entry,rank,normalized(entry.title))
+            let titleKey=normalized(entry.title)
+            guard let rank=score(entry,needle,titleKey.unicodeScalars.map{$0.value}) else{return nil}
+            return (entry,rank,titleKey)
         }.sorted{a,b in
             if a.1 != b.1{return a.1<b.1}
             if a.2 != b.2{return a.2.utf8.lexicographicallyPrecedes(b.2.utf8)}
@@ -224,9 +225,12 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
     private func refresh(){
         guard !closed,let snapshot=snapshot else{return}
         let id=hits.indices.contains(table.selectedRow) ? hits[table.selectedRow].id:nil
-        hits=ParadiseSearchRanking.rank(snapshot(),field.stringValue)
-        table.reloadData()
-        if !hits.isEmpty{
+        let nextHits=ParadiseSearchRanking.rank(snapshot(),field.stringValue)
+        // Revalidate on every query; avoid rebuilding unchanged rows, including
+        // unchanged exact visible-scope bytes. Never reuse ranking at dispatch.
+        let changed=nextHits != hits
+        if changed{hits=nextHits;table.reloadData()}
+        if !hits.isEmpty && (changed || !hits.indices.contains(table.selectedRow)){
             let row=hits.firstIndex(where:{$0.id==id}) ?? 0
             table.selectRowIndexes(IndexSet(integer:row),byExtendingSelection:false)
             table.scrollRowToVisible(row)

@@ -20,7 +20,6 @@ const keys = (value, allowed, required = allowed) => {
   const names = Object.keys(value);
   return names.every((name) => allowed.includes(name)) && required.every((name) => Object.hasOwn(value,name));
 };
-const compare = (a,b) => Buffer.compare(Buffer.from(a),Buffer.from(b));
 // Deliberately locale-independent. Fold ASCII only, keep NFC Unicode so the
 // same query ranks identically in Swift and Node, independent of user locale.
 const normalize = (v) => v.normalize('NFC').replace(/[A-Z]/g, ch => ch.toLowerCase()).replace(/ +/g,' ').replace(/^ | $/g,'');
@@ -83,15 +82,14 @@ function safeSnapshot(snapshot) {
   return [...valid.values()].filter(row => row && !duplicates.has(row.id));
 }
 
-function score(row, q) {
+function score(row, title, q) {
   if (!q) return 8;
-  const title = normalize(row.title), context = normalize(row.context);
   if (title === q) return 0;
   if (normalize(row.id) === q) return 1;
   if (title.startsWith(q)) return 2;
   if (title.split(' ').some(w => w.startsWith(q))) return 3;
   if (title.includes(q)) return 4;
-  if (context.includes(q)) return 5;
+  if (normalize(row.context).includes(q)) return 5;
   if (row.kind.includes(q)) return 6;
   if (subsequence(q,title)) return 7;
   return null;
@@ -101,9 +99,15 @@ function score(row, q) {
 export function rankParadiseSearch(snapshot, query = '') {
   if (!bounded(query, SEARCH_LIMITS.query, true)) return [];
   const q = normalize(query);
-  return safeSnapshot(snapshot).map(row => ({row, score:score(row,q), title:normalize(row.title)}))
-    .filter(row => row.score !== null)
-    .sort((a,b) => a.score-b.score || compare(a.title,b.title) || compare(a.row.id,b.row.id))
+  const hits = [];
+  for (const row of safeSnapshot(snapshot)) {
+    const title = normalize(row.title), match = score(row,title,q);
+    if (match === null) continue;
+    // Encode ordering keys once per hit rather than allocating per sort comparison.
+    // Opaque IDs are ASCII; the byte buffers preserve Unicode tie ordering.
+    hits.push({row, score:match, titleBytes:Buffer.from(title), idBytes:Buffer.from(row.id)});
+  }
+  return hits.sort((a,b) => a.score-b.score || Buffer.compare(a.titleBytes,b.titleBytes) || Buffer.compare(a.idBytes,b.idBytes))
     .slice(0,SEARCH_LIMITS.displayed).map(({row})=>row);
 }
 
