@@ -1,0 +1,78 @@
+name: Paradise Step 5 exact proof
+on:
+  push:
+    branches: [paradise-unified-step5-proof]
+    paths: [".github/workflows/paradise-unified-step5-proof.yml"]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'd47add30a0559345e6d9b13c0abe708f03867aab'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Verify exact checkout and fixture encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'd47add30a0559345e6d9b13c0abe708f03867aab'
+          git rev-parse HEAD
+          node --version
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+            test -n "$version" && test "$version" != '(none)'
+            sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          fi
+          ffmpeg -version | head -1
+      - name: Full portable suite in loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_HOME="$(mktemp -d)"
+          trap 'rm -rf -- "$TEST_HOME"' EXIT
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            runuser -u "$1" -- env -i PATH="$(dirname "$2"):/usr/local/bin:/usr/bin:/bin" HOME="$3" "$2" --test --test-concurrency=4 --test-timeout=60000 packages/*/*.test.mjs web/*.test.mjs
+          ' bash "$(id -un)" "$(command -v node)" "$TEST_HOME"
+      - name: Isolated verified Blood 0.0.28 Linux native-engine candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v clang
+          curl -fLsS --max-time 240 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tar.gz"
+          BLOOD_ARCHIVE="$RUNNER_TEMP/blood.tar.gz" bash tools/blood/migrations/0.0.28/prove-candidate.sh --native
+  native-migration:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'd47add30a0559345e6d9b13c0abe708f03867aab'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Exact Apple Silicon candidate and AppKit source typecheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'd47add30a0559345e6d9b13c0abe708f03867aab'
+          test "$(uname -m)" = arm64
+          git rev-parse HEAD
+          sw_vers
+          bash native/macos/check-swift.sh
+      - name: Isolated official Blood 0.0.28 Mac native-engine candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --max-time 240 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o "$RUNNER_TEMP/blood.tar.gz"
+          BLOOD_ARCHIVE="$RUNNER_TEMP/blood.tar.gz" bash tools/blood/migrations/0.0.28/prove-candidate.sh --native
