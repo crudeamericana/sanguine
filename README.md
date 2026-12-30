@@ -5,7 +5,7 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step2).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step5).
 
 ## Canvas · Community · Agent
 
