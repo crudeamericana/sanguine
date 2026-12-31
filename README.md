@@ -9,6 +9,8 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
+**Unified Step 7A.3 candidate:** [Verified-local post-Send adapter](docs/paradise-unified-step7a3.md) — unshipped source, 501/501 exact hosted portable checks, zero failures/cancellations/skips, real Unix ACP fixture 35.976272 ms; 18/18 new real loopback fixtures; 5/5 independent protocol; actual Mac and real model TTFT held.
+
 **Unified Step 7A.2 candidate:** [Native synthetic streaming transport](docs/paradise-unified-step7a2.md) — 483/483 portable checks, actual private stdio fixture proven, compile-gated AppKit source only; native Mac smoke and real provider streaming held.
 
 **Unified Step 7A.1 candidate:** [Authorized streaming contract](docs/paradise-unified-step7a1.md) — 473/473 portable checks, unshipped pure fixture only; real provider and native streaming remain gated. [Step 6C native acceptance harness](docs/paradise-unified-step6c.md) 455/455 portable; actual Apple Silicon/Finder gate remains held. Spatial roadmap remains planned.
