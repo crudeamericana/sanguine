@@ -9,7 +9,9 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-**Unified Step 7A.1 candidate:** [Authorized streaming contract](docs/paradise-unified-step7a1.md) — 473/473 portable checks, unshipped pure fixture only; real provider and native streaming remain gated. [Step 6C native acceptance harness](docs/paradise-unified-step6c.md) 455/455 portable; actual Apple Silicon/Finder gate remains held. Spatial roadmap remains planned.\n\n**Unified Step 6B candidate:** [Self-contained Mac distribution](docs/paradise-unified-step6b.md) — pinned clean operator build, drag-to-Applications image layout, signed payload and relocation verification; actual Mac package/Finder acceptance remains pending. [Step 6A native responsiveness](docs/paradise-unified-step6a.md) passed 441/441 portable checks, native latency and source acceptance held.
+**Unified Step 7A.1 candidate:** [Authorized streaming contract](docs/paradise-unified-step7a1.md) — 473/473 portable checks, unshipped pure fixture only; real provider and native streaming remain gated. [Step 6C native acceptance harness](docs/paradise-unified-step6c.md) 455/455 portable; actual Apple Silicon/Finder gate remains held. Spatial roadmap remains planned.
+
+**Unified Step 6B candidate:** [Self-contained Mac distribution](docs/paradise-unified-step6b.md) — pinned clean operator build, drag-to-Applications image layout, signed payload and relocation verification; actual Mac package/Finder acceptance remains pending. [Step 6A native responsiveness](docs/paradise-unified-step6a.md) passed 441/441 portable checks, native latency and source acceptance held.
 
 **Unified Step 5 candidate:** [Blood modernization and performance](docs/paradise-unified-step5.md) — official Blood 0.0.28 checked isolated candidate; active 0.0.23 package held pending Mac acceptance. Measured pure portable search ranking improvements and optimized redraw/style work, preserving exact results and authority. Native timing, compilation and installer acceptance remain separate gates.
 
