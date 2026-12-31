@@ -9,7 +9,7 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
-**Unified Step 7B.4 candidate:** [Secure executable creativity contract foundation](docs/paradise-unified-step7b4.md) — inert held manifest, deny-by-default synthetic lifecycle and typed-output admission. Arbitrary code/WASM execution, actual native isolation and developer reload remain held.
+**Unified Step 7B.4 candidate:** [Secure executable creativity contract foundation](docs/paradise-unified-step7b4.md) — inert held manifest, deny-by-default synthetic lifecycle and typed-output admission; **549/549 exact hosted portable checks**, zero failures/skips/cancellations, actual Unix ACP and 5/5 protocol. Arbitrary code/WASM execution, actual native isolation and developer reload remain held.
 
 **Unified Step 7B.3 candidate:** [Optional local reconstruction contract foundation](docs/paradise-unified-step7b3.md) — bounded synthetic input/review/job/result and repair fixtures; **535/535 exact hosted portable checks**, zero failures/skips/cancellations, actual Unix ACP and 5/5 protocol. No real photo decoding, worker execution, OS isolation or reconstruction claim. Native safety and resource gates held.
 
