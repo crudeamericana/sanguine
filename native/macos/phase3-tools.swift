@@ -68,6 +68,7 @@ struct BoardCamera:Equatable {
 // Geometry previews are disposable, not authoritative. Only releasing a move
 // or resize emits one intent carrying the revision observed at gesture start.
 final class SpatialBoardView:NSView {
+    private let interactionLatency=ParadiseLatencyProbe()
     private var items:[BoardItem]=[]
     private var revision:String?
     private var boardActive=false
@@ -113,7 +114,7 @@ final class SpatialBoardView:NSView {
     private func frame(_ r:BoardRect)->NSRect{camera.frame(r,in:viewport)}
     private func handle(_ f:NSRect)->NSRect{NSRect(x:f.maxX-12,y:f.maxY-12,width:12,height:12)}
     private func showCamera(_ next:BoardCamera){
-        guard next != camera else{return};camera=next;onCamera?(camera.zoom);needsDisplay=true
+        guard next != camera else{return};interactionLatency.begin();camera=next;onCamera?(camera.zoom);needsDisplay=true
     }
     func zoom(by factor:CGFloat,at anchor:NSPoint?=nil){
         guard enabled,drag==nil,panGesture==nil else{return};var next=camera
@@ -144,7 +145,8 @@ final class SpatialBoardView:NSView {
     }
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
-        let v=viewport;guard v.width>0,v.height>0 else{return}
+        let v=viewport;guard v.width>0,v.height>0 else{interactionLatency.cancel();return}
+        defer{interactionLatency.finish()}
         let outline=NSBezierPath(roundedRect:v,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
         ParadiseTheme.background.setFill();outline.fill()
         NSGraphicsContext.saveGraphicsState();outline.addClip();drawGrid(in:v)
@@ -189,6 +191,8 @@ final class SpatialBoardView:NSView {
         outline.lineWidth=window?.firstResponder===self ? 2:1;outline.stroke()
     }
     override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+    override func viewDidHide(){super.viewDidHide();interactionLatency.cancel()}
+    func reportResponsiveness(){interactionLatency.report("canvas-preview-draw")}
     override func becomeFirstResponder()->Bool{let accepted=super.becomeFirstResponder();if accepted{needsDisplay=true};return accepted}
     override func resignFirstResponder()->Bool{let accepted=super.resignFirstResponder();if accepted{cancelGesture();needsDisplay=true};return accepted}
     override func mouseDown(with event:NSEvent){
@@ -198,7 +202,7 @@ final class SpatialBoardView:NSView {
         window?.makeFirstResponder(self)
         if !spaceHeld,let revision=revision,let item=items.reversed().first(where:{if let r=$0.rect{return frame(r).contains(point)};return false}),let base=item.rect{
             let resize=selected==item.id && handle(frame(base)).contains(point)
-            selected=item.id;onSelect?(item.id)
+            interactionLatency.begin();selected=item.id;onSelect?(item.id)
             drag=(item.id,origin,base,base,resize,revision);needsDisplay=true
         }else{panGesture=(point,camera)}
     }
@@ -211,6 +215,7 @@ final class SpatialBoardView:NSView {
         let previous=d.preview
         d.preview=d.base.adjusted(dx:dx,dy:dy,resize:d.resize);drag=d
         if previous != d.preview {
+            interactionLatency.begin()
             if snapping{needsDisplay=true}else{setNeedsDisplay(frame(previous).union(frame(d.preview)).insetBy(dx:-3,dy:-3))}
         }
     }
@@ -1443,7 +1448,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func openDetails(){request(["kind":"browser-details"]){r in self.output.string=r.text}}
     @objc func stopBrowser(){request(["kind":"browser-stop"]){r in self.hasBrowser=false;self.output.string=r.text}}
     func closeResources(){
-        guard !closing else{return};closing=true;searchVisible=false;searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch();busy=true;spatialBoard.enabled=false
+        guard !closing else{return};closing=true;spatialBoard.reportResponsiveness();searchVisible=false;searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch();busy=true;spatialBoard.enabled=false
         for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll()
         boardRevision=nil;boardHistory.removeAll();historyItems.removeAllItems();spatialBoard.update([],revision:nil)
         webPreview?.stop();player.player?.pause();bridge.close();refresh()

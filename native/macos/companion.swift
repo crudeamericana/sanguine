@@ -339,7 +339,7 @@ private struct LocalAgentDisplayTranscript{
     }
 }
 
-final class LocalAgentPanel:NSObject,NSWindowDelegate {
+final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     let window:NSWindow
     private let hosted:Bool
     private let onShowChat:(()->Void)?
@@ -351,7 +351,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     let petChat=NSButton(title:"Talk to your agent",target:nil,action:nil)
     let petPin=NSButton(checkboxWithTitle:"Keep above windows",target:nil,action:nil)
     let petStatus=NSTextField(wrappingLabelWithString:"No agent connected")
-    private let routeHeartbeat=NSTextField(wrappingLabelWithString:"No agent connected")
+    private let routeHeartbeat=ParadiseMeasuredStatusField(wrappingLabelWithString:"No agent connected")
+    private let draftStatus=ParadiseMeasuredStatusField(wrappingLabelWithString:"")
+    private var draftReadiness=ParadiseDraftReadiness()
     private let conversationTitle=NSTextField(labelWithString:"Conversation")
     private let conversation=NSTextField(wrappingLabelWithString:"")
     private var displayTranscript=LocalAgentDisplayTranscript()
@@ -430,7 +432,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         super.init()
         if !hosted{window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self;window.backgroundColor=ParadiseTheme.background}
         for (b,a) in [(discover,#selector(list)),(connect,#selector(select)),(compatible,#selector(selectCompatible)),(acp,#selector(selectACP)),(cloud,#selector(selectCloud)),(send,#selector(turn)),(stop,#selector(disconnect)),(showPet,#selector(showCompanion)),(petChat,#selector(showChat)),(petPin,#selector(pinCompanion)),(scanSpecs,#selector(scanHardware)),(reviewDownload,#selector(reviewModelDownload)),(downloadStatus,#selector(checkDownload)),(cancelDownload,#selector(cancelModelDownload)),(providerInfo,#selector(showProviderOptions)),(mcpConnect,#selector(connectMCP)),(mcpList,#selector(listMCP)),(mcpReview,#selector(reviewMCP)),(mcpClose,#selector(disconnectMCP)),(externalSetup,#selector(showExternalSetup)),(planStatus,#selector(readPlanStatus)),(planSignIn,#selector(beginPlan)),(planCancel,#selector(cancelPlan)),(planLoad,#selector(loadPlanModels)),(planUse,#selector(usePlanModel)),(planSignOut,#selector(signOutPlan)),(planUsage,#selector(openPlanUsage)),(providerAgentInfo,#selector(showProviderAgents))]{b.target=self;b.action=a}
-        prompt.placeholderString="Message your agent";prompt.target=self;prompt.action=#selector(turn);prompt.setAccessibilityLabel("Message your agent")
+        prompt.placeholderString="Message your agent";prompt.delegate=self;prompt.target=self;prompt.action=#selector(turn);prompt.setAccessibilityLabel("Message your agent")
         compatiblePort.placeholderString="Port";compatiblePort.stringValue="11434";compatibleModel.placeholderString="Existing model name"
         acpSocket.placeholderString="Private ACP socket path";acpDirectory.placeholderString="Private session directory"
         provider.addItems(withTitles:["OpenAI","Anthropic","Google Gemini","OpenRouter"]);provider.selectItem(at:0)
@@ -461,6 +463,8 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         conversation.isSelectable=true;conversation.isHidden=true
         conversation.setAccessibilityLabel("Temporary local conversation display")
         conversation.toolTip="This display is not sent as additional context. It is cleared when the connection changes."
+        draftStatus.font = .systemFont(ofSize:ParadiseTheme.metadataSize);draftStatus.textColor=ParadiseTheme.secondary
+        draftStatus.setAccessibilityLabel("Draft readiness");draftStatus.isHidden=true
         let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=ParadiseTheme.spaceSM
         let divider=NSBox();divider.boxType = .separator
         connectionDisclosure.setButtonType(.pushOnPushOff)
@@ -469,7 +473,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         connectionDisclosure.setAccessibilityLabel("Show AI connections")
         connectionDetails.orientation = .vertical;connectionDetails.alignment = .leading;connectionDetails.spacing=ParadiseTheme.spaceSM
         for view in [connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections] as [NSView]{connectionDetails.addArrangedSubview(view)}
-        let stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
+        let stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
         stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
         // The hosted stack is mounted directly into the shell's existing
@@ -523,9 +527,24 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
         connectionDetails.isHidden = connectionDisclosure.state != .on
         if !hosted || hostedVisible{window.recalculateKeyViewLoop()}
     }
+    private func discardDraftPreparation(){
+        draftReadiness.invalidate();draftStatus.latency.cancel()
+        draftStatus.stringValue="";draftStatus.isHidden=true
+    }
+    private func prepareDraft(){
+        let composing=(prompt.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
+        draftReadiness.update(prompt.stringValue,eligible:connected && !busy && !closed && (!hosted || hostedVisible),composing:composing)
+        let caption=draftReadiness.caption
+        if caption.isEmpty{draftStatus.latency.cancel();draftStatus.stringValue="";draftStatus.isHidden=true}
+        else{draftStatus.isHidden=false;draftStatus.showMeasured(caption)}
+    }
+    func controlTextDidChange(_ notification:Notification){
+        guard let field=notification.object as? NSTextField,field===prompt else{return}
+        prepareDraft()
+    }
     func setHostedVisible(_ visible:Bool){
         guard hosted,hostedVisible != visible else{return}
-        hostedVisible=visible;invalidateConversationSearch()
+        hostedVisible=visible;invalidateConversationSearch();discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         if !visible{
             // Retain conversation/selected connection and authorized in-flight
             // work, but never retain an unused credential or one-turn grant
@@ -533,7 +552,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
             cloudKey.stringValue="";grant.state = .off
         }else{
             refresh()
-            if connected,!busy,!closed{window.makeFirstResponder(cloudMode ? cloudKey : prompt)}
+            if connected,!busy,!closed{window.makeFirstResponder(cloudMode ? cloudKey : prompt);prepareDraft()}
         }
     }
     func refresh(){
@@ -557,10 +576,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     private func refreshHeartbeatAppearance(){
         let state=petLifecycleState
         let labels:[String:String]=["disconnected":closed ? (transportLost ? "Connection lost · reopen AI chat" : "Disconnected") : "No agent connected",
-            "idle":"Agent selected · idle","working":"Request sent · awaiting reply","waiting-approval":"Waiting for your approval",
+            "idle":"Agent selected · idle","working":"Request accepted · awaiting reply","waiting-approval":"Waiting for your approval",
             "done":"Last request completed","failed":"Last request failed","unknown":"Status unknown · no progress reported"]
         petStatus.stringValue=labels[state] ?? labels["unknown"]!
-        routeHeartbeat.stringValue=petStatus.stringValue
+        if state != "working"{routeHeartbeat.acceptedSendLatency.cancel()}
+        routeHeartbeat.showMeasured(petStatus.stringValue,measure:!hosted || hostedVisible)
         let cosmetics=sharedAppearance ?? CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
         petColor.isEnabled=sharedAppearance==nil;petAccessory.isEnabled=sharedAppearance==nil
         petAnimation.isEnabled = sharedAppearance==nil && petReduced.state != .on
@@ -598,6 +618,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     private func agentTransportLost(){
         guard !closed else{return}
+        discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         clearDisplayTranscript()
         stopHeartbeatTimer();transportLost=true;closed=true;connected=false;busy=false
         heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil;planMode=false
@@ -623,9 +644,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
         guard !busy && !closed else{return}
+        discardDraftPreparation()
         invalidateConversationSearch()
         let kind=m["kind"] as? String ?? ""
         let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
+        if dispatched && kind=="prompt"{routeHeartbeat.acceptedSendLatency.begin()}
         if ["select","compatible","acp","cloud","plan-start","plan-select","plan-model-select","plan-signout","disconnect"].contains(kind){
             clearDisplayTranscript()
         }
@@ -659,7 +682,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
                 self.observeHeartbeat(r.heartbeat,kind:kind)
                 done(r)
             }
-            self.refresh()
+            self.refresh();self.prepareDraft()
             if self.connected && !self.closed && ["select","compatible","acp","cloud","plan-model-select"].contains(kind){
                 if self.hosted && !self.planWaiting && !self.downloadActive{
                     self.connectionDisclosure.state = .off;self.toggleConnectionDetails()
@@ -755,6 +778,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     }
     @objc func turn(){
         guard connected,!busy,!closed,(!hosted || hostedVisible) else{return}
+        guard !((prompt.currentEditor() as? NSTextView)?.hasMarkedText() ?? false) else{return}
         guard !prompt.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{response.stringValue="Write a message first.";return}
         guard prompt.stringValue.utf8.count<=8192 else{response.stringValue="That message is too long. Shorten it and try again.";return}
         if planMode {guard confirm("Use your ChatGPT plan for this message?","The selected ChatGPT account allowance is shared with your existing usage. Only this typed prompt is sent. No API-key fallback or tool permissions.",heartbeatApproval:true) else{return};request(["kind":"prompt","text":prompt.stringValue,"grants":[],"planApproved":true,"approved":true]){_ in};return}
@@ -777,6 +801,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     @objc func quitAgent(){closeResources();if !hosted{NSApp.terminate(nil)}}
     @objc func disconnect(){
         guard !closed else{return}
+        discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         closed=true;connected=false;planMode=false;planWaiting=false;planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
         clearDisplayTranscript()
         grant.state = .off;stopHeartbeatTimer();heartbeatTransient=nil;heartbeatState="disconnected";lastHeartbeat=nil
@@ -790,7 +815,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
     func hostedPresentationSelfTest()->Bool{
         guard hosted,contentSurface.window === window,window.contentView !== contentSurface,
               !busy,!connected,!closed,last==nil,!pet.isVisible,displayTranscript.text.isEmpty,
-              LocalAgentDisplayTranscript.selfTest() else{return false}
+              LocalAgentDisplayTranscript.selfTest(),ParadiseDraftReadiness.selfTest(),ParadiseLatencyProbe.selfTest() else{return false}
         let shell=window.contentView
         setHostedVisible(true)
         cloudKey.stringValue="synthetic-unsent";grant.state = .on
@@ -807,6 +832,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate {
 #endif
     func closeResources(){
         guard !resourcesClosed else{return};resourcesClosed=true;hostedVisible=false
+        draftStatus.latency.report("draft-status-draw");routeHeartbeat.latency.report("agent-status-draw");routeHeartbeat.acceptedSendLatency.report("accepted-send-status-draw")
         // No shell window or delegate ownership. End only the agent's own child,
         // optional pet and scoped presentation state; repeated shutdown is safe.
         pet.orderOut(nil);disconnect();bridge.close()

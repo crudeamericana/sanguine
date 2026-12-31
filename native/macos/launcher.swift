@@ -977,7 +977,7 @@ struct LauncherEntry {
     static func main(){
         let app=NSApplication.shared;app.setActivationPolicy(.regular)
         let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
-        guard args.isEmpty || smoke,let resources=Bundle.main.resourceURL else{exit(2)}
+        guard args.isEmpty || smoke || args == ["--measure-responsiveness"],let resources=Bundle.main.resourceURL else{exit(2)}
         let root:URL
         if smoke{root=URL(fileURLWithPath:args[1],isDirectory:true)}
         else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}

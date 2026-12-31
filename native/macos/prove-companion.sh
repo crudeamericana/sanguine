@@ -5,7 +5,7 @@ test "$(uname -s)" = Darwin
 test "$(uname -m)" = arm64
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$TMP/companion"
+swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$TMP/companion"
 sandbox-exec -p '(version 1) (allow default) (deny network*)' "$TMP/companion" --smoke
 sandbox-exec -p '(version 1) (allow default) (deny network*)' "$TMP/companion" --demo-smoke "$(command -v node)" "$ROOT/packages/agent-host/demo-bridge.mjs"
 mkdir -m 700 "$TMP/recall"

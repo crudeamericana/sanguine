@@ -222,8 +222,10 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
         owner.beginSheet(sheet){[weak self] _ in self?.finish()}
         sheet.makeFirstResponder(field)
     }
+    private let queryLatency=ParadiseLatencyProbe()
     private func refresh(){
         guard !closed,let snapshot=snapshot else{return}
+        queryLatency.begin();defer{queryLatency.finish()}
         let id=hits.indices.contains(table.selectedRow) ? hits[table.selectedRow].id:nil
         let nextHits=ParadiseSearchRanking.rank(snapshot(),field.stringValue)
         // Revalidate on every query; avoid rebuilding unchanged rows, including
@@ -300,6 +302,7 @@ final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSour
         }else{finish()}
     }
     private func clear(){
+        queryLatency.report("palette-refresh-handler")
         closed=true;hits.removeAll();field.stringValue="";summary.stringValue="";openButton.isEnabled=false
         snapshot=nil;onNavigate=nil;table.reloadData()
         sheet.contentView?.isHidden=true
