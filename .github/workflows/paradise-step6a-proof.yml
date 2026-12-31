@@ -1,0 +1,74 @@
+name: Paradise Step 6A exact candidate proof
+on:
+  push:
+    branches: [paradise-step6a-proof]
+    paths: [".github/workflows/paradise-step6a-proof.yml"]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3ceaca4295ad4af88408ec9e9c2838420e12ff77
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Exact checkout and reviewed fixture encoder
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '3ceaca4295ad4af88408ec9e9c2838420e12ff77'
+          git rev-parse HEAD
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            version="$(apt-cache policy ffmpeg | awk '/Candidate:/{print $2}')"
+            test -n "$version" && test "$version" != '(none)'
+            sudo apt-get install -y --no-install-recommends "ffmpeg=$version"
+          fi
+          ffmpeg -version | head -1
+      - name: Full portable suite in loopback-only namespace
+        run: |
+          set -euo pipefail
+          TEST_HOME="$(mktemp -d)"
+          trap 'rm -rf -- "$TEST_HOME"' EXIT
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            runuser -u "$1" -- env -i PATH="$(dirname "$2"):/usr/local/bin:/usr/bin:/bin" HOME="$3" "$2" --test --test-concurrency=4 --test-timeout=60000 packages/*/*.test.mjs web/*.test.mjs
+          ' bash "$(id -un)" "$(command -v node)" "$TEST_HOME"
+  mac-source:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3ceaca4295ad4af88408ec9e9c2838420e12ff77
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Exact Apple Silicon source typecheck and pure Swift tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '3ceaca4295ad4af88408ec9e9c2838420e12ff77'
+          git rev-parse HEAD
+          test "$(uname -m)" = arm64
+          bash native/macos/check-swift.sh
+          TEST_DIR="$(mktemp -d)"
+          trap 'rm -rf -- "$TEST_DIR"' EXIT
+          cat > "$TEST_DIR/Test.swift" <<'EOF'
+          @main struct Test {
+              static func main() {
+                  precondition(ParadiseDraftReadiness.selfTest())
+                  precondition(ParadiseLatencyProbe.selfTest())
+                  print("PASS: draft readiness and latency probe native Swift fixtures")
+              }
+          }
+          EOF
+          swiftc -swift-version 5 -framework AppKit native/macos/paradise-responsiveness.swift "$TEST_DIR/Test.swift" -o "$TEST_DIR/test"
+          "$TEST_DIR/test"
