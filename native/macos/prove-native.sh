@@ -6,6 +6,7 @@ node "$ROOT/tools/design/generate-native-theme.mjs" --check
 : "${BLOOD_BIN:?verified official macOS arm64 Blood 0.0.23}"
 test "$(uname -m)" = arm64
 test "$(uname -s)" = Darwin
+export MACOSX_DEPLOYMENT_TARGET=15.0
 "$BLOOD_BIN" --version
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT

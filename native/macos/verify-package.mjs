@@ -13,7 +13,7 @@ const REQUIRED=[
  'packages/recall/native-bridge.mjs','packages/coding-workspace/native-bridge.mjs',
  'packages/global-cleanup/native-bridge.mjs','native/macos/bootstrap-local.mjs',
  'native/macos/prepare-projection.mjs','tools/blood/verify-manual.mjs','web/app.js',
- 'AGENTS.md','agent-manifest.json','docs/blood-manual.lock','vendor/blood/0.0.23/manifest.json'
+ 'AGENTS.md','agent-manifest.json','RUNTIME-LOCK.json','docs/blood-manual.lock','vendor/blood/0.0.23/manifest.json'
 ];
 export function verifyResources(resources){
  if(!isAbsolute(resources)||realpathSync(resources)!==resources)throw Error('Canonical resource directory required');

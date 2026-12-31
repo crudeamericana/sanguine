@@ -29,6 +29,7 @@ mkdir -p "$RES/native/macos" "$RES/tools/blood" "$RES/docs"
 cp "$ROOT/docs/"{blood-manual.lock,agent-onboarding.md,brand.md,design-system.md,standalone-terminal-cli.md} "$RES/docs/"
 cp "$ROOT/native/macos/"{prepare-projection.mjs,bootstrap-local.mjs} "$RES/native/macos/"
 cp "$ROOT/tools/blood/verify-manual.mjs" "$RES/tools/blood/"
+cp "$ROOT/native/macos/runtime-lock.json" "$RES/RUNTIME-LOCK.json"
 cp "$ROOT/AGENTS.md" "$RES/"
 cat > "$RES/agent-manifest.json" <<'JSON'
 {"protocol":"sanguine-agent-onboarding-v1","instructions":"AGENTS.md","blood":{"version":"0.0.23","compiler":"bin/blood","manual":"vendor/blood/0.0.23","hashManifest":"vendor/blood/0.0.23/manifest.json"},"example":"examples/first-blood-widget","permissions":"No ambient filesystem, network, execution or secret authority. Explicit host approval required."}
@@ -45,25 +46,33 @@ test "$#" = 0
 : "${BLOOD_BIN:?verified Blood 0.0.23 runtime}"
 : "${FREENET_BINARY:?verified Freenet v1.0.0 runtime}"
 : "${SANGUINE_NATIVE_OUTPUT:?verified native build output}"
-test "$(uname -m)" = arm64
+test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
+export MACOSX_DEPLOYMENT_TARGET=15.0
+SOURCE_SHA="$(git -C "$ROOT" rev-parse HEAD)"
+if [[ -n "${SANGUINE_PRIVATE_PACKAGE_DIR:-}" ]]; then
+  test "${SANGUINE_EXPECTED_SOURCE_SHA:-}" = "$SOURCE_SHA"
+  test "${PHASE3_TOOLS_SMOKE:-0}" = 1
+  test -z "$(git -C "$ROOT" status --porcelain --untracked-files=all)"
+fi
+umask 022
 TMP="$(mktemp -d)"
 MOUNT="$TMP/mount";mkdir "$MOUNT"
 trap 'hdiutil detach "$MOUNT" -quiet 2>/dev/null || true; rm -rf -- "$TMP"' EXIT
 APP="$TMP/build/Paradise.app";RES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$RES/bin" "$TMP/downloads" "$TMP/install"
-swiftc -swift-version 5 -D PARADISE_INLINE_CANVAS -D PARADISE_HOSTED_COMMUNITY -D PARADISE_HOSTED_AGENT -D PARADISE_LOCAL_SEARCH -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-search.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -D PARADISE_INLINE_CANVAS -D PARADISE_HOSTED_COMMUNITY -D PARADISE_HOSTED_AGENT -D PARADISE_LOCAL_SEARCH -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-search.swift" "$ROOT/native/macos/launcher.swift" -o "$APP/Contents/MacOS/Paradise"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
-swiftc -swift-version 5 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
-swiftc -swift-version 5 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
 "$RES/bin/social-local" --living-profile-self-test
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
 # QA-only proof executables stay outside the installed application.
 # Build the companion from reviewed source; package verification must not depend on a prior smoke job side effect.
-swiftc -swift-version 5 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/companion"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/companion"
 "$RES/bin/companion" --companion-pet-self-test
-swiftc -swift-version 5 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework Security "$ROOT/native/macos/chatgpt-credential.swift" -o "$RES/bin/chatgpt-credential"
 "$RES/bin/chatgpt-credential" --synthetic-test
 cp "$BLOOD_BIN" "$RES/bin/blood";cp "$FREENET_BINARY" "$RES/bin/freenet"
 BLOOD_HOME="$(cd "$(dirname "$BLOOD_BIN")" && pwd)"
@@ -75,13 +84,11 @@ cp "$BLOOD_HOME/"{LICENSE,README.md,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} 
 cp -R "$SANGUINE_NATIVE_OUTPUT/sample-package" "$RES/sample-package"
 stage_resources
 cd "$TMP/downloads"
-curl -fLsS --max-time 180 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz -o node.tar.gz
-echo 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14  node.tar.gz' | shasum -a 256 -c -
+bash "$ROOT/native/macos/fetch-runtime.sh" node "$TMP/downloads/node.tar.gz"
 tar -xzf node.tar.gz node-v24.24.0-darwin-arm64/bin/node node-v24.24.0-darwin-arm64/LICENSE
 cp node-v24.24.0-darwin-arm64/bin/node "$RES/bin/node"
 cp node-v24.24.0-darwin-arm64/LICENSE "$RES/NODE-LICENSE"
-curl -fLsS --max-time 180 'https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-install_only.tar.gz' -o python.tar.gz
-echo '137a78fae17e63f1e099bb4efb721bcdd71325ad56bb2d548611a641e794f26f  python.tar.gz' | shasum -a 256 -c -
+bash "$ROOT/native/macos/fetch-runtime.sh" python "$TMP/downloads/python.tar.gz"
 python3 -c 'import tarfile; t=tarfile.open("python.tar.gz"); t.extractall(".",filter="data"); t.close()'
 mv python "$RES/python"
 curl -fLsS --max-time 60 'https://raw.githubusercontent.com/freenet/freenet-core/7907b3fce6199ba730b3f6558a6d8de9dae454c9/LICENSE.md' -o "$RES/FREENET-LICENSE.md"
@@ -93,10 +100,17 @@ Node 24.24.0: https://nodejs.org/en/blog/release/v24.24.0/ (license included).
 CPython 3.13.18: https://github.com/astral-sh/python-build-standalone/releases/tag/20261211 (portable runtime and bundled notices).
 No developer notarization, deployment or public release.
 NOTICES
-"$RES/bin/node" --version
-"$RES/python/bin/python3" --version
-"$RES/bin/blood" --version
-"$RES/bin/freenet" --version
+test "$("$RES/bin/node" --version)" = v24.24.0
+test "$("$RES/python/bin/python3" --version)" = 'Python 3.13.18'
+case "$("$RES/bin/blood" --version)" in 'blood 0.0.23 '*) ;; *) exit 1;; esac
+case "$("$RES/bin/freenet" --version)" in *"1.0.0 (7907b3fce619)"*) ;; *) exit 1;; esac
+node --input-type=module - "$RES" "$SOURCE_SHA" "${SANGUINE_EXPECTED_SOURCE_SHA:-}" <<'JS'
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+const [root,source,expected]=process.argv.slice(2);
+if(!/^[a-f0-9]{40}$/.test(source))throw Error('Invalid build source SHA');
+writeFileSync(join(root,'BUILD-PROVENANCE.json'),JSON.stringify({format:'paradise.macos.build.v1',source,target:'arm64-apple-macos15.0',runtimeLock:'RUNTIME-LOCK.json',inputPath:expected===source?'canonical driver':'operator-verified inputs',signing:'ad-hoc private beta'},null,2)+'\n',{flag:'wx'});
+JS
 node --input-type=module - "$ROOT" "$RES/cleanup-seed.blood" <<'JS'
 import fs from "node:fs";import path from "node:path";import {pathToFileURL} from "node:url";
 const {FIXTURE_DUPLICATE}=await import(pathToFileURL(path.join(process.argv[2],"packages/global-cleanup/cleanup.mjs")));
@@ -105,20 +119,32 @@ JS
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Paradise</string><key>CFBundleIdentifier</key><string>io.inseros.sanguine</string><key>CFBundleName</key><string>Paradise</string><key>CFBundleDisplayName</key><string>Paradise</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Paradise</string><key>CFBundleIdentifier</key><string>io.inseros.sanguine</string><key>CFBundleName</key><string>Paradise</string><key>CFBundleDisplayName</key><string>Paradise</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>15.0</string><key>LSArchitecturePriority</key><array><string>arm64</string></array><key>LSRequiresNativeExecution</key><true/></dict></plist>
 PLIST
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
+SIGNED_APP="$(cd "$APP" && pwd -P)"
+INVENTORY="$TMP/signed-app-inventory.json"
+node "$ROOT/native/macos/bundle-inventory.mjs" capture "$SIGNED_APP" "$INVENTORY"
+node "$ROOT/native/macos/macho-audit.mjs" "$SIGNED_APP" "$INVENTORY"
+ln -s /Applications "$TMP/build/Applications"
+node "$ROOT/native/macos/bundle-inventory.mjs" layout "$(cd "$TMP/build" && pwd -P)"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname Paradise -srcfolder "$TMP/build" "$TMP/Paradise.dmg"
+hdiutil verify "$TMP/Paradise.dmg"
 DMG_SHA="$(shasum -a 256 "$TMP/Paradise.dmg" | awk '{print $1}')"
 printf '%s  Paradise.dmg\n' "$DMG_SHA"
 stat -f "Compressed DMG bytes: %z" "$TMP/Paradise.dmg"
 echo "Installed resource component sizes (KiB):"; du -sk "$RES"/* | sort -nr
-hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -mountpoint "$MOUNT" -quiet
+hdiutil attach "$TMP/Paradise.dmg" -readonly -nobrowse -owners on -mountpoint "$MOUNT" -quiet
+node "$ROOT/native/macos/bundle-inventory.mjs" layout "$(cd "$MOUNT" && pwd -P)"
+node "$ROOT/native/macos/bundle-inventory.mjs" compare "$(cd "$MOUNT/Paradise.app" && pwd -P)" "$INVENTORY"
+codesign --verify --deep --strict "$MOUNT/Paradise.app"
 ditto "$MOUNT/Paradise.app" "$TMP/install/Paradise.app"
 hdiutil detach "$MOUNT" -quiet
 INST="$TMP/install/Paradise.app";R="$(cd "$INST/Contents/Resources" && pwd -P)"
 codesign --verify --deep --strict "$INST"
+node "$ROOT/native/macos/bundle-inventory.mjs" compare "$(cd "$INST" && pwd -P)" "$INVENTORY"
+"$R/bin/node" --experimental-vm-modules "$ROOT/native/macos/verify-package.mjs" "$R"
 if [[ "${PHASE3_TOOLS_SMOKE:-0}" == 1 ]]; then
   PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-tools.sh"
   PARADISE_RESOURCES="$R" bash "$ROOT/native/macos/prove-phase3-agent.sh"
@@ -205,6 +231,11 @@ echo "PASS: real mounted and relocated ad-hoc DMG, bundled runtimes/manual, inst
 
 # Optional explicit owner-only local build handoff. CI leaves this unset; the
 # package is never sent to a public artifact store. Run only after every proof.
+node "$ROOT/native/macos/bundle-inventory.mjs" compare "$(cd "$INST" && pwd -P)" "$INVENTORY"
+codesign --verify --deep --strict "$INST"
+test "$(shasum -a 256 "$TMP/Paradise.dmg" | awk '{print $1}')" = "$DMG_SHA"
 if [[ -n "${SANGUINE_PRIVATE_PACKAGE_DIR:-}" ]]; then
+  test "$(git -C "$ROOT" rev-parse HEAD)" = "$SOURCE_SHA"
+  test -z "$(git -C "$ROOT" status --porcelain --untracked-files=all)"
   "$R/bin/node" "$ROOT/native/macos/private-package.mjs" "$TMP/Paradise.dmg" "$SANGUINE_PRIVATE_PACKAGE_DIR" "$DMG_SHA"
 fi

@@ -5,9 +5,11 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step5).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step6b).
 
 ## Canvas · Community · Agent
+
+**Unified Step 6B candidate:** [Self-contained Mac distribution](docs/paradise-unified-step6b.md) — pinned clean operator build, drag-to-Applications image layout, signed payload and relocation verification; actual Mac package/Finder acceptance remains pending. [Step 6A native responsiveness](docs/paradise-unified-step6a.md) passed 441/441 portable checks, native latency and source acceptance held.
 
 **Unified Step 5 candidate:** [Blood modernization and performance](docs/paradise-unified-step5.md) — official Blood 0.0.28 checked isolated candidate; active 0.0.23 package held pending Mac acceptance. Measured pure portable search ranking improvements and optimized redraw/style work, preserving exact results and authority. Native timing, compilation and installer acceptance remain separate gates.
 

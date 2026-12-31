@@ -14,13 +14,17 @@ async function ownedDirectory(dir){
  if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)throw Error('Owner-only handoff directory required');
  return st;
 }
-export async function retainPackage(source,dir,expected){
- if(!SHA.test(expected))throw Error('Expected exact verified package digest');
+export async function preflightHandoff(dir){
  const owner=await ownedDirectory(dir);
  const target=join(dir,'Paradise.dmg');
  // Fail closed for existing output, including dangling symlinks; final link also
  // provides atomic no-overwrite semantics if another process wins the race.
  try{await lstat(target);throw Error('Handoff output already exists')}catch(e){if(e.code!=='ENOENT')throw e}
+ return {owner,target};
+}
+export async function retainPackage(source,dir,expected){
+ if(!SHA.test(expected))throw Error('Expected exact verified package digest');
+ const {owner,target}=await preflightHandoff(dir);
  const input=await open(source,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  let stage,part,output;
  try{

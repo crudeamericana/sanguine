@@ -1,0 +1,8 @@
+{
+  "format": "paradise.macos.runtime-lock.v1",
+  "target": "arm64-apple-macos15.0",
+  "blood": {"version":"0.0.23","url":"https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz","sha256":"f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355"},
+  "freenet": {"version":"1.0.0","url":"https://github.com/freenet/freenet-core/releases/download/v1.0.0/freenet-aarch64-apple-darwin.tar.gz","sha256":"251c7a0a3161fea86a7aca5aaf5de3fcd2b43e11ea7c91399889ac36894b6179"},
+  "node": {"version":"24.24.0","url":"https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz","sha256":"a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"},
+  "python": {"version":"3.13.18","url":"https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-install_only.tar.gz","sha256":"137a78fae17e63f1e099bb4efb721bcdd71325ad56bb2d548611a641e794f26f"}
+}
