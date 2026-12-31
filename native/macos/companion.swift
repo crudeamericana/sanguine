@@ -354,6 +354,12 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     private let routeHeartbeat=ParadiseMeasuredStatusField(wrappingLabelWithString:"No agent connected")
     private let draftStatus=ParadiseMeasuredStatusField(wrappingLabelWithString:"")
     private var draftReadiness=ParadiseDraftReadiness()
+#if PARADISE_AGENT_STREAM_FIXTURE
+    private var fixtureConfig:(node:String,script:String)?
+    private var fixtureEpoch=AgentStreamBinding.opaque(),fixtureBinding:AgentStreamBinding?
+    private var fixtureStream:AgentStreamFixtureBridge?
+    private weak var fixtureHint:NSTextField?
+#endif
     private let conversationTitle=NSTextField(labelWithString:"Conversation")
     private let conversation=NSTextField(wrappingLabelWithString:"")
     private var displayTranscript=LocalAgentDisplayTranscript()
@@ -439,6 +445,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         cloudModel.placeholderString="Provider model ID";mcpPort.placeholderString="Local MCP port";mcpProtocol.addItems(withTitles:["2026-07-28","2025-11-25"]);mcpName.placeholderString="Exact tool name from list";mcpArgs.placeholderString="JSON object arguments";mcpArgs.stringValue="{}";cloudKey.placeholderString="API key for this turn (not saved)"
         let heading=NSTextField(labelWithString:"Agent");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading;heading.setAccessibilityLabel("Agent")
         let hint=NSTextField(wrappingLabelWithString:"Chat with an AI you already have, or connect one below. Paradise works without an agent. You approve any paid requests.");hint.textColor=ParadiseTheme.secondary;hint.font = .systemFont(ofSize:ParadiseTheme.bodySize)
+#if PARADISE_AGENT_STREAM_FIXTURE
+        fixtureHint=hint
+#endif
         func section(_ title:String)->NSTextField{let label=NSTextField(labelWithString:title);label.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);label.textColor=ParadiseTheme.text;return label}
         advancedConnections.orientation = .vertical;advancedConnections.alignment = .leading;advancedConnections.spacing=ParadiseTheme.spaceSM
         for view in [section("Existing local service"),compatiblePort,compatibleModel,compatible,section("Existing agent (ACP)"),acpSocket,acpDirectory,acp,section("Local tools (MCP)"),mcpPort,mcpProtocol,mcpConnect,mcpList,mcpName,mcpArgs,mcpReview,mcpClose,externalSetup,providerAgentInfo] as [NSView]{advancedConnections.addArrangedSubview(view)}
@@ -527,6 +536,101 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         connectionDetails.isHidden = connectionDisclosure.state != .on
         if !hosted || hostedVisible{window.recalculateKeyViewLoop()}
     }
+    #if PARADISE_AGENT_STREAM_FIXTURE
+    // Only the separately compiled native QA entry can enable this path.
+    func enableStreamFixture(node:String,script:String)->Bool{
+        guard fixtureConfig==nil,!connected,!busy,!closed,!resourcesClosed,bridge.child.isRunning else{return false}
+        fixtureConfig=(node,script);fixtureEpoch=AgentStreamBinding.opaque()
+        fixtureHint?.stringValue="Synthetic response test only. No model, provider or tools are connected."
+        prompt.placeholderString="Synthetic test prompt";prompt.setAccessibilityLabel("Synthetic test prompt")
+        send.title="Send test prompt";send.setAccessibilityLabel(send.title)
+        stop.title="Cancel fixture";stop.setAccessibilityLabel(stop.title)
+        response.setAccessibilityLabel("Synthetic response · not AI");response.isSelectable=true
+        response.stringValue="Send a test prompt to exercise local streaming."
+        refresh();return true
+    }
+    private func refreshStreamFixture(){
+        guard fixtureConfig != nil else{return}
+        connectionDisclosure.isHidden=true;connectionDetails.isHidden=true;grant.isHidden=true
+        cloudKey.isHidden=true;showPet.isHidden=true;grant.state = .off;cloudKey.stringValue=""
+        prompt.isEnabled = !busy && !closed && !resourcesClosed && (!hosted || hostedVisible)
+        send.isEnabled=prompt.isEnabled
+        stop.isEnabled=fixtureStream != nil && fixtureBinding != nil && !closed
+        draftStatus.isHidden=true
+    }
+    private func cancelStreamFixture(clear:Bool=false){
+        guard fixtureConfig != nil else{return}
+        fixtureBinding=nil;fixtureEpoch=AgentStreamBinding.opaque();fixtureStream?.cancel()
+        if clear{response.stringValue="";prompt.stringValue=""}
+        else{response.stringValue="Synthetic fixture cancelled. No provider called."}
+        if !closed && !resourcesClosed{refreshStreamFixture()}
+    }
+    private func turnStreamFixture(){
+        guard let config=fixtureConfig,fixtureStream==nil,!busy,!closed,!resourcesClosed,
+              !connected,(!hosted || hostedVisible),grant.state == .off,cloudKey.stringValue.isEmpty else{return}
+        guard !((prompt.currentEditor() as? NSTextView)?.hasMarkedText() ?? false) else{return}
+        let approvedText=prompt.stringValue
+        guard !approvedText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,approvedText.utf8.count<=8192,
+              let binding=AgentStreamBinding(turnId:AgentStreamBinding.opaque(),epoch:fixtureEpoch),
+              (try? AgentStreamWire.request(approvedText,binding:binding)) != nil else{
+            response.stringValue="Write a bounded synthetic test prompt first.";return
+        }
+        discardDraftPreparation();invalidateConversationSearch()
+        let stream=AgentStreamFixtureBridge(node:config.node,script:config.script,binding:binding)
+        fixtureStream=stream;fixtureBinding=binding;busy=true
+        prompt.stringValue="";response.isHidden=false;response.stringValue="Synthetic request accepted · waiting for test bytes."
+        refresh()
+        let started=stream.start(approvedText:approvedText,partial:{[weak self,weak stream] partial in
+            guard let self=self,let stream=stream,self.fixtureStream===stream,self.fixtureBinding==binding,
+                  !self.closed,!self.resourcesClosed,(!self.hosted || self.hostedVisible) else{return}
+            // Plain text, no animation, no transcript or history enrollment,
+            // no search-index/revision change from partial content.
+            self.response.stringValue="Synthetic partial · incomplete\n"+partial
+        },done:{[weak self,weak stream] result in
+            guard let self=self,let stream=stream,self.fixtureStream===stream else{return}
+            let current=self.fixtureBinding==binding
+            self.fixtureStream=nil;self.fixtureBinding=nil;self.busy=false
+            guard !self.closed,!self.resourcesClosed else{return}
+            if current && (!self.hosted || self.hostedVisible){
+                switch result{
+                case .completed(let exact):self.response.stringValue="Synthetic response · verified\n"+exact
+                case .cancelled:self.response.stringValue="Synthetic fixture cancelled. No provider called."
+                case .failed:self.response.stringValue="Synthetic response failed verification. No provider called."
+                }
+            }
+            self.refresh()
+        })
+        if !started{fixtureStream=nil;fixtureBinding=nil;busy=false;response.stringValue="Synthetic fixture unavailable.";refresh()}
+    }
+    func streamFixtureSelfTest()->Bool{
+        guard fixtureConfig != nil,hosted,hostedVisible,!busy,!connected,last==nil,
+              displayTranscript.text.isEmpty,AgentStreamNativeReceiver.selfTest() else{return false}
+        func wait(_ check:()->Bool)->Bool{
+            let end=Date(timeIntervalSinceNow:12)
+            while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.02))}
+            return false
+        }
+        // Draft alone is not dispatch; same mounted composer/Send as Agent.
+        prompt.stringValue="synthetic QA only";prepareDraft()
+        guard fixtureStream==nil,!busy else{return false}
+        send.performClick(nil);guard busy,wait({self.busy && self.response.stringValue.hasPrefix("Synthetic partial · incomplete")}) else{return false}
+        guard displayTranscript.text.isEmpty,last==nil,wait({!self.busy}),response.stringValue=="Synthetic response · verified\nSynthetic response — test only." else{return false}
+        prompt.stringValue="cancel synthetic QA";send.performClick(nil)
+        guard wait({self.busy && self.response.stringValue.hasPrefix("Synthetic partial · incomplete")}) else{return false}
+        stop.performClick(nil)
+        guard fixtureBinding==nil,wait({!self.busy}),response.stringValue=="Synthetic fixture cancelled. No provider called." else{return false}
+        prompt.stringValue="hide synthetic QA";send.performClick(nil)
+        guard wait({self.busy && self.response.stringValue.hasPrefix("Synthetic partial · incomplete")}) else{return false}
+        setHostedVisible(false)
+        guard response.stringValue.isEmpty,prompt.stringValue.isEmpty,wait({!self.busy}) else{return false}
+        setHostedVisible(true)
+        guard response.stringValue.isEmpty,displayTranscript.text.isEmpty,last==nil,!connected,fixtureStream==nil else{return false}
+        prompt.stringValue="close synthetic QA";send.performClick(nil)
+        guard wait({self.busy && self.response.stringValue.hasPrefix("Synthetic partial · incomplete")}) else{return false}
+        closeResources()
+        return wait({self.fixtureStream==nil && !self.busy}) && closed && displayTranscript.text.isEmpty && last==nil
+    }
+#endif
     private func discardDraftPreparation(){
         draftReadiness.invalidate();draftStatus.latency.cancel()
         draftStatus.stringValue="";draftStatus.isHidden=true
@@ -546,6 +650,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         guard hosted,hostedVisible != visible else{return}
         hostedVisible=visible;invalidateConversationSearch();discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         if !visible{
+#if PARADISE_AGENT_STREAM_FIXTURE
+            cancelStreamFixture(clear:true)
+#endif
             // Retain conversation/selected connection and authorized in-flight
             // work, but never retain an unused credential or one-turn grant
             // in a hidden route. Optional detached pet remains user-owned.
@@ -572,8 +679,14 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         planCancel.isEnabled = !busy && !closed && planWaiting;planLoad.isEnabled = planAccounts.isEnabled && planReady && planAccounts.indexOfSelectedItem>0;planModels.isEnabled = !busy && !closed && !planWaiting;planUse.isEnabled = planModels.isEnabled && planModels.numberOfItems>0;planSignOut.isEnabled = planLoad.isEnabled
         stop.isEnabled = !closed
         refreshHeartbeatAppearance()
+#if PARADISE_AGENT_STREAM_FIXTURE
+        refreshStreamFixture()
+#endif
     }
     private func refreshHeartbeatAppearance(){
+#if PARADISE_AGENT_STREAM_FIXTURE
+        if fixtureConfig != nil{routeHeartbeat.stringValue="Synthetic QA · no AI provider";petStatus.stringValue="No agent connected";return}
+#endif
         let state=petLifecycleState
         let labels:[String:String]=["disconnected":closed ? (transportLost ? "Connection lost · reopen AI chat" : "Disconnected") : "No agent connected",
             "idle":"Agent selected · idle","working":"Request accepted · awaiting reply","waiting-approval":"Waiting for your approval",
@@ -618,6 +731,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     }
     private func agentTransportLost(){
         guard !closed else{return}
+#if PARADISE_AGENT_STREAM_FIXTURE
+        cancelStreamFixture(clear:true)
+#endif
         discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         clearDisplayTranscript()
         stopHeartbeatTimer();transportLost=true;closed=true;connected=false;busy=false
@@ -644,6 +760,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
         guard !busy && !closed else{return}
+#if PARADISE_AGENT_STREAM_FIXTURE
+        guard fixtureConfig==nil else{return}
+#endif
         discardDraftPreparation()
         invalidateConversationSearch()
         let kind=m["kind"] as? String ?? ""
@@ -777,6 +896,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         request(["kind":"cloud","provider":ids[index],"model":cloudModel.stringValue,"approved":true]){r in self.connected=r.ok}
     }
     @objc func turn(){
+#if PARADISE_AGENT_STREAM_FIXTURE
+        if fixtureConfig != nil{turnStreamFixture();return}
+#endif
         guard connected,!busy,!closed,(!hosted || hostedVisible) else{return}
         guard !((prompt.currentEditor() as? NSTextView)?.hasMarkedText() ?? false) else{return}
         guard !prompt.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{response.stringValue="Write a message first.";return}
@@ -801,6 +923,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     @objc func quitAgent(){closeResources();if !hosted{NSApp.terminate(nil)}}
     @objc func disconnect(){
         guard !closed else{return}
+#if PARADISE_AGENT_STREAM_FIXTURE
+        if fixtureConfig != nil && !resourcesClosed{cancelStreamFixture();return}
+#endif
         discardDraftPreparation();routeHeartbeat.latency.cancel();routeHeartbeat.acceptedSendLatency.cancel()
         closed=true;connected=false;planMode=false;planWaiting=false;planPoll?.invalidate();planPoll=nil;mcpConnected=false;downloadActive=false;cloudKey.stringValue=""
         clearDisplayTranscript()
@@ -832,6 +957,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
 #endif
     func closeResources(){
         guard !resourcesClosed else{return};resourcesClosed=true;hostedVisible=false
+#if PARADISE_AGENT_STREAM_FIXTURE
+        cancelStreamFixture(clear:true)
+#endif
         draftStatus.latency.report("draft-status-draw");routeHeartbeat.latency.report("agent-status-draw");routeHeartbeat.acceptedSendLatency.report("accepted-send-status-draw")
         // No shell window or delegate ownership. End only the agent's own child,
         // optional pet and scoped presentation state; repeated shutdown is safe.
@@ -959,6 +1087,24 @@ app.setActivationPolicy(.regular)
 let rawArgs=Array(CommandLine.arguments.dropFirst())
 let appearancePipe=rawArgs.first=="--local-agent" && rawArgs.last=="--appearance-pipe"
 let args=appearancePipe ? Array(rawArgs.dropLast()):rawArgs
+#if PARADISE_AGENT_STREAM_FIXTURE
+if args.count==3 && args[0]=="--agent-stream-fixture-smoke"{
+    guard AgentStreamNativeReceiver.selfTest() else{exit(80)}
+    let b:DemoBridge
+    do{b=try DemoBridge(executable:args[1],script:args[2],extra:["--idle"])}catch{exit(81)}
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:620,height:540),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let p=LocalAgentPanel(bridge:b,hostedIn:window)
+    let container=NSView();window.contentView=container;container.addSubview(p.contentSurface)
+    p.contentSurface.translatesAutoresizingMaskIntoConstraints=false
+    NSLayoutConstraint.activate([p.contentSurface.leadingAnchor.constraint(equalTo:container.leadingAnchor),
+      p.contentSurface.trailingAnchor.constraint(equalTo:container.trailingAnchor),p.contentSurface.topAnchor.constraint(equalTo:container.topAnchor)])
+    p.setHostedVisible(true);guard p.enableStreamFixture(node:args[1],script:args[2]) else{exit(82)}
+    window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
+    let passed=p.streamFixtureSelfTest();p.closeResources();window.orderOut(nil);b.child.waitUntilExit()
+    guard passed else{exit(83)}
+    print("PASS: native hosted Agent synthetic streaming, first partial, EOF integrity, cancellation/hide and no ordinary provider/transcript.");exit(0)
+}
+#endif
 if args==["--companion-pet-self-test"]{guard CompanionPetView.selfTest(),AppearancePipeReader.selfTest() else{exit(70)};print("PASS: native companion bounded renderer state self-test");exit(0)}
 let demoMode = args.count == 3 && args[0] == "--demo-smoke"
 let demoNormal = args.count == 3 && args[0] == "--local-demo"

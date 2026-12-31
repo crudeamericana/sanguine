@@ -118,7 +118,11 @@ test('fixture bounded failure and invalid fixture never claims completion',async
 });
 test('pure fixture remains unshipped and cannot be reached by legacy provider or native dispatch',()=>{
  const src=p=>readFileSync(new URL(p,import.meta.url),'utf8');
- for(const p of ['./local-bridge.mjs','./connections.mjs','./host.mjs','./ollama.mjs','./providers.mjs','./chatgpt-plan.mjs','./acp.mjs','../../native/macos/companion.swift','../../native/macos/prove-beta.sh'])assert.doesNotMatch(src(p),/stream-contract|stream-fixture|prompt-stream/);
+ for(const p of ['./local-bridge.mjs','./connections.mjs','./host.mjs','./ollama.mjs','./providers.mjs','./chatgpt-plan.mjs','./acp.mjs','../../native/macos/prove-beta.sh'])assert.doesNotMatch(src(p),/stream-contract|stream-fixture|prompt-stream/);
+ // Only the explicitly compiled QA variant may mention a fixture. The
+ // ordinary native source projection must retain the original exclusion.
+ const production=src('../../native/macos/companion.swift').replace(/#if PARADISE_AGENT_STREAM_FIXTURE[\s\S]*?#endif/gu,'');
+ assert.doesNotMatch(production,/stream-contract|stream-fixture|prompt-stream|AgentStreamFixtureBridge|turnStreamFixture/);
  assert.match(src('../../native/macos/companion.swift'),/guard self\.pending\.isEmpty else\{throw/);assert.match(src('./local-bridge.mjs'),/m\.approved!==true/);
  for(const p of ['./stream-contract.mjs','./stream-fixture.mjs'])assert.doesNotMatch(src(p),/fetch\s*\(|node:(?:fs|net|child_process)|createConnections\(|provider\.turn\(/);
 });
