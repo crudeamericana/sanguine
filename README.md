@@ -9,6 +9,8 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
+**Unified Step 7B.3 candidate:** [Optional local reconstruction contract foundation](docs/paradise-unified-step7b3.md) — bounded synthetic input/review/job/result and repair fixtures. No real photo decoding, worker execution, OS isolation or reconstruction claim. Native safety and resource gates held.
+
 **Unified Step 7B.2 candidate:** [Inert spatial creator-loop contract foundation](docs/paradise-unified-step7b2.md) — sanitized geometry, exact generated thumbnail, content identity and private review/provenance fixtures; **522/522 exact hosted portable checks**, zero failures/skips/cancellations, actual Unix ACP and 5/5 protocol. No production placement, signed release or Publish. Native and format gates held.
 
 **Unified Step 7B.1 candidate:** [Inert spatial point-cloud foundation](docs/paradise-unified-step7b1.md) — isolated portable PLY parser/CPU preview and QA-only native AppKit viewer source; not packaged, no placement or Publish. Actual native compile, interactions and performance held.
