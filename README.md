@@ -9,6 +9,8 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 ## Canvas · Community · Agent
 
+**Unified Step 7B.2 candidate:** [Inert spatial creator-loop contract foundation](docs/paradise-unified-step7b2.md) — sanitized geometry, exact generated thumbnail, content identity and private review/provenance fixtures. No production placement, signed release or Publish. Native and format gates held.
+
 **Unified Step 7B.1 candidate:** [Inert spatial point-cloud foundation](docs/paradise-unified-step7b1.md) — isolated portable PLY parser/CPU preview and QA-only native AppKit viewer source; not packaged, no placement or Publish. Actual native compile, interactions and performance held.
 
 **Unified Step 7A.3 candidate:** [Verified-local post-Send adapter](docs/paradise-unified-step7a3.md) — unshipped source, 501/501 exact hosted portable checks, zero failures/cancellations/skips, real Unix ACP fixture 35.976272 ms; 18/18 new real loopback fixtures; 5/5 independent protocol; actual Mac and real model TTFT held.
