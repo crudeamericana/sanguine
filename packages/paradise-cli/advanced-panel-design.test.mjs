@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+const s=read('native/macos/companion.swift'),n=read('native/macos/node-control.swift');
+const part=(a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+a.length));
+test('native advanced panes reserve readable scrollable exact data and no editing authority',()=>{
+ const ui=part('private enum AdvancedPanelUI','final class CodingPanel');
+ assert.match(ui,/view\.isEditable=false;view\.isSelectable=true;view\.isHorizontallyResizable=false/);
+ assert.match(ui,/view\.textContainer\?\.widthTracksTextView=true/);
+ assert.match(ui,/scroll\.documentView=view;scroll\.hasVerticalScroller=true/);
+ assert.doesNotMatch(ui,/DemoBridge|Process\(|FileHandle|URLSession/);
+ const c=part('final class CodingPanel','final class CleanupPanel');
+ assert.match(c,/window\.contentMinSize=NSSize\(width:720,height:620\)/);
+ assert.match(c,/Current source · read-only/);
+ assert.match(c,/Proposed change · not applied/);
+ assert.match(c,/panes\.distribution = \.fillEqually/);
+ assert.match(c,/self\.diff\.string=self\.proposalDiff\+"\\n\\nCheck result:\\n"\+r\.text/);
+ assert.match(c,/apply\.isEnabled = !busy && passed/);
+ assert.match(c,/guard apply\.isEnabled else\{return\};request\(\["kind":"apply","approved":true\]/);
+});
+test('cleanup is an audit-first view; exact report persists and submit stays explicit',()=>{
+ const c=part('final class CleanupPanel','// Private supervised launcher pipe');
+ assert.match(c,/Only explicitly registered owned projects\. Audit isolated copies first/);
+ assert.match(c,/apply\.isEnabled = !busy && ready && !applied/);
+ assert.match(c,/guard apply\.isEnabled else\{return\};request\("apply"\)/);
+ assert.match(c,/bridge\.call\(\["kind":kind,"approved":true\]/);
+ assert.match(c,/self\.auditReport\+"\\n\\n"\+r\.text/);
+ assert.match(c,/Audit only · no source changes applied\./);
+});
+test('node controls use verified policy replies, explicit enabled start and unconditional close handling',()=>{
+ assert.match(n,/guard \["STATUS","START","STOP","QUIT"\]\.contains\(command\)/);
+ assert.match(n,/request\("STATUS"\)/);
+ assert.match(n,/guard start\.isEnabled,!closing else\{return\};request\("START"\)/);
+ assert.match(n,/reply\.ok && \["offline","running"\]\.contains\(reply\.state\)/);
+ assert.match(n,/self\.start\.isEnabled = !self\.closing && valid && reply\.state == "offline" && !reply\.api_reachable/);
+ assert.match(n,/self\.stop\.isEnabled = !self\.closing && reply\.state == "running"/);
+ assert.match(n,/if !busy \{ request\("QUIT"\) \}/);
+ assert.match(n,/Hosting budget: "\+hosting\+" · Outgoing limit: "\+egress/);
+});

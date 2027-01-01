@@ -49,7 +49,9 @@ final class NodeBridge {
 
 final class NodePanel: NSObject, NSWindowDelegate {
     let window: NSWindow
-    let text = NSTextField(labelWithString: "Checking local node…")
+    let text = NSTextField(wrappingLabelWithString: "Checking local node…")
+    let budget = NSTextField(wrappingLabelWithString: "Policy not yet confirmed.")
+    let access = NSTextField(wrappingLabelWithString: "Local API status not yet confirmed.")
     let start = NSButton(title: "Start local node", target: nil, action: nil)
     let stop = NSButton(title: "Stop node", target: nil, action: nil)
     private let bridge: NodeBridge
@@ -59,49 +61,68 @@ final class NodePanel: NSObject, NSWindowDelegate {
 
     init(bridge: NodeBridge) {
         self.bridge = bridge
-        window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 460,height: 220),
-                           styleMask: [.titled,.closable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 540,height: 350),
+                           styleMask: [.titled,.closable,.resizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Paradise · Local node"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        let title = NSTextField(labelWithString: "Your device. Your choice.")
-        title.font = .systemFont(ofSize: 20, weight: .semibold)
-        let description = NSTextField(wrappingLabelWithString:
-            "Off by default. This proof uses only an isolated local peer, a 64 MiB hosting budget and 1 MB/s outgoing limit. Closing stops the node.")
+        window.contentMinSize=NSSize(width:480,height:320)
+        window.backgroundColor=ParadiseTheme.background
+        let title = NSTextField(labelWithString: "Local node")
+        title.font = .systemFont(ofSize: ParadiseTheme.headingSize, weight: .semibold);title.textColor=ParadiseTheme.heading
+        let description = NSTextField(wrappingLabelWithString:"Your device, your choice. Off by default. Only an isolated local peer is supported; closing this window stops the node.")
+        description.font = .systemFont(ofSize:ParadiseTheme.bodySize);description.textColor=ParadiseTheme.secondary
+        text.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);text.textColor=ParadiseTheme.text;text.setAccessibilityLabel("Local node status")
+        budget.font = .systemFont(ofSize:ParadiseTheme.bodySize);budget.textColor=ParadiseTheme.text;budget.setAccessibilityLabel("Verified local node resource limits")
+        access.font = .systemFont(ofSize:ParadiseTheme.bodySize);access.textColor=ParadiseTheme.secondary;access.setAccessibilityLabel("Local node API status")
         start.target = self; start.action = #selector(startNode)
         stop.target = self; stop.action = #selector(stopNode)
-        let row = NSStackView(views: [start,stop]); row.orientation = .horizontal
-        let stack = NSStackView(views: [title,description,text,row])
+        for control in [start,stop]{control.setAccessibilityLabel(control.title);control.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true}
+        let row = NSStackView(views: [start,stop]); row.orientation = .horizontal;row.spacing=ParadiseTheme.spaceSM
+        let stack = NSStackView(views: [title,description,text,budget,access,row])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 20,left: 20,bottom: 20,right: 20)
-        window.contentView = stack
+        stack.spacing = ParadiseTheme.spaceMD
+        let inset=ParadiseTheme.spaceXL
+        stack.edgeInsets = NSEdgeInsets(top:inset,left:inset,bottom:inset,right:inset)
+        let container=NSView();stack.translatesAutoresizingMaskIntoConstraints=false;container.addSubview(stack)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:container.leadingAnchor),stack.trailingAnchor.constraint(equalTo:container.trailingAnchor),stack.topAnchor.constraint(equalTo:container.topAnchor),stack.bottomAnchor.constraint(lessThanOrEqualTo:container.bottomAnchor)])
+        for field in [description,text,budget,access]{field.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*inset).isActive=true}
+        window.contentView = container
         start.isEnabled = false; stop.isEnabled = false
         window.center()
         request("STATUS")
     }
 
-    @objc private func startNode() { request("START") }
-    @objc private func stopNode() { request("STOP") }
+    @objc private func startNode() { guard start.isEnabled,!closing else{return};request("START") }
+    @objc private func stopNode() { guard stop.isEnabled,!closing else{return};request("STOP") }
 
     private func request(_ command: String) {
         if busy { return }
         busy = true
         start.isEnabled = false; stop.isEnabled = false
-        text.stringValue = command == "START" ? "Starting local node…" : "Checking local node…"
+        text.stringValue = command == "START" ? "Starting local node…" : (command == "STOP" || command == "QUIT" ? "Stopping local node…" : "Checking local node…")
         bridge.call(command) { result in
             self.busy = false
             switch result {
             case .success(let reply):
                 self.last = reply
-                if !reply.ok { self.text.stringValue = "Node unavailable; stopped." }
-                else { self.text.stringValue = reply.state == "running" && reply.api_reachable ? "Running locally" : "Offline" }
-                self.start.isEnabled = !self.closing && reply.state == "offline" && !reply.api_reachable
+                let valid=reply.ok && ["offline","running"].contains(reply.state) && reply.hosting_bytes>0 && reply.egress_bytes_per_second>0
+                if valid{
+                    self.text.stringValue = reply.state == "running" ? (reply.api_reachable ? "Running locally":"Running · API unavailable") : (reply.api_reachable ? "Offline · unexpected API response":"Offline")
+                    let hosting = reply.hosting_bytes % 1_048_576 == 0 ? "\(reply.hosting_bytes / 1_048_576) MiB":"\(reply.hosting_bytes) bytes"
+                    let egress = reply.egress_bytes_per_second % 1_000_000 == 0 ? "\(reply.egress_bytes_per_second / 1_000_000) MB/s":"\(reply.egress_bytes_per_second) bytes/s"
+                    self.budget.stringValue="Hosting budget: "+hosting+" · Outgoing limit: "+egress
+                    self.access.stringValue=reply.api_reachable ? "Loopback API reachable. No public network enabled.":"Loopback API not reachable."
+                }else{
+                    self.text.stringValue="Node unavailable; status unverified."
+                    self.budget.stringValue="Policy not confirmed.";self.access.stringValue="API status not confirmed."
+                }
+                self.start.isEnabled = !self.closing && valid && reply.state == "offline" && !reply.api_reachable
                 self.stop.isEnabled = !self.closing && reply.state == "running"
             case .failure:
-                self.text.stringValue = "Node control unavailable"
+                self.text.stringValue = "Node control unavailable";self.budget.stringValue="Policy not confirmed.";self.access.stringValue="API status not confirmed."
                 self.last = nil
                 self.bridge.close()
             }
@@ -131,6 +152,8 @@ func waitFor(_ predicate: () -> Bool) -> Bool {
     return false
 }
 
+@main struct NodeControlEntry{
+static func main(){
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count == 6 || (args.count == 7 && args[6] == "--smoke") else { exit(2) }
 let app = NSApplication.shared
@@ -143,7 +166,7 @@ let panel = NodePanel(bridge: bridge)
 panel.window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 if args.last == "--smoke" {
-    guard waitFor({panel.last?.state == "offline" && panel.last?.api_reachable == false && !panel.busy}), panel.start.isEnabled else { exit(3) }
+    guard waitFor({panel.last?.state == "offline" && panel.last?.api_reachable == false && !panel.busy}), panel.start.isEnabled,panel.budget.stringValue.contains("64 MiB"),panel.access.stringValue=="Loopback API not reachable." else { exit(3) }
     panel.start.performClick(nil)
     guard waitFor({panel.last?.state == "running" && panel.last?.api_reachable == true && !panel.busy}), panel.stop.isEnabled else { exit(4) }
     panel.stop.performClick(nil)
@@ -154,3 +177,6 @@ if args.last == "--smoke" {
     guard waitFor({panel.last?.state == "offline" && panel.last?.api_reachable == false && !panel.busy}) else { exit(7) }
     print("PASS: actual native AppKit controls opt-in start, stop and close stopped real Freenet node; local API verified.")
 } else { app.run() }
+
+}
+}

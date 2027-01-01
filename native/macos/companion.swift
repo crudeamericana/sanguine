@@ -268,85 +268,132 @@ final class RecallPanel: NSObject,NSTextFieldDelegate {
     }
 }
 
+// The advanced tools remain independently supervised panels. Shared presentation
+// helpers have no bridge, process, file, or permission authority.
+private enum AdvancedPanelUI{
+    static func heading(_ title:String)->NSTextField{
+        let field=NSTextField(labelWithString:title);field.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);field.textColor=ParadiseTheme.heading;return field
+    }
+    static func label(_ text:String,secondary:Bool=false)->NSTextField{
+        let field=NSTextField(wrappingLabelWithString:text);field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=secondary ? ParadiseTheme.secondary:ParadiseTheme.text;return field
+    }
+    static func row(_ views:[NSView])->NSStackView{
+        let row=NSStackView(views:views);row.orientation = .horizontal;row.alignment = .centerY;row.spacing=ParadiseTheme.spaceSM;return row
+    }
+    static func pane(_ title:String,_ view:NSTextView,code:Bool=false)->NSStackView{
+        let caption=NSTextField(labelWithString:title);caption.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);caption.textColor=ParadiseTheme.text
+        view.isEditable=false;view.isSelectable=true;view.isHorizontallyResizable=false;view.isVerticallyResizable=true;view.autoresizingMask=[.width]
+        view.textContainer?.widthTracksTextView=true;view.textContainer?.lineBreakMode = .byCharWrapping
+        view.font=code ? .monospacedSystemFont(ofSize:13,weight:.regular):.systemFont(ofSize:ParadiseTheme.bodySize)
+        view.textColor=ParadiseTheme.text;view.backgroundColor=ParadiseTheme.surface;view.textContainerInset=NSSize(width:ParadiseTheme.spaceMD,height:ParadiseTheme.spaceSM)
+        view.setAccessibilityLabel(title)
+        let scroll=NSScrollView();scroll.documentView=view;scroll.hasVerticalScroller=true;scroll.borderType = .bezelBorder
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:180).isActive=true
+        let panel=NSStackView(views:[caption,scroll]);panel.orientation = .vertical;panel.alignment = .leading;panel.spacing=ParadiseTheme.spaceSM
+        scroll.widthAnchor.constraint(equalTo:panel.widthAnchor).isActive=true
+        return panel
+    }
+    static func install(_ window:NSWindow,_ views:[NSView],flexible:NSView){
+        let stack=NSStackView(views:views);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
+        let inset=ParadiseTheme.spaceXL
+        stack.edgeInsets=NSEdgeInsets(top:inset,left:inset,bottom:inset,right:inset)
+        let container=NSView();stack.translatesAutoresizingMaskIntoConstraints=false;container.addSubview(stack)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:container.leadingAnchor),stack.trailingAnchor.constraint(equalTo:container.trailingAnchor),stack.topAnchor.constraint(equalTo:container.topAnchor),stack.bottomAnchor.constraint(equalTo:container.bottomAnchor)])
+        for view in views where view is NSTextField || view===flexible{
+            view.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*inset).isActive=true
+        }
+        window.backgroundColor=ParadiseTheme.background;window.contentView=container;window.center()
+    }
+    static func controls(_ buttons:[NSButton]){
+        for b in buttons{b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true}
+    }
+}
+
 final class CodingPanel:NSObject {
-    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:660,height:520),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
-    let source=NSTextView(), diff=NSTextField(wrappingLabelWithString:"No proposal")
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:840,height:640),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let source=NSTextView(), diff=NSTextView()
     let propose=NSButton(title:"Prepare sample change",target:nil,action:nil), bad=NSButton(title:"Prepare failing sample",target:nil,action:nil)
     let verify=NSButton(title:"Run isolated Blood checks",target:nil,action:nil), apply=NSButton(title:"Apply verified change",target:nil,action:nil)
     let undo=NSButton(title:"Undo last change",target:nil,action:nil), cancel=NSButton(title:"Cancel proposal",target:nil,action:nil)
-    let status=NSTextField(wrappingLabelWithString:"Loading workspace")
+    let status=AdvancedPanelUI.label("Loading workspace")
     let bridge:DemoBridge
     var last:DemoReply?,busy=false,hasProposal=false,passed=false,canUndo=false
+    private var proposalDiff=""
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Coding workspace";window.isReleasedWhenClosed=false
-        source.isEditable=false;source.font = .monospacedSystemFont(ofSize:11,weight:.regular)
-        let sc=NSScrollView();sc.documentView=source;sc.hasVerticalScroller=true
-        sc.heightAnchor.constraint(equalToConstant:230).isActive=true
-        sc.widthAnchor.constraint(equalToConstant:610).isActive=true
+        window.title="Paradise · Coding workspace";window.isReleasedWhenClosed=false;window.contentMinSize=NSSize(width:720,height:620)
         for (b,a) in [(propose,#selector(prepareGood)),(bad,#selector(prepareBad)),(verify,#selector(check)),(apply,#selector(commit)),(undo,#selector(revert)),(cancel,#selector(discard))] {b.target=self;b.action=a}
-        let row=NSStackView(views:[propose,bad]);row.orientation = .horizontal
-        let actions=NSStackView(views:[verify,apply,undo,cancel]);actions.orientation = .horizontal
-        let stack=NSStackView(views:[sc,diff,row,actions,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10
-        stack.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14)
-        window.contentView=stack;window.center();refresh()
-        request(["kind":"source","approved":true]){r in self.source.string=r.text}
+        AdvancedPanelUI.controls([propose,bad,verify,apply,undo,cancel])
+        let sourcePane=AdvancedPanelUI.pane("Current source · read-only",source,code:true),diffPane=AdvancedPanelUI.pane("Proposed change · not applied",diff,code:true)
+        diff.string="No proposal prepared."
+        let panes=AdvancedPanelUI.row([sourcePane,diffPane]);panes.distribution = .fillEqually;panes.alignment = .top
+        sourcePane.heightAnchor.constraint(equalTo:diffPane.heightAnchor).isActive=true
+        status.setAccessibilityLabel("Coding review status")
+        AdvancedPanelUI.install(window,[AdvancedPanelUI.heading("Coding workspace"),AdvancedPanelUI.label("Work on a private sample. Prepare a proposal, run isolated checks, then choose whether to apply it.",secondary:true),panes,AdvancedPanelUI.row([propose,bad]),AdvancedPanelUI.row([verify,apply]),AdvancedPanelUI.row([cancel,undo]),status],flexible:panes)
+        window.initialFirstResponder=propose;refresh()
+        request(["kind":"source","approved":true]){r in self.source.string=r.text;self.status.stringValue=r.ok ? "Ready · no proposal has been applied.":r.text}
     }
     func refresh(){
         propose.isEnabled = !busy;bad.isEnabled = !busy
         verify.isEnabled = !busy && hasProposal
         apply.isEnabled = !busy && passed
         cancel.isEnabled = !busy && hasProposal
-        undo.isEnabled = !busy && canUndo
+        undo.isEnabled = !busy && canUndo && !hasProposal
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
-        guard !busy else{return};busy=true;last=nil;refresh()
+        guard !busy else{return};busy=true;last=nil;status.stringValue="Working on the selected local action…";refresh()
         bridge.call(m){r in
             self.busy=false;self.last=r
             self.status.stringValue=(r?.ok == true) ? "Action complete" : (r?.text ?? "Unavailable")
-            if let r=r{done(r)}
+            if let r=r{done(r)}else{self.passed=false;self.hasProposal=false;self.diff.string="No verified proposal available."}
             self.refresh()
         }
     }
-    func prepare(_ failing:Bool){passed=false;request(["kind":"prepare","bad":failing,"approved":true]){r in self.hasProposal=r.ok;self.diff.stringValue=r.text}}
+    func prepare(_ failing:Bool){guard !busy else{return};passed=false;request(["kind":"prepare","bad":failing,"approved":true]){r in self.hasProposal=r.ok;self.proposalDiff=r.ok ? r.text:"";self.diff.string=r.text;self.status.stringValue=r.ok ? "Proposal only · run isolated checks before applying.":r.text}}
     @objc func prepareGood(){prepare(false)}
     @objc func prepareBad(){prepare(true)}
-    @objc func check(){request(["kind":"verify","approved":true]){r in self.passed=r.ok;self.status.stringValue=r.text}}
-    @objc func commit(){request(["kind":"apply","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=true;self.hasProposal=false;self.passed=false}}}
-    @objc func revert(){request(["kind":"undo","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=false}}}
-    @objc func discard(){request(["kind":"cancel","approved":true]){r in if r.ok{self.hasProposal=false;self.passed=false;self.diff.stringValue="No proposal"}}}
+    @objc func check(){guard verify.isEnabled else{return};request(["kind":"verify","approved":true]){r in self.passed=r.ok;self.diff.string=self.proposalDiff+"\n\nCheck result:\n"+r.text;self.status.stringValue=r.ok ? "Checks passed · review and apply only when ready.":"Checks failed · original unchanged. See check result."}}
+    @objc func commit(){guard apply.isEnabled else{return};request(["kind":"apply","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=true;self.hasProposal=false;self.passed=false;self.proposalDiff="";self.diff.string="Verified change applied. Undo remains available.";self.status.stringValue="Applied to the private sample."}}}
+    @objc func revert(){guard undo.isEnabled else{return};request(["kind":"undo","approved":true]){r in if r.ok {self.source.string=r.text;self.canUndo=false;self.status.stringValue="Original source restored."}}}
+    @objc func discard(){guard cancel.isEnabled else{return};request(["kind":"cancel","approved":true]){r in if r.ok{self.hasProposal=false;self.passed=false;self.proposalDiff="";self.diff.string="No proposal prepared.";self.status.stringValue="Proposal cancelled; source unchanged."}}}
 }
 
 final class CleanupPanel:NSObject {
-    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:245),styleMask:[.titled,.closable],backing:.buffered,defer:false)
-    let audit=NSButton(title:"Clean Paradise workspace",target:nil,action:nil)
+    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:620,height:520),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let audit=NSButton(title:"Audit owned projects",target:nil,action:nil)
     let apply=NSButton(title:"Apply verified cleanup",target:nil,action:nil)
     let undo=NSButton(title:"Undo cleanup",target:nil,action:nil)
-    let status=NSTextField(wrappingLabelWithString:"Only explicitly registered owned projects. Audit first; no changes without approval.")
+    let status=AdvancedPanelUI.label("Ready · no changes made")
+    let report=NSTextView()
     let bridge:DemoBridge
     var last:DemoReply?,busy=false,ready=false,applied=false
+    private var auditReport=""
     init(bridge:DemoBridge){
         self.bridge=bridge;super.init()
-        window.title="Paradise · Cleanup";window.isReleasedWhenClosed=false
+        window.title="Paradise · Cleanup";window.isReleasedWhenClosed=false;window.contentMinSize=NSSize(width:500,height:500)
         audit.target=self;audit.action=#selector(scan)
         apply.target=self;apply.action=#selector(accept)
         undo.target=self;undo.action=#selector(revert)
-        let stack=NSStackView(views:[audit,status,apply,undo]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12
-        stack.edgeInsets=NSEdgeInsets(top:18,left:18,bottom:18,right:18);window.contentView=stack;window.center()
-        refresh()
+        AdvancedPanelUI.controls([audit,apply,undo])
+        status.setAccessibilityLabel("Cleanup review status")
+        report.string="No audit yet. Results will show proposed changes and the exact output verification."
+        let pane=AdvancedPanelUI.pane("Audit report · exact local results",report)
+        AdvancedPanelUI.install(window,[AdvancedPanelUI.heading("Cleanup review"),AdvancedPanelUI.label("Only explicitly registered owned projects. Audit isolated copies first; no source changes until you choose Apply.",secondary:true),AdvancedPanelUI.row([audit]),pane,AdvancedPanelUI.row([apply,undo]),status],flexible:pane)
+        window.initialFirstResponder=audit;refresh()
     }
     func refresh(){audit.isEnabled = !busy && !applied;apply.isEnabled = !busy && ready && !applied;undo.isEnabled = !busy && applied}
     func request(_ kind:String,done:@escaping(DemoReply)->Void){
         guard !busy else{return};busy=true;last=nil;status.stringValue=kind=="audit" ? "Auditing isolated copies…" : "Working…";refresh()
         bridge.call(["kind":kind,"approved":true]){r in
-            self.busy=false;self.last=r;self.status.stringValue=r?.text ?? "Cleanup unavailable"
-            if let r=r{done(r)}
+            self.busy=false;self.last=r
+            if let r=r{if kind=="audit"{self.auditReport=r.text};self.report.string=kind=="audit" ? r.text:self.auditReport+"\n\n"+r.text;done(r);if !r.ok{self.status.stringValue="Action refused · inspect the report."}}
+            else{self.ready=false;self.status.stringValue="Cleanup unavailable";self.report.string="No verified response."}
             self.refresh()
         }
     }
-    @objc func scan(){ready=false;request("audit"){r in self.ready=r.ok}}
-    @objc func accept(){request("apply"){r in if r.ok{self.applied=true;self.ready=false}}}
-    @objc func revert(){request("undo"){r in if r.ok{self.applied=false}}}
+    @objc func scan(){guard audit.isEnabled else{return};ready=false;auditReport="";report.string="Auditing isolated copies…";request("audit"){r in self.ready=r.ok;self.status.stringValue=r.ok ? "Audit only · no source changes applied.":r.text}}
+    @objc func accept(){guard apply.isEnabled else{return};request("apply"){r in if r.ok{self.applied=true;self.ready=false;self.status.stringValue="Verified cleanup applied; exact undo available."}}}
+    @objc func revert(){guard undo.isEnabled else{return};request("undo"){r in if r.ok{self.applied=false;self.status.stringValue="Original source restored."}}}
 }
 
 // Private supervised launcher pipe: data-only optical preference, never an
@@ -1502,9 +1549,9 @@ if agentSmoke {
     do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...6]))}catch{exit(40)}
     let p=CleanupPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:100);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-    guard !p.apply.isEnabled,!p.undo.isEnabled else{exit(41)}
+    guard !p.apply.isEnabled,!p.undo.isEnabled,p.window.contentMinSize.width>=500,!p.report.isEditable,p.report.isSelectable else{exit(41)}
     p.audit.performClick(nil)
-    guard wait({p.ready && !p.busy}),p.last?.count==2,p.status.stringValue.contains("source bytes removed"),p.status.stringValue.contains("no-known-safe-change") else{exit(42)}
+    guard wait({p.ready && !p.busy}),p.last?.count==2,p.report.string.contains("source bytes removed"),p.report.string.contains("no-known-safe-change"),p.status.stringValue=="Audit only · no source changes applied." else{exit(42)}
     p.apply.performClick(nil);guard wait({p.applied && !p.busy}),p.undo.isEnabled else{exit(43)}
     p.undo.performClick(nil);guard wait({!p.applied && !p.busy}),p.last?.text=="Restored exact original" else{exit(44)}
     print("PASS: actual native global Cleanup audit two scoped projects, seeded duplicate removed with verified output equality, explicit apply and exact undo.")
@@ -1513,12 +1560,12 @@ if agentSmoke {
     do{cb=try DemoBridge(executable:args[1],script:args[2],extra:Array(args[3...5]))}catch{exit(30)}
     let p=CodingPanel(bridge:cb);p.window.makeKeyAndOrderFront(nil)
     func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:80);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-    guard wait({p.last?.ok == true && !p.busy}) else{exit(31)}
+    guard wait({p.last?.ok == true && !p.busy}),p.window.contentMinSize.width>=720,!p.source.isEditable,!p.diff.isEditable,p.diff.isSelectable,p.status.stringValue.hasPrefix("Ready") else{exit(31)}
     let original=p.source.string
     p.bad.performClick(nil);guard wait({p.hasProposal && !p.busy}) else{exit(32)}
-    p.verify.performClick(nil);guard wait({p.last?.ok == false && !p.busy}),!p.apply.isEnabled,p.source.string==original else{exit(33)}
+    p.verify.performClick(nil);guard wait({p.last?.ok == false && !p.busy}),!p.apply.isEnabled,p.source.string==original,p.diff.string.contains("Check result:"),p.status.stringValue.contains("Checks failed") else{exit(33)}
     p.cancel.performClick(nil);guard wait({!p.hasProposal && !p.busy}) else{exit(34)}
-    p.propose.performClick(nil);guard wait({p.hasProposal && !p.busy}),p.diff.stringValue.contains("+ widget") else{exit(35)}
+    p.propose.performClick(nil);guard wait({p.hasProposal && !p.busy}),p.diff.string.contains("+ widget") else{exit(35)}
     p.verify.performClick(nil);guard wait({p.last != nil && !p.busy}),p.passed,p.apply.isEnabled,p.source.string==original else{print("Coding verification failed: "+(p.last?.text ?? "no response"));exit(36)}
     p.apply.performClick(nil);guard wait({p.canUndo && !p.busy}),p.source.string.contains("widget([true, true, true, true])") else{exit(37)}
     p.undo.performClick(nil);guard wait({!p.canUndo && !p.busy}),p.source.string==original else{exit(38)}

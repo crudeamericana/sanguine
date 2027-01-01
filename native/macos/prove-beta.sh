@@ -64,7 +64,7 @@ swiftc -swift-version 5 -target arm64-apple-macos15.0 -D PARADISE_INLINE_CANVAS 
 swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/terminal.swift" -o "$RES/bin/sanguine-terminal"
 cp "$ROOT/packages/paradise-cli/paradise.sh" "$RES/bin/paradise";chmod 755 "$RES/bin/paradise"
 swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" -o "$RES/bin/phase3-tools"
-swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/node-control.swift" -o "$RES/bin/node-control"
 swiftc -swift-version 5 -target arm64-apple-macos15.0 -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" -o "$RES/bin/social-local"
 "$RES/bin/social-local" --living-profile-self-test
 cp "$SANGUINE_NATIVE_OUTPUT/Sanguine" "$RES/bin/blood-canvas"
