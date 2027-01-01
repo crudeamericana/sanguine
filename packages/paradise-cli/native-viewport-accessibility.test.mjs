@@ -13,7 +13,7 @@ test('native Tab traversal is observed after normal dispatch, only within the mo
 });
 test('hosted board resizes within bounded viewport while standalone and normalized geometry remain independent',()=>{
  assert.match(shell,/func windowDidResize\(_ notification:Notification\)\{refreshCanvasViewport\(\)\}/);
- assert.match(shell,/guard area == \.workspace,let panel=inlinePanel,let surface=inlineSurface,pages\[\.workspace\]===surface else\{return\}/);
+ assert.match(shell,/guard !settingsOpen,area == \.workspace,let panel=inlinePanel,let surface=inlineSurface,pages\[\.workspace\]===surface else\{return\}/);
  assert.match(canvas,/if hosted\{\s*let height=spatialBoard\.heightAnchor\.constraint\(equalToConstant:340\)[^]*?else\{spatialBoard\.heightAnchor\.constraint\(greaterThanOrEqualToConstant:340\)/);
  assert.match(canvas,/guard hosted,let constraint=hostedBoardHeight,height\.isFinite,height>0 else\{return\}/);
  assert.match(canvas,/max\(240,min\(340,floor\(height-250\)\)\)/);

@@ -198,6 +198,8 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     fileprivate let communityNav=ParadiseSourceButton(title:"Community",target:nil,action:nil)
     fileprivate let settingsDisclosure=ParadiseSourceButton(title:"Settings & help",target:nil,action:nil)
     let developerDisclosure=NSButton(title:"Developer tools",target:nil,action:nil)
+    let settingsBack=NSButton(title:"Back to workspace",target:nil,action:nil),developerBack=NSButton(title:"Back to Settings & help",target:nil,action:nil)
+    private weak var settingsReturnFocus:NSView?
     let pageHost=NSStackView()
     let routeScroll=NSScrollView()
     private var routeOffsets:[LauncherArea:CGFloat]=[:]
@@ -379,11 +381,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
             return card
         }
-        func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)],contextual:Bool=false)->NSStackView{
+        func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)],contextual:Bool=false,contextLabel:String="More in this workspace",back:NSButton?=nil)->NSStackView{
             let heading=NSTextField(labelWithString:title)
             heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading
             let explanation=description(hint)
-            let v=NSStackView(views:[heading,explanation]);v.orientation = .vertical;v.alignment = .leading;v.spacing=ParadiseTheme.spaceLG
+            let v=NSStackView(views:(back.map{[$0 as NSView]} ?? [])+[heading,explanation]);v.orientation = .vertical;v.alignment = .leading;v.spacing=ParadiseTheme.spaceLG
             explanation.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
             if let (button,detail)=primary{
                 let primaryCard=tile(button,detail,primary:true)
@@ -391,7 +393,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 primaryCard.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
             }
             if contextual{
-                let label=NSTextField(labelWithString:"More in this workspace")
+                let label=NSTextField(labelWithString:contextLabel)
                 label.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);label.textColor=ParadiseTheme.secondary
                 v.addArrangedSubview(label)
                 let column=max(156,secondary.map{ceil($0.0.intrinsicContentSize.width)}.max() ?? 0)
@@ -433,10 +435,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",
             primary:(startAgent,"Choose a connection, then chat when you are ready."),
             secondary:[(recall,"Save and search your own encrypted references. Nothing is automatically sent to AI."),(companionHome,"Customize your local companion. Connecting an AI is optional.")],contextual:true)
-        settingsPage=page("Settings & help","Local controls and help, available when you need them.",
-            secondary:[(node,"Manage your local node explicitly."),(manual,"Read the bundled Blood guide offline."),(developerDisclosure,"Show optional local development tools.")])
-        developerPage=page("Developer tools","Nothing runs until you open or approve it.",
-            secondary:[(sample,"Install the bundled sample only when you choose."),(companion,"Preview the optional companion."),(code,"Open the local coding preview."),(cleanup,"Review the local cleanup preview.")])
+        settingsBack.target=self;settingsBack.action=#selector(toggleSettings);settingsBack.setAccessibilityLabel(settingsBack.title)
+        developerBack.target=self;developerBack.action=#selector(toggleDeveloper);developerBack.setAccessibilityLabel(developerBack.title)
+        settingsPage=page("Settings & help","Local controls and help. Return to your workspace anytime. Private Recall locks when you leave it.",
+            secondary:[(node,"Open the separate local node controls. Starting the node is a separate explicit action."),(manual,"Read the bundled offline Blood guide."),(developerDisclosure,"Explore optional local development tools.")],contextual:true,contextLabel:"Local controls",back:settingsBack)
+        developerPage=page("Developer tools","Optional tools, not part of your everyday workspace. Opening this page runs nothing.",
+            secondary:[(sample,"Approve the bundled sample before installing it in your local workspace."),(code,"Open a separate, isolated coding preview. Checks and changes require explicit actions."),(cleanup,"Open a separate cleanup review. Inspect exact changes before applying them."),(companion,"Open the optional companion demo in its own window.")],contextual:true,contextLabel:"Local development",back:developerBack)
         let sectionLabel=NSTextField(labelWithString:"WORKSPACE")
         sectionLabel.font = .systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold);sectionLabel.textColor=ParadiseTheme.secondary
         let rail=NSStackView(views:[brand,sectionLabel,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure])
@@ -505,6 +509,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private func canLeaveCurrentArea(for next:LauncherArea)->Bool{
         guard !shuttingDown else{return false}
         guard area != next else{return true}
+        return canSuspendCurrentArea()
+    }
+    private func canSuspendCurrentArea()->Bool{
+        guard !shuttingDown else{return false}
 #if PARADISE_INLINE_CANVAS
         if area == .workspace && inlinePanel?.canLeaveHostedRoute==false{return false}
 #endif
@@ -521,13 +529,13 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     private func synchronizeHostedVisibility(){
 #if PARADISE_INLINE_CANVAS && PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-        inlinePanel?.setHostedSearchVisible(area == .workspace && inlineSurface != nil && pages[.workspace] === inlineSurface)
+        inlinePanel?.setHostedSearchVisible(!settingsOpen && area == .workspace && inlineSurface != nil && pages[.workspace] === inlineSurface)
 #endif
 #if PARADISE_HOSTED_COMMUNITY
-        inlineCommunity?.setHostedVisible(area == .community && communitySurface != nil && pages[.community] === communitySurface)
+        inlineCommunity?.setHostedVisible(!settingsOpen && area == .community && communitySurface != nil && pages[.community] === communitySurface)
 #endif
 #if PARADISE_HOSTED_AGENT
-        inlineAgent?.setHostedVisible(area == .agent && agentSurface != nil && pages[.agent] === agentSurface)
+        inlineAgent?.setHostedVisible(!settingsOpen && area == .agent && agentSurface != nil && pages[.agent] === agentSurface)
 #endif
     }
     private func hideCurrentHostedRoute(){
@@ -548,7 +556,8 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     @discardableResult private func showArea(_ next:LauncherArea)->Bool{
         guard canLeaveCurrentArea(for:next) else{renderNavigation();status.stringValue="Finish the current local action first.";return false}
         let changed=area != next
-        if changed{
+        let leavingSettings=settingsOpen
+        if changed && !leavingSettings{
             let offset=routeScroll.contentView.bounds.minY
 #if PARADISE_HOSTED_AGENT
             let previousOffset:CGFloat=area == .agent && inlineRecall != nil ? (recallReturnOffset?.y ?? offset):offset
@@ -557,13 +566,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #endif
             hideCurrentHostedRoute()
             routeOffsets[area]=previousOffset
+        }
+        if changed || leavingSettings{
             area=next;routeGeneration &+= 1;settingsOpen=false;developerOpen=false
+            settingsReturnFocus=nil
             status.stringValue=routeStatus(next)
         }
         renderNavigation()
         synchronizeHostedVisibility()
         refreshCanvasViewport()
-        if changed{
+        if changed || leavingSettings{
             routeScroll.layoutSubtreeIfNeeded()
             let clip=routeScroll.contentView
             let limit=max(0,(routeScroll.documentView?.bounds.height ?? 0)-clip.bounds.height)
@@ -593,28 +605,46 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         focusCurrentRoute()
     }
     @objc func toggleSettings(){
-#if PARADISE_HOSTED_AGENT
-        if inlineRecall != nil{
-            guard inlineRecall?.canLeaveHostedRoute==true else{status.stringValue="Finish the current private recall action first.";return}
-            closeRecall(restore:true)
+        guard !shuttingDown,window.attachedSheet==nil,NSApp.modalWindow==nil else{renderNavigation();return}
+        if settingsOpen{
+            let focus=settingsReturnFocus
+            guard showArea(area) else{return}
+            if let focus=focus,focus.window===window,!focus.isHiddenOrHasHiddenAncestor{_=window.makeFirstResponder(focus)}
+            return
         }
+        guard canSuspendCurrentArea() else{renderNavigation();status.stringValue="Finish the current local action first.";return}
+        let offset=routeScroll.contentView.bounds.minY
+#if PARADISE_HOSTED_AGENT
+        routeOffsets[area]=area == .agent && inlineRecall != nil ? (recallReturnOffset?.y ?? offset):offset
+        if inlineRecall != nil{settingsReturnFocus=recallReturnFocus}
+        else if let focus=window.firstResponder as? NSView,focus.isDescendant(of:pageHost){settingsReturnFocus=focus}
+#else
+        routeOffsets[area]=offset
+        if let focus=window.firstResponder as? NSView,focus.isDescendant(of:pageHost){settingsReturnFocus=focus}
 #endif
-        settingsOpen.toggle();if !settingsOpen{developerOpen=false};renderNavigation()
-        if settingsOpen,let panel=settingsPage{routeScroll.layoutSubtreeIfNeeded();panel.scrollToVisible(panel.bounds)}
-        else{_=window.makeFirstResponder(settingsDisclosure)}
+        hideCurrentHostedRoute()
+        settingsOpen=true;developerOpen=false;routeGeneration &+= 1
+        let label=area == .workspace ? "Canvas":area == .community ? "Community":"Agent"
+        settingsBack.title="Back to "+label;settingsBack.setAccessibilityLabel(settingsBack.title)
+        status.stringValue="Settings & help · local controls"
+        renderNavigation();synchronizeHostedVisibility();scrollRouteToTop()
+        _=window.makeFirstResponder(settingsBack)
     }
     @objc func toggleDeveloper(){
-        guard settingsOpen else{return};developerOpen.toggle();renderNavigation()
-        if developerOpen,let panel=developerPage{routeScroll.layoutSubtreeIfNeeded();panel.scrollToVisible(panel.bounds)}
+        guard settingsOpen,!shuttingDown,window.attachedSheet==nil,NSApp.modalWindow==nil else{renderNavigation();return}
+        developerOpen.toggle();routeGeneration &+= 1
+        status.stringValue=developerOpen ? "Developer tools · optional local controls":"Settings & help · local controls"
+        renderNavigation();scrollRouteToTop()
+        _=window.makeFirstResponder(developerOpen ? developerBack:developerDisclosure)
     }
     func renderNavigation(){
         // Keep the selected page mounted when only a disclosure changes.
         // Detach absent views and their exact constraints, never duplicate a
         // route or create child processes from navigation.
         var visible:[NSView]=[]
-        if let selected=pages[area]{visible.append(selected)}
-        if settingsOpen,let settings=settingsPage{visible.append(settings)}
         if settingsOpen,developerOpen,let developer=developerPage{visible.append(developer)}
+        else if settingsOpen,let settings=settingsPage{visible.append(settings)}
+        else if let selected=pages[area]{visible.append(selected)}
         for view in pageHost.arrangedSubviews where !visible.contains(where:{$0===view}){
             let key=ObjectIdentifier(view)
             pageWidths.removeValue(forKey:key)?.isActive=false
@@ -627,7 +657,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let width=view.widthAnchor.constraint(equalTo:pageHost.widthAnchor);width.isActive=true;pageWidths[key]=width
         }
         for button in [workspaceNav,agentNav,communityNav]{
-            let active=button.tag==area.rawValue
+            let active = !settingsOpen && button.tag==area.rawValue
             button.updateSelection(active)
         }
         settingsDisclosure.updateSelection(settingsOpen);developerDisclosure.state=developerOpen ? .on:.off
@@ -759,7 +789,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     private func refreshCanvasViewport(){
 #if PARADISE_INLINE_CANVAS
-        guard area == .workspace,let panel=inlinePanel,let surface=inlineSurface,pages[.workspace]===surface else{return}
+        guard !settingsOpen,area == .workspace,let panel=inlinePanel,let surface=inlineSurface,pages[.workspace]===surface else{return}
         routeScroll.layoutSubtreeIfNeeded()
         panel.updateHostedViewport(height:routeScroll.contentView.bounds.height)
 #endif
@@ -878,7 +908,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 let bridge=try ToolBridge(node:bin("node").path,script:resource("packages/phase3-host/native-bridge.mjs"),root:d.path,appStore:root.appendingPathComponent("app-store").path,workspace:root.appendingPathComponent("workspace").path)
                 panel=ToolPanel(bridge:bridge,root:d,route:selected,hostedIn:window)
                 panel.onHostedTabChanged={[weak self,weak panel] in
-                    guard let self=self,self.area == .workspace,self.inlinePanel===panel else{return}
+                    guard let self=self,!self.settingsOpen,self.area == .workspace,self.inlinePanel===panel else{return}
                     self.scrollRouteToTop()
                 }
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
@@ -963,7 +993,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         pages[.community]=home;_ = showArea(.community);scrollRouteToTop()
     }
     private func openHostedRemix(_ generation:UUID)->Bool{
-        guard !shuttingDown,communityGeneration==generation,area == .community,
+        guard !shuttingDown,!settingsOpen,communityGeneration==generation,area == .community,
               inlineCommunity?.bridge.isRunning==true,inlineCommunity?.canLeaveHostedRoute != false else{return false}
         // Callback is emitted only by the existing exact approved local
         // handoff; the workspace host independently validates that handoff.
@@ -1008,6 +1038,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     private func searchSnapshot()->ParadiseSearchSnapshot{
         var entries=fixedSearchEntries(),scopes:[String:ParadiseSearchScope]=[:]
+        guard !settingsOpen else{return ParadiseSearchSnapshot(entries:entries,scopes:scopes)}
 #if PARADISE_INLINE_CANVAS
         if area == .workspace,let panel=inlinePanel,hasInlineBoard,let revision=panel.hostedSearchRevision(){
             scopes["canvas"]=ParadiseSearchScope(actor:"local",revision:revision)
@@ -1031,7 +1062,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
               !(area == .community && inlineCommunity?.canLeaveHostedRoute==false),
               !(area == .agent && inlineAgent?.busy==true) else{return}
 #if PARADISE_INLINE_CANVAS
-        if area == .workspace,let panel=inlinePanel,inlineSurface != nil,pages[.workspace] === inlineSurface{
+        if !settingsOpen,area == .workspace,let panel=inlinePanel,inlineSurface != nil,pages[.workspace] === inlineSurface{
             let generation=UUID();pendingSearchOpen=generation
             panel.refreshHostedSearchSnapshot(after:{[weak self,weak panel] _ in
                 guard let self=self,self.pendingSearchOpen==generation else{return}
@@ -1051,6 +1082,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private func navigateSearch(_ entry:ParadiseSearchEntry){
         guard !shuttingDown else{return}
         if entry.action == .openItem{
+            guard !settingsOpen else{return}
             // Even after palette validation, recheck actual current panel
             // revision and visibility; selecting does not mutate host state.
 #if PARADISE_INLINE_CANVAS
@@ -1303,10 +1335,16 @@ struct LauncherEntry {
 #endif
             let originalPage=l.pageHost.arrangedSubviews.first
             l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{failSmoke(51)}
-            l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==2 else{failSmoke(43)}
-            l.developerDisclosure.performClick(nil);guard l.settingsOpen,l.developerOpen,l.pageHost.arrangedSubviews.count==3,
-                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==3,l.children.isEmpty else{failSmoke(45)}
+            l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==1,l.children.isEmpty,
+                  l.pageHost.arrangedSubviews.first===l.settingsPage,l.pageWidths.count==1,
+                  originalPage?.window==nil,l.workspaceNav.state == .off,l.settingsDisclosure.state == .on,
+                  l.status.stringValue=="Settings & help · local controls",l.window.firstResponder===l.settingsBack else{failSmoke(43)}
+            l.developerDisclosure.performClick(nil);guard l.settingsOpen,l.developerOpen,l.pageHost.arrangedSubviews.count==1,
+                  l.pageHost.arrangedSubviews.first===l.developerPage,l.pageWidths.count==1,l.children.isEmpty,
+                  l.settingsPage?.window==nil,l.status.stringValue=="Developer tools · optional local controls",l.window.firstResponder===l.developerBack else{failSmoke(45)}
+            l.developerBack.performClick(nil);guard l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.first===l.settingsPage,l.window.firstResponder===l.developerDisclosure else{failSmoke(45)}
+            l.settingsBack.performClick(nil);guard !l.settingsOpen,l.pageHost.arrangedSubviews.first===originalPage,l.workspaceNav.state == .on,l.window.firstResponder===l.workspaceNav else{failSmoke(46)}
+            l.settingsDisclosure.performClick(nil);l.developerDisclosure.performClick(nil)
             l.communityNav.performClick(nil);guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
                   l.pageWidths.count==1,l.area == .community,l.children.isEmpty else{failSmoke(52)}
             l.workspaceNav.performClick(nil)
@@ -1324,6 +1362,10 @@ struct LauncherEntry {
             l.startCanvas.performClick(nil)
 #if PARADISE_INLINE_CANVAS
             guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(53)}
+            l.settingsDisclosure.performClick(nil)
+            guard l.settingsOpen,!l.hasInlineBoard,l.pageHost.arrangedSubviews.first===l.settingsPage,l.children["workspace tools"]==nil else{failSmoke(74)}
+            l.settingsBack.performClick(nil)
+            guard wait({l.hasInlineBoard}),!l.settingsOpen,l.window.contentView===shell else{failSmoke(75)}
             l.openBrowser();guard l.hostedOfflinePreviewSelfTest(),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(66)}
             l.openWorkspace();guard wait({l.hasInlineBoard}),l.window.contentView===shell else{failSmoke(53)}
             l.communityNav.performClick(nil);guard l.area == .community,l.window.contentView===shell else{failSmoke(54)}
@@ -1334,6 +1376,9 @@ struct LauncherEntry {
 #if PARADISE_HOSTED_COMMUNITY
             l.openSocialLocal()
             guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.hostedCommunitySelfTest() else{failSmoke(58)}
+            guard wait({l.communityRouteReady}) else{failSmoke(76)}
+            l.settingsDisclosure.performClick(nil);guard l.settingsOpen,!l.hasInlineCommunity,l.children["local social workspace"]==nil else{failSmoke(76)}
+            l.settingsBack.performClick(nil);guard wait({l.hasInlineCommunity}),l.communityRouteReady,!l.settingsOpen else{failSmoke(77)}
             l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{failSmoke(59)}
 #if PARADISE_INLINE_CANVAS
             // Returning to Canvas starts the safe local search revalidation.
@@ -1352,6 +1397,9 @@ struct LauncherEntry {
             l.agentNav.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(63)}
             l.openRecall()
             guard l.hasInlineRecall,l.window.contentView===shell,l.children["private recall"]==nil else{failSmoke(67)}
+            l.settingsDisclosure.performClick(nil);guard l.settingsOpen,!l.hasInlineRecall,wait({l.recallHostStopped}) else{failSmoke(78)}
+            l.settingsBack.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,!l.settingsOpen else{failSmoke(79)}
+            l.openRecall();guard l.hasInlineRecall else{failSmoke(67)}
             l.returnFromRecall()
             guard wait({l.recallHostStopped}) else{failSmoke(68)}
             guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(70)}
@@ -1368,7 +1416,7 @@ struct LauncherEntry {
             l.agentNav.performClick(nil)
             guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(72)}
             guard !FileManager.default.fileExists(atPath:root.appendingPathComponent("recall/recall.v1.enc").path) else{failSmoke(73)}
-            print("PASS: hosted Recall stays locked, returns to Agent, closes exact child on route exit and never creates an encrypted vault before explicit entry.")
+            print("PASS: hosted Recall stays locked, returns to Agent, closes exact child on Settings and route exit and never creates an encrypted vault before explicit entry.")
 #endif
             guard wait({l.children["workspace"]?.isRunning == true}) else{failSmoke(7)}
             guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{failSmoke(36)}

@@ -56,13 +56,13 @@ test('route departure holds active reviews and hides hosted presentation before 
   const area=section(shell,'private func showArea(','@objc func selectArea');
   assert.ok(area.indexOf('hideCurrentHostedRoute()')<area.indexOf('area=next'));
   assert.ok(area.lastIndexOf('renderNavigation()')<area.indexOf('synchronizeHostedVisibility()'));
-  assert.match(shell,/inlineCommunity\?\.setHostedVisible\(area == \.community && communitySurface != nil && pages\[\.community\] === communitySurface\)/);
-  assert.match(shell,/inlineAgent\?\.setHostedVisible\(area == \.agent && agentSurface != nil && pages\[\.agent\] === agentSurface\)/);
+  assert.match(shell,/inlineCommunity\?\.setHostedVisible\(!settingsOpen && area == \.community && communitySurface != nil && pages\[\.community\] === communitySurface\)/);
+  assert.match(shell,/inlineAgent\?\.setHostedVisible\(!settingsOpen && area == \.agent && agentSurface != nil && pages\[\.agent\] === agentSurface\)/);
 });
 
 test('hosted approved Remix and appearance have current generation, active route and independent authority guards',()=>{
   const remix=section(shell,'private func openHostedRemix(','private func applyHostedAppearance');
-  assert.match(remix,/!shuttingDown,communityGeneration==generation,area == \.community/);
+  assert.match(remix,/!shuttingDown,!settingsOpen,communityGeneration==generation,area == \.community/);
   assert.match(remix,/inlineCommunity\?\.bridge\.isRunning==true/);
   assert.match(remix,/return openTools\("remix"\)/);
   const optics=section(shell,'private func applyHostedAppearance','private func invalidateHostedSearch');

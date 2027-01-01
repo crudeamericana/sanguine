@@ -40,10 +40,10 @@ test('palette dispatch waits for sheet detachment; invalidation drops pending na
   assert.match(build,/PARADISE_LOCAL_SEARCH[^\n]+paradise-search\.swift/);
 });
 test('Canvas route visibility and explicit palette opening revalidate local search without polling',()=>{
-  assert.match(shell,/inlinePanel\?\.setHostedSearchVisible\(area == \.workspace/);
+  assert.match(shell,/inlinePanel\?\.setHostedSearchVisible\(!settingsOpen && area == \.workspace/);
   assert.match(shell,/if area == \.workspace\{inlinePanel\?\.setHostedSearchVisible\(false\)\}/);
   assert.match(shell,/panel\.refreshHostedSearchSnapshot\(after:/);
   assert.match(shell,/self\.pendingSearchOpen==generation/);
-  assert.match(shell,/self\.area == \.workspace,self\.inlinePanel===panel/);
+  assert.match(shell,/!self\.settingsOpen,self\.area == \.workspace,self\.inlinePanel===panel/);
   assert.match(shell,/pendingSearchOpen=nil;ParadiseSearchPanel\.invalidate/);
 });
