@@ -152,6 +152,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   preparePublish:(repo,draft,v)=>state.publication.preparePublish(repo,draft,viewer(v)),
   rooms:v=>collaboration.rooms(viewer(v)),room:(id,v)=>collaboration.room(id,viewer(v)),invitations:v=>collaboration.invitations(viewer(v)),
   availability:(id,v=null)=>collaboration.availability(id,viewer(v)),
+  creationRetainedUntil:(id,v)=>{v=viewer(v);return state.creationView(id,v)?collaboration.retainedUntil(id,v):null},
   flush:()=>pending,stats:()=>({accepted:seen.size,signedRecordBytes:bytes,localOnly:true,persistent:Boolean(journal||privateState),privateLifecycle:Boolean(privateState)})
  });
 }

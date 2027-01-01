@@ -214,6 +214,12 @@ export function createCollaborationState({hasIdentity: identityLookup, publicRel
       nextExpiry:rows.length?Math.min(...rows.map(c=>c.expiresAt)):null,scope:'local-only',
       retainedByViewer:Boolean(rows.some(c=>c.actor===viewer))});
   }
+  // Owner's exact live expiry, never inferred from another actor's retention.
+  function retainedUntil(id,viewer) {
+    if(typeof id!=='string'||!HEX.test(id)||!hasIdentity(viewer))return null;
+    const t=time();prune(t);if(!releaseMeta(id))return null;
+    const c=claims.get(claimKey(viewer,id));return c&&digest(c.bytes)===c.digest?c.expiresAt:null;
+  }
   function readRetained(id,viewer) {
     if(typeof id!=='string'||!HEX.test(id)||!hasIdentity(viewer))return null;
     const t=time();prune(t);if(!releaseMeta(id))return null;
@@ -282,5 +288,5 @@ export function createCollaborationState({hasIdentity: identityLookup, publicRel
     }
   }
   if(saved!==undefined)restore(saved);
-  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained,checkpoint,retentionIds});
+  return Object.freeze({apply,room,rooms:list,invitations,availability,readRetained,retainedUntil,checkpoint,retentionIds});
 }

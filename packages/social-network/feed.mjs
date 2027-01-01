@@ -211,10 +211,10 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, pub
   }
   function feed(viewer=null, opts={}) {
     viewer=viewerId(viewer);
-    const mode=opts.mode??'all'; if(!['all','following','discover'].includes(mode)) fail('invalid feed mode');
+    const mode=opts.mode??'all'; if(!['all','following','discover','creations'].includes(mode)) fail('invalid feed mode');
     const query=literal(opts.query??'',128,0).toLowerCase();
     const rows=[...posts.values()].filter(r=>{
-      if(r.type==='comment'||!visible(r,viewer)) return false;
+      if(r.type==='comment'||!visible(r,viewer)||mode==='creations'&&!r.creationId) return false;
       if(mode==='following'&&(viewer===null||r.author!==viewer&&!follows.has(pairs(viewer,'actor:'+r.author))&&(!r.projectId||!follows.has(pairs(viewer,'project:'+r.projectId))))) return false;
       const release=r.creationId?creationReference(r.creationId):r.type==='publish'?releaseReference(r.releaseId):null;
       const label=profiles.get(r.author);

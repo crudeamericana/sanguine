@@ -75,6 +75,49 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   return {ready:true,parent:r.id,digest:r.descriptor.digest,expiresAt:record.expiresAt};
  }
  function creationDetails(id,a){const card=graph.creation(id,a);check(card,'public creation unavailable');let available=false,preview=card.descriptor.preview;try{if(creationStore){const b=creationStore.read({descriptor:card.descriptor});available=true;if(card.kind==='layout'){if(preview.kind==='board-layout'){const p=inspectPortableBoard(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,widgets:p.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),...(w.rect?{rect:w.rect}:{})}})}}else{const p=inspectPortableLayout(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,provenance:p.recipe.provenance,text:p.recipe.widget?inspectPackage(p.recipe.widget).widget.blocks.map(x=>x.text).join('\n'):null}}}}}catch{available=false}return {...card,available,preview,availability:graph.availability(id,a),seedEligible:card.size<=32768};}
+ // No synthetic download ledger. Discover only a verified owner-private
+ // export whose generated basename, size and digest match the visible signed
+ // descriptor. This may come from Download, Use or Remix; never say who saved it.
+ function exportInventory(){
+  try{
+   check(exportRoot&&fs.realpathSync(exportRoot)===exportRoot,'private export area required');
+   const root=fs.lstatSync(exportRoot);check(root.isDirectory()&&root.uid===process.getuid()&&(root.mode&0o777)===0o700,'private export area required');
+   const names=fs.readdirSync(exportRoot).sort();check(names.length<=128,'export cap');
+   return {root,names,budget:64*1024*1024,seen:new Map()};
+  }catch{return null}
+ }
+ function verifiedExport(descriptor,index){
+  if(!index)return {state:'unavailable',path:null};
+  const key=descriptor.digest+':'+descriptor.size+':'+descriptor.filename;
+  if(index.seen.has(key))return index.seen.get(key);
+  let result={state:'none',path:null};
+  try{
+   const before=fs.lstatSync(exportRoot);check(before.dev===index.root.dev&&before.ino===index.root.ino&&before.uid===index.root.uid&&before.mode===index.root.mode&&fs.realpathSync(exportRoot)===exportRoot,'export root changed');
+   for(const name of index.names){
+    if(!/^[a-f0-9]{16}-/.test(name)||name.slice(17)!==descriptor.filename)continue;
+    const p=path.join(exportRoot,name);
+    try{
+     const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+     try{
+      const st=fs.fstatSync(fd);
+      check(st.isFile()&&st.nlink===1&&st.uid===process.getuid()&&(st.mode&0o777)===0o600,'unsafe saved copy');
+      if(st.size!==descriptor.size)continue;
+      check(index.budget>=st.size,'export verification budget');index.budget-=st.size;
+      const b=Buffer.alloc(st.size);let n=0;while(n<b.length){const got=fs.readSync(fd,b,n,b.length-n,n);check(got>0,'saved copy changed');n+=got}
+      const end=fs.fstatSync(fd),at=fs.lstatSync(p);
+      check(end.dev===st.dev&&end.ino===st.ino&&end.uid===st.uid&&end.mode===st.mode&&end.nlink===1&&end.size===st.size&&end.ctimeMs===st.ctimeMs&&end.mtimeMs===st.mtimeMs&&at.dev===st.dev&&at.ino===st.ino&&at.nlink===1,'saved copy changed');
+      if(createHash('sha256').update(b).digest('hex')===descriptor.digest){result={state:'verified',path:p};break}
+     }finally{fs.closeSync(fd)}
+    }catch{result={state:'unavailable',path:null}}
+   }
+   const after=fs.lstatSync(exportRoot);check(after.dev===before.dev&&after.ino===before.ino&&after.uid===before.uid&&after.mode===before.mode&&fs.realpathSync(exportRoot)===exportRoot,'export root changed');
+  }catch{result={state:'unavailable',path:null}}
+  index.seen.set(key,result);return result
+ }
+ function creationLocalState(card,a,index){
+  let available=false;try{if(creationStore){creationStore.read({descriptor:card.descriptor});available=true}}catch{}
+  return {creationId:card.id,digest:card.digest,available,savedCopy:verifiedExport(card.descriptor,index).state,retainedUntil:graph.creationRetainedUntil(card.id,a),retentionEligible:available&&card.size<=32768,localOnly:true};
+ }
  function creationInput(a,x){check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');const descriptor=inspectCreation({...metadata,bytes});if(descriptor.kind==='layout'&&descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);const recipe=descriptor.preview.kind==='board-layout'?inspectPortableBoard(bytes).recipe:inspectPortableLayout(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}return {bytes,review:graph.previewCreation(a,{postType,descriptor})}};
  function creationApproval(review,x){return {...review,noIndependentReviewClaim:true,localOnly:true,...(Object.hasOwn(x,'canvasExport')?{canvasExportReview:{reviewDigest:x.canvasExport.reviewDigest,sourceRevision:x.canvasExport.sourceRevision,digest:x.canvasExport.digest}}:{})};}
  const artifact=appStore?createArtifactWorkflow({getRelease:(id,v)=>graph.release(id,v),store:appStore,resolveSigner:()=>null,now}):null;
@@ -291,9 +334,24 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
    case 'living-profile':exact(x,['command'],['actor']);return graph.livingProfile(x.actor===undefined?a:id(x.actor),a);
    case 'community-creator':exact(x,['command','actor'],['limit','cursor']);return graph.portfolio(id(x.actor),a,opts(x,['limit','cursor']));
    case 'community-creation':exact(x,['command','creationId']);return creationDetails(id(x.creationId),a);
+   // Native-only reads. Not exposed via the scoped community protocol endpoint:
+   // local export existence/path and owner's retention are private presentation data.
+   case 'creation-library':{
+    exact(x,['command'],['query','limit','cursor']);const limit=x.limit??8;check(Number.isInteger(limit)&&limit>=1&&limit<=8,'local library page bound');
+    const result=graph.feed(a,{mode:'creations',limit,...opts(x,['query','cursor'])}),index=exportInventory();
+    return {...result,items:result.items.map(item=>{const card=graph.creation(item.creation.id,a);check(card,'creation unavailable');return {...item,localState:creationLocalState(card,a,index)}})};
+   }
+   case 'creation-local-state':{
+    exact(x,['command','creationId']);const card=graph.creation(id(x.creationId),a);check(card,'creation unavailable');return creationLocalState(card,a,exportInventory());
+   }
+   case 'creation-local-export':{
+    exact(x,['command','creationId','digest']);const card=graph.creation(id(x.creationId),a);check(card&&card.digest===id(x.digest),'exact visible creation required');
+    const result=verifiedExport(card.descriptor,exportInventory());check(result.state==='verified','saved export unavailable');return {creationId:card.id,digest:card.digest,exportPath:result.path};
+   }
+
    case 'community-image-preview':{exact(x,['command','creationId']);const r=creationDetails(id(x.creationId),a);check(r.kind==='image'&&r.available,'image unavailable');return previewCreationImage({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})})}
    case 'community-profile-media':{exact(x,['command','actor']);const m=graph.profileMedia(id(x.actor),a);if(m===null)return null;return Object.fromEntries(Object.entries(m).map(([slot,creationId])=>{if(!creationId)return [slot,null];try{const r=creationDetails(creationId,a);return [slot,r.available?(slot==='audio'?{creationId,title:r.title}:{creationId,...previewCreationImage({descriptor:r.descriptor,bytes:creationStore.read({descriptor:r.descriptor})})}):null]}catch{return [slot,null]}}))}
-   case 'feed':exact(x,['command'],['mode','query','limit','cursor']);return graph.feed(a,opts(x,['mode','query','limit','cursor']));
+   case 'feed':exact(x,['command'],['mode','query','limit','cursor']);check(x.mode!=='creations','use native creation library');return graph.feed(a,opts(x,['mode','query','limit','cursor']));
    case 'post-detail':exact(x,['command','post']);return graph.post(id(x.post),a);
    case 'thread':exact(x,['command','post'],['limit','cursor']);return graph.thread(id(x.post),a,opts(x,['limit','cursor']));
    case 'relations':exact(x,['command']);return graph.relations(a);

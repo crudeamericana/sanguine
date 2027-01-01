@@ -129,10 +129,11 @@ test('restart keeps only latest live exact seed copy; no removed/expired/withdra
   const cp=s.checkpoint();assert.equal(cp.retention.length,1);
   const reopened=reopen(f,cp);assert.equal(reopened.readRetained(r.id,a.id),null);
   assert.deepEqual(reopened.readRetained(r.id,b.id),bytes);
+  assert.equal(reopened.retainedUntil(r.id,a.id),null);assert.equal(reopened.retainedUntil(r.id,b.id),p.expiresAt);
   const resurrect=structuredClone(cp);resurrect.retention.push(earlier.retention[0]);assert.throws(()=>reopen(f,resurrect));
   const bad=structuredClone(cp);bad.retention[0].bytes=Buffer.from('corrupted').toString('base64');assert.throws(()=>reopen(f,bad));
   const missing=structuredClone(cp);missing.retention=[];assert.equal(reopen(f,missing).availability(r.id,b.id).localRetentions,0);
-  advance(100);const expired=reopen(f,cp);assert.equal(expired.availability(r.id,b.id).localRetentions,0);assert.deepEqual(expired.checkpoint().retention,[]);
+  advance(100);const expired=reopen(f,cp);assert.equal(expired.availability(r.id,b.id).localRetentions,0);assert.equal(expired.retainedUntil(r.id,b.id),null);assert.deepEqual(expired.checkpoint().retention,[]);
   advance(-99);assert.equal(reopen(f,expired.checkpoint()).availability(r.id,b.id).localRetentions,0);
   advance(100);act(s,b,'seed.opt-in',{...p,expiresAt:now()+100},{bytes});
   f.releases.delete(r.id);assert.deepEqual(s.checkpoint().retention,[]);
