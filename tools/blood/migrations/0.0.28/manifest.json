@@ -24,7 +24,7 @@
   "observedLinuxVersion": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
   "baselineInputSha256": {
     "native/macos/main.blood": "421685d6c394d1f0e6de25855e01ebcc42f6e8c0a2cd71ade3c09764166529a7",
-    "native/macos/smoke.blood": "c405cf7e93b4cf3baf469625fe58729b37270441450bce37639ca92b595fc177",
+    "native/macos/smoke.blood": "7ba6aa1bdbcaa0eb7e5cb653baddc82dfe6609358ecf429f5b2f11a4dc287167",
     "native/macos/layout_tests.blood": "72f71483cb6e81e783242f314c44c07cbf3fa0a2272e264572008afb5da619c5",
     "native/macos/package.blood": "99911f39ca588f54be731e76dfe7fbeceda094fcbf957a4dc091d46d375891b7",
     "native/macos/package.lock": "7e68f9e4c1899c2c0b44efea5dc71644c02ea7b468fea47786bb7ece112f10d0",

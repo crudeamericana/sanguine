@@ -43,3 +43,9 @@ test('native smoke invalidates scene after direct board state transitions before
  assert.match(smoke,/clear_board_projection\(mut state\)\n\s*w\.invalidate\(\)\n\s*let legacy_frame/u);
  assert.match(smoke,/w\.a11y\.node\(swap\) is \.Some\) \|\| \(w\.a11y\.node\(resize\) is \.Some\) \|\| \(w\.a11y\.node\(shared\) is \.Some\)/u);
 });
+
+test('Mac wrapper check matches release deployment target and native control contracts',()=>{
+ assert.match(read(entry('check-swift.sh')),/-target arm64-apple-macos15\.0 -typecheck/u);
+ assert.match(read(entry('paradise-search.swift')),/class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,/u);
+ assert.match(read(entry('social-local.swift')),/samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:\.deviceRGB/u);
+});

@@ -147,7 +147,7 @@ private enum ParadiseSearchRanking {
 // A sheet owned by the primary shell, not a second application or persistent
 // index. The shell calls invalidate when a source is hidden, locked, revoked,
 // or replaced. State lives only while this sheet is presented.
-final class ParadiseSearchPanel:NSObject,NSTextFieldDelegate,NSTableViewDataSource,NSTableViewDelegate {
+final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSource,NSTableViewDelegate {
     private static var sessions:[ObjectIdentifier:ParadiseSearchPanel]=[:]
     private weak var owner:NSWindow?
     private weak var previousFocus:NSResponder?

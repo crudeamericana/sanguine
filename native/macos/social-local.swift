@@ -131,7 +131,7 @@ private func communityRaster(_ value:[String:Any])->NSImage?{
         let pixels=Data(base64Encoded:encoded),pixels.count==count,
         pixels.base64EncodedString()==encoded else{return nil}
     guard let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,
-        bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,colorSpaceName:.deviceRGB,
+        bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
         bitmapFormat:.alphaNonpremultiplied,bytesPerRow:width*4,bitsPerPixel:32),
         let dest=rep.bitmapData else{return nil}
     pixels.copyBytes(to:dest,count:count)

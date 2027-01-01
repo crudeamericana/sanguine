@@ -660,7 +660,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         spatialBoard.widthAnchor.constraint(greaterThanOrEqualToConstant:440).isActive=true
         spatialBoard.onSelect={[weak self] id in
             guard let self=self else{return}
-            if let i=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==id}){self.boardItems.selectItem(at:i);self.refresh()}
+            if let i=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String == id}){self.boardItems.selectItem(at:i);self.refresh()}
         }
         spatialBoard.onGeometry={[weak self] id,rect,revision in self?.reviewGeometry(id:id,rect:rect,revision:revision)}
         spatialBoard.onCamera={[weak self] scale in self?.zoomLabel.stringValue="\(Int((scale*100).rounded()))%"}
@@ -825,7 +825,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         boardItems.isEnabled=spatialBoard.enabled && !visibleBoard.isEmpty
         historyItems.isEnabled=canEditBoard && !boardHistory.isEmpty
         boardRestore.isEnabled=canEditBoard && (historyItems.selectedItem != nil || (boardHistory.isEmpty && boardPrevious))
-        undoProposal.isEnabled=canEditBoard && lastProposal()!=nil
+        undoProposal.isEnabled=canEditBoard && lastProposal() != nil
         reviewProposal.isEnabled=canEditBoard;copyBoard.isEnabled=canEditBoard
         boardExport.isEnabled = !busy && !closing && hasSelection;boardExportAll.isEnabled = !busy && !closing && !visibleBoard.isEmpty
         promoteBoardDraft.isHidden = !boardDraftMode;cancelBoardDraft.isHidden = !boardDraftMode
@@ -1160,7 +1160,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         boardRevision=r.boardRevision;boardItems.removeAllItems();visibleBoard.removeAll()
         searchBoardReady=boardRevision != nil && !boardDraftMode
         for row in items{visibleBoard[row.id]=row;boardItems.addItem(withTitle:row.title+" · "+row.size+" · "+String(row.id.prefix(6)));boardItems.itemArray.last?.representedObject=row.id}
-        if let selected=selected,let i=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String ==selected}){boardItems.selectItem(at:i)}
+        if let selected=selected,let i=boardItems.itemArray.firstIndex(where:{$0.representedObject as? String == selected}){boardItems.selectItem(at:i)}
         spatialBoard.update(items,revision:boardRevision,active:boardDraftMode || r.boardActive==true,legacyText:boardDraftMode ? nil:r.boardLegacyText,legacyHeld:!boardDraftMode && r.boardLegacyHeld==true);selectSpatialBoard()
         for id in Array(detachedBoard.keys){
             guard let row=visibleBoard[id] else{detachedBoard.removeValue(forKey:id)?.0.close();continue}
@@ -1284,7 +1284,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{after(false);return}
             guard self.confirmCanvasReview(title,r) else{self.request(["kind":"canvas-board-cancel"]){_ in after(false)};return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
-                if result.ok,q["kind"] as? String =="canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
+                if result.ok,q["kind"] as? String == "canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
                 self.displayBoard(result)
                 if let path=result.exportPath{self.canvasExportPath=path}
                 after(result.ok)
@@ -1433,7 +1433,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func revealCanvasExport(){
         guard let path=canvasExportPath,let base=canonicalPath(root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"),
-            (try? FileManager.default.attributesOfItem(atPath:path)[.type] as? FileAttributeType)==.typeRegular else{status.stringValue="Export file no longer available.";canvasExportPath=nil;refresh();return}
+            (try? FileManager.default.attributesOfItem(atPath:path)[.type] as? FileAttributeType) == .typeRegular else{status.stringValue="Export file no longer available.";canvasExportPath=nil;refresh();return}
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
     }
     @objc func openNativePreview(){if webPreview==nil{webPreview=LocalWebPreview()};webPreview?.show()}
