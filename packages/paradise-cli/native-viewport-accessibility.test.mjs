@@ -21,8 +21,8 @@ test('hosted board resizes within bounded viewport while standalone and normaliz
 });
 test('new Community document begins at top while feed scroll restoration is retained',()=>{
  assert.match(community,/private final class CommunityScrollDocument:NSView\{override var isFlipped:Bool\{true\}\}/);
- assert.match(community,/func stack\(_ views:\[NSView\]\)->NSView\{let sc=NSScrollView\(\);sc\.hasVerticalScroller=true;let content=CommunityScrollDocument\(\)/);
- assert.match(community,/let restoredScroll=communityRows\.enclosingScrollView\?\.contentView\.bounds\.origin/);
+ assert.match(community,/func stack\(_ views:\[NSView\],immersive:Bool=false\)->NSView\{[^]*?if hosted && immersive\{[^]*?return s\s*\}[^]*?let sc=NSScrollView\(\);sc\.hasVerticalScroller=true;sc\.drawsBackground=false\s*let content=CommunityScrollDocument\(\)/);
+ assert.match(community,/let restoredScroll=communityViewport\(\)\?\.contentView\.bounds\.origin/);
  assert.match(community,/scroll\.contentView\.scroll\(to:origin\);scroll\.reflectScrolledClipView\(scroll\.contentView\)/);
 });
 test('only approved single placement selects the unique added object and reveals the board',()=>{

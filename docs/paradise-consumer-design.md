@@ -106,3 +106,5 @@ detail at about:blank, and close all remained inside the same Paradise
 window. No provider/website/credential/paid calls. A final small native
 search handler sample retained 7 events (p50 0.248ms, p95 1.087ms);
 not input-to-photon or a representative performance benchmark.
+
+Continue with [Community and Agent state-owned presentation](paradise-community-agent-design.md).

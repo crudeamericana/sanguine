@@ -78,11 +78,11 @@ test('Contextual details are read-only selection; closing restores feed and save
   const select=part('private func selectCommunityIndex(', '@objc private func dismissCommunityContext(');
   const close=part('@objc private func dismissCommunityContext(', 'private func requestCommunityFeed(');
   assert.match(select,/feedScrollOrigin=communityRows\.enclosingScrollView/);
-  assert.match(select,/communityContext\.scrollToVisible/);
+  assert.match(select,/communityContextClose\.scrollToVisible\(communityContextClose\.bounds\);window\.makeFirstResponder\(communityContextClose\)/);
   assert.match(close,/scroll\.contentView\.scroll\(to:origin\)/);
   assert.match(close,/window\.makeFirstResponder\(button\)/);
   assert.doesNotMatch(close,/communityExportPath=nil|mutate\(|call\(/);
-  assert.match(panel,/revealButton,communityContext,section\("Posts"\)/);
+  assert.match(panel,/home=stack\(\[feedList,communityContext,revealButton\],immersive:true\)/);
 });
 
 test('Standalone native smoke adds real hosted feed, scoped search, lock and host stop proof',()=>{
@@ -134,5 +134,5 @@ test('Hosted hide clears unsent vault passphrase and validated feed replaces hid
   assert.match(panel,/tabs\.isHidden=hosted && \(needsHostedRefresh \|\| hostedValidation\)/);
   assert.match(refresh,/guard r\["ok"\] as\? Bool==true,r\["unlocked"\] as\? Bool==true/);
   assert.match(refresh,/self\.unlocked=false;self\.clearPrivateViews\(\)/);
-  assert.match(feed,/self\.renderCommunityCards\(items\)\s*if revalidation\{self\.hostedValidation=false;self\.refreshButtons\(\)\}/);
+  assert.match(feed,/self\.renderCommunityCards\(items\);self\.setTechnicalDetails\(false\)\s*if revalidation\{self\.hostedValidation=false;self\.refreshButtons\(\)\}/);
 });

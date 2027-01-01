@@ -257,6 +257,14 @@ private final class CommunityScrollDocument:NSView{override var isFlipped:Bool{t
 final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudioPlayerDelegate{
     static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
+    private var hostedTabHeight:NSLayoutConstraint?
+    private let feedList=NSStackView()
+    private let vaultGate=NSStackView(),identityGate=NSStackView(),profileEditor=NSStackView(),recoveryPanel=NSStackView()
+    private let recoveryDisclosure=NSButton(title:"Recovery & backup",target:nil,action:nil)
+    private let detailsDisclosure=NSButton(title:"Technical details",target:nil,action:nil)
+    private weak var detailsScroll:NSScrollView?
+    private let communitySelectionBody=NSTextField(wrappingLabelWithString:"")
+    private let communitySelectionMeta=NSTextField(wrappingLabelWithString:"")
     private var desiredRoute:String
     private var selectedActor:String?
     private var identityRoutePending=true
@@ -420,14 +428,29 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         for view in creationViews{communityCreationSection.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true}}
         communityCreationSection.isHidden=true
         communityContextClose.target=self;communityContextClose.action=#selector(dismissCommunityContext);communityContextClose.setAccessibilityLabel("Close post details and return to feed")
-        let contextViews:[NSView]=[communityContextClose,communitySelectionLabel,rowButtons([creatorButton,repliesButton]),rowButtons([likeButton,repostButton]),replyText,replyButton,
+        communitySelectionBody.font = .systemFont(ofSize:ParadiseTheme.bodySize);communitySelectionBody.textColor=ParadiseTheme.text
+        communitySelectionBody.isSelectable=true;communitySelectionBody.setAccessibilityLabel("Selected post content")
+        communitySelectionMeta.font = .systemFont(ofSize:ParadiseTheme.metadataSize);communitySelectionMeta.textColor=ParadiseTheme.secondary
+        let contextViews:[NSView]=[communityContextClose,communitySelectionLabel,communitySelectionBody,communitySelectionMeta,rowButtons([creatorButton,repliesButton]),rowButtons([likeButton,repostButton]),replyText,replyButton,
             row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),communityCreationSection]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
-        communitySelectionLabel.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true
+        for field in [communitySelectionLabel,communitySelectionBody,communitySelectionMeta]{field.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true}
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
-        let homeViews:[NSView]=[section("Your feed"),row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("Share something"),message,rowButtons([button("Post…",#selector(post)),button("Publish a creation…",#selector(openPublishComposer))]),
-            revealButton,communityContext,section("Posts"),communityRows,communityNext]
-        let home=stack(homeViews)
+        let postButton=button("Post…",#selector(post)),publishButton=button("Publish a creation…",#selector(openPublishComposer))
+        if hosted{ParadiseTheme.styleButton(postButton,emphasized:true)}
+        let home:NSView
+        if hosted{
+            feedMode.setAccessibilityLabel("Feed filter")
+            feedQuery.widthAnchor.constraint(greaterThanOrEqualToConstant:220).isActive=true
+            let refreshFeed=button("Refresh",#selector(feed))
+            let filters=NSStackView(views:[feedMode,feedQuery,refreshFeed]);filters.orientation = .horizontal;filters.spacing=ParadiseTheme.spaceSM
+            configureGroup(feedList,[section("Your feed"),filters,section("Share something"),message,rowButtons([postButton,publishButton]),section("Posts"),communityRows,communityNext])
+            message.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
+            communityRows.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
+            home=stack([feedList,communityContext,revealButton],immersive:true)
+        }else{
+            home=stack([section("Your feed"),row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("Share something"),message,rowButtons([postButton,publishButton]),revealButton,communityContext,section("Posts"),communityRows,communityNext])
+        }
         livingTitle.placeholderString="Profile canvas title"
         livingSignature.placeholderString="Short literal signature"
         livingOtherActor.placeholderString="Public profile key fingerprint"
@@ -511,14 +534,35 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         accountTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);accountTitle.textColor=ParadiseTheme.text
         profileTitle.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);profileTitle.textColor=ParadiseTheme.text
         accountGuide.textColor=ParadiseTheme.secondary;profileGuide.textColor=ParadiseTheme.secondary
-        let account=stack([accountTitle,accountGuide,label("Vault passphrase"),pass,rowButtons([create,open,close]),section("Identity"),button("Refresh identities",#selector(accountStatus),false),createIdentity,label("Choose an active local key"),actor,rowButtons([select,registerKey]),profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile)),section("Recovery"),label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
+        let account:NSView
+        if hosted{
+            ParadiseTheme.styleButton(open,emphasized:true);ParadiseTheme.styleButton(createIdentity,emphasized:true)
+            configureGroup(vaultGate,[label("Vault passphrase"),pass,rowButtons([create,open])])
+            pass.widthAnchor.constraint(equalTo:vaultGate.widthAnchor).isActive=true
+            configureGroup(identityGate,[section("Your local identity"),createIdentity,button("Refresh identities",#selector(accountStatus),false),label("Choose an active local key"),actor,rowButtons([select,registerKey]),close])
+            actor.widthAnchor.constraint(equalTo:identityGate.widthAnchor).isActive=true
+            configureGroup(profileEditor,[profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile))])
+            profileName.widthAnchor.constraint(equalTo:profileEditor.widthAnchor).isActive=true;profileBio.widthAnchor.constraint(equalTo:profileEditor.widthAnchor).isActive=true
+            configureGroup(recoveryPanel,[label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
+            recoveryDisclosure.target=self;recoveryDisclosure.action=#selector(toggleRecovery)
+            recoveryDisclosure.setButtonType(.toggle);recoveryDisclosure.setAccessibilityLabel("Recovery and backup")
+            recoveryPanel.isHidden=true
+            account=stack([accountTitle,accountGuide,vaultGate,identityGate,profileEditor,recoveryDisclosure,recoveryPanel],immersive:true)
+        }else{
+            account=stack([accountTitle,accountGuide,label("Vault passphrase"),pass,rowButtons([create,open,close]),section("Identity"),button("Refresh identities",#selector(accountStatus),false),createIdentity,label("Choose an active local key"),actor,rowButtons([select,registerKey]),profileTitle,profileGuide,label("Display name"),profileName,label("Bio"),profileBio,button("Save local profile…",#selector(saveProfile)),section("Recovery"),label("Export encrypted identity recovery separately from workspace data."),recoverKey,restore])
+        }
         for (route,name,content) in [("account","Account",account),("feed","Feed",home),("profile","Profile",profile),("repositories","Repositories",work),("rooms","Rooms",rooms),("appearance","Appearance",companion),("review","Review",review)]{let tab=NSTabViewItem(identifier:route);tab.label=name;tab.view=content;tabs.addTabViewItem(tab)}
         tabs.delegate=self
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:"account");tabTransition=false
-        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true
+        if hosted{let height=tabs.heightAnchor.constraint(equalToConstant:320);height.isActive=true;hostedTabHeight=height}
+        else{tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:250).isActive=true}
         output.isEditable=false;output.isSelectable=true;output.isHorizontallyResizable=false;output.isVerticallyResizable=true;output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.font = .systemFont(ofSize:ParadiseTheme.bodySize);output.textColor=ParadiseTheme.text;output.backgroundColor=ParadiseTheme.surface;output.textContainerInset=NSSize(width:ParadiseTheme.spaceMD,height:ParadiseTheme.spaceSM);output.setAccessibilityLabel("Workspace details");status.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Community status")
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder;scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160).isActive=true
-        let all=NSStackView(views:[heading,notice,tabs,status,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=ParadiseTheme.spaceMD;all.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG);all.translatesAutoresizingMaskIntoConstraints=false
+        detailsScroll=scroll
+        detailsDisclosure.target=self;detailsDisclosure.action=#selector(toggleTechnicalDetails);detailsDisclosure.setButtonType(.toggle)
+        detailsDisclosure.setAccessibilityLabel("Show technical details")
+        detailsDisclosure.isHidden = !hosted;scroll.isHidden=hosted
+        let all=NSStackView(views:[heading,notice,tabs,status,detailsDisclosure,scroll]);all.orientation = .vertical;all.alignment = .leading;all.spacing=ParadiseTheme.spaceMD;all.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG);all.translatesAutoresizingMaskIntoConstraints=false
         let container=contentSurface;container.addSubview(all);NSLayoutConstraint.activate([all.leadingAnchor.constraint(equalTo:container.leadingAnchor),all.trailingAnchor.constraint(equalTo:container.trailingAnchor),all.topAnchor.constraint(equalTo:container.topAnchor),all.bottomAnchor.constraint(equalTo:container.bottomAnchor),tabs.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),scroll.widthAnchor.constraint(equalTo:all.widthAnchor,constant:-2*ParadiseTheme.spaceLG),notice.widthAnchor.constraint(equalTo:tabs.widthAnchor),status.widthAnchor.constraint(equalTo:tabs.widthAnchor)])
         if !hosted{window.contentView=container;window.center()}
         clearRecognitionState();clearLivingCompanion();refreshButtons();output.string="Create a vault if this is your first visit, or unlock your existing vault. Nothing is loaded while locked."
@@ -596,6 +640,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         }
         identityRoutePending=false
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
+        setTechnicalDetails(route != "account" && route != "feed");refreshHostedTabHeight()
         if presentationActive{
             output.string=""
             if route=="account"{accountStatus()}else{refreshRoute(route)}
@@ -626,7 +671,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let cancel=needsHostedCancel;needsHostedCancel=false
         let priorActor=selectedActor,priorRoute=routeName()
         let restoredSelection=communitySelected?["id"] as? String
-        let restoredScroll=communityRows.enclosingScrollView?.contentView.bounds.origin
+        let restoredScroll=communityViewport()?.contentView.bounds.origin
         let restoredReturnScroll=feedScrollOrigin
         let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
         let page=mode==communityMode && feedQuery.stringValue==communityQuery ? communityPageCursor:nil
@@ -664,7 +709,57 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);b.setAccessibilityLabel(title);if protected{mutators.append(b)};return b}
     func row(_ title:String,_ control:NSView)->NSStackView{let s=NSStackView(views:[NSTextField(labelWithString:title),control]);s.orientation = .horizontal;s.spacing=10;control.setAccessibilityLabel(title);return s}
     func rowButtons(_ buttons:[NSButton])->NSStackView{let s=NSStackView(views:buttons);s.orientation = .horizontal;return s}
-    func stack(_ views:[NSView])->NSView{let sc=NSScrollView();sc.hasVerticalScroller=true;let content=CommunityScrollDocument();let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=10;s.edgeInsets=NSEdgeInsets(top:14,left:14,bottom:14,right:14);s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s);NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)]);sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;NSLayoutConstraint.activate([content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor)]);for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-28).isActive=true};for view in views{if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true;if let name=field.placeholderString, !name.isEmpty{field.setAccessibilityLabel(name)}};if view===communityRows || view===communityContext{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-28).isActive=true}};return sc}
+    private func configureGroup(_ group:NSStackView,_ views:[NSView]){
+        group.orientation = .vertical;group.alignment = .leading;group.spacing=ParadiseTheme.spaceMD
+        for view in views{group.addArrangedSubview(view)}
+    }
+    func stack(_ views:[NSView],immersive:Bool=false)->NSView{
+        let s=NSStackView(views:views);s.orientation = .vertical;s.alignment = .leading;s.spacing=ParadiseTheme.spaceMD
+        s.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+        if hosted && immersive{
+            for view in views{
+                if view is NSStackView || view is NSTextField{view.widthAnchor.constraint(equalTo:s.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+            }
+            return s
+        }
+        let sc=NSScrollView();sc.hasVerticalScroller=true;sc.drawsBackground=false
+        let content=CommunityScrollDocument();s.translatesAutoresizingMaskIntoConstraints=false;content.addSubview(s)
+        NSLayoutConstraint.activate([s.leadingAnchor.constraint(equalTo:content.leadingAnchor),s.trailingAnchor.constraint(equalTo:content.trailingAnchor),s.topAnchor.constraint(equalTo:content.topAnchor),s.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+        sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false
+        content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true
+        for view in views where view is NSTextField && !(view as! NSTextField).isBordered{view.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-32).isActive=true}
+        for view in views{
+            if let field=view as? NSTextField,field.isBordered{field.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-32).isActive=true;if let name=field.placeholderString,!name.isEmpty{field.setAccessibilityLabel(name)}}
+            if view===communityRows || view===communityContext{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-32).isActive=true}
+        }
+        return sc
+    }
+    private func refreshHostedTabHeight(){
+        guard hosted,let height=hostedTabHeight else{return}
+        if let selected=tabs.selectedTabViewItem?.view as? NSStackView{
+            let contentHeight=selected.fittingSize.height
+            guard contentHeight.isFinite,contentHeight>=0,contentHeight<=60000 else{return}
+            let chrome=max(32,tabs.bounds.height-tabs.contentRect.height)
+            let next=max(180,ceil(contentHeight+chrome))
+            if abs(height.constant-next)>0.5{height.constant=next}
+        }else if height.constant != 320{height.constant=320}
+    }
+    @objc private func toggleRecovery(){
+        recoveryPanel.isHidden = recoveryDisclosure.state != .on
+        refreshHostedTabHeight();window.recalculateKeyViewLoop()
+    }
+    private func setTechnicalDetails(_ visible:Bool){
+        guard hosted else{return}
+        detailsDisclosure.state=visible ? .on:.off;detailsScroll?.isHidden = !visible
+    }
+    @objc private func toggleTechnicalDetails(){
+        setTechnicalDetails(detailsDisclosure.state == .on)
+        if detailsDisclosure.state == .on,let detailsScroll=detailsScroll{contentSurface.layoutSubtreeIfNeeded();detailsScroll.scrollToVisible(detailsScroll.bounds)}
+        window.recalculateKeyViewLoop()
+    }
+    private func communityViewport()->NSScrollView?{
+        (communitySelected == nil ? nil:communityContext.enclosingScrollView) ?? communityRows.enclosingScrollView
+    }
     func refreshButtons(){
         // No cached feed, account details or interactive forms are displayed
         // while the hosted private snapshot is being revalidated.
@@ -694,6 +789,13 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingRemix?.isEnabled=canEdit && livingPrevious==nil && livingPublic != nil
         livingSeed?.isEnabled=active && !busy && livingPublic != nil
         livingUnseed?.isEnabled=active && !busy && livingPublic != nil
+        if hosted{
+            vaultGate.isHidden=unlocked
+            identityGate.isHidden = !unlocked
+            profileEditor.isHidden = selectedActor==nil || !unlocked
+            let type:NSTabView.TabType=unlocked && selectedActor != nil ? .topTabsBezelBorder:.noTabsNoBorder
+            if tabs.tabViewType != type{tabs.tabViewType=type}
+        }
         if !unlocked{
             accountTitle.stringValue="Unlock your workspace"
             accountGuide.stringValue="New here? Create a private vault. Otherwise, unlock with your passphrase. No online account needed."
@@ -707,6 +809,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             accountGuide.stringValue="You're ready. Explore the feed, edit your profile, or lock your vault here."
             profileGuide.stringValue="Save your display name and bio. This signs a local profile update; it doesn't verify who you are."
         }
+        refreshHostedTabHeight()
     }
     private func routeName()->String{(tabs.selectedTabViewItem?.identifier as? String) ?? "account"}
     func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{
@@ -725,6 +828,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         invalidateHostedSearch()
         if route != "profile"{stopProfileAudio()}
         output.string=""
+        setTechnicalDetails(route != "account" && route != "feed")
+        refreshHostedTabHeight()
         if route=="account"{accountStatus();return}
         desiredRoute=route
         refreshRoute(route)
@@ -746,13 +851,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         identityRoutePending=false
         let route=desiredRoute
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
+        setTechnicalDetails(route != "account" && route != "feed");refreshHostedTabHeight()
         output.string=""
         if route=="account"{accountStatus()}else{refreshRoute(route)}
     }
     private func clearPrivateViews(){
         appearancePipe.clear()
         invalidateHostedSearch()
-        output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil
+        output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil;setTechnicalDetails(false)
+        if hosted{recoveryDisclosure.state = .off;recoveryPanel.isHidden=true}
         clearCommunity()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
@@ -853,6 +960,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             // regardless of whether this request has a custom completion.
             if r["unlocked"] as? Bool==false{self.hostedValidation=false}
             if r["unlocked"] as? Bool==false{self.show(r);return}
+            if self.hosted {
+                let command=q["command"] as? String ?? ""
+                if r["ok"] as? Bool != true || !["feed","status","unlock","lock","select","prepare","cancel"].contains(command){self.setTechnicalDetails(true)}
+            }
             if let then=then{then(r)}else{self.show(r)};self.refreshButtons()
         }
     }
@@ -916,6 +1027,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let hasPost=active && communitySelected != nil
         let hasCreation=active && communityCreation != nil
         communityContext.isHidden = communitySelected == nil
+        if hosted{feedList.isHidden=communitySelected != nil}
         communityCreationSection.isHidden = communityCreation == nil
         // Preserve previously saved-file access even when another ordinary post is selected.
         communityReveal?.isHidden = communityExportPath == nil
@@ -949,6 +1061,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityCursor=nil;communityPageCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
         communityAvailable=nil;communityExportPath=nil;communityRemixSource=nil;communityPortfolioCursor=nil;communityPortfolioActor=nil
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
+        communitySelectionBody.stringValue="";communitySelectionMeta.stringValue=""
     }
     private func cardCreation(_ item:[String:Any])->[String:Any]?{
         if let creation=item["creation"] as? [String:Any],creation["id"] is String{return creation}
@@ -999,6 +1112,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityCards=Array(items.prefix(25));searchPageActor=selectedActor;communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
         postID.stringValue=""
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
+        communitySelectionBody.stringValue="";communitySelectionMeta.stringValue=""
         if communityCards.isEmpty{
             communityRows.addArrangedSubview(label("Nothing here yet. Write your first post or publish something you've made."))
         }
@@ -1048,11 +1162,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         postID.stringValue=id
         let name=(item["profile"] as? [String:Any])?["name"] as? String ?? String((item["author"] as? String ?? "").prefix(12))
         let title=communityCreation?["title"] as? String ?? "Post"
-        communitySelectionLabel.stringValue="Selected · \(name) · \(title)"
+        communitySelectionLabel.stringValue="\(name) · \(title)"
+        communitySelectionBody.stringValue=String((item["text"] as? String ?? communityCreation?["title"] as? String ?? "Shared reference").prefix(1024))
+        communitySelectionMeta.stringValue="\(max(0,item["likes"] as? Int ?? 0)) likes · Local signed key"
+        if hosted{setTechnicalDetails(false)}
         status.stringValue="Context actions are ready. Nothing changes until you approve."
         refreshButtons()
         contentSurface.layoutSubtreeIfNeeded()
-        if reveal{communityContext.scrollToVisible(communityContext.bounds);window.makeFirstResponder(communityContextClose)}
+        if reveal{
+            refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+            communityContextClose.scrollToVisible(communityContextClose.bounds);window.makeFirstResponder(communityContextClose)
+        }
         return true
     }
     @objc private func dismissCommunityContext(){
@@ -1061,9 +1181,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         selectedCardButton=nil;feedScrollOrigin=nil
         clearCommunityRaster()
         communitySelected=nil;communityCreation=nil;communityAvailable=nil;communityWorks=[];communityPortfolio.removeAllItems();communityPortfolioCursor=nil;communityPortfolioActor=nil
-        postID.stringValue="";replyText.stringValue=""
+        postID.stringValue="";replyText.stringValue="";communitySelectionBody.stringValue="";communitySelectionMeta.stringValue="";setTechnicalDetails(false)
         for card in communityRows.arrangedSubviews.compactMap({$0 as? CommunityPostCard}){card.selected=false}
-        refreshButtons();contentSurface.layoutSubtreeIfNeeded()
+        refreshButtons();window.contentView?.layoutSubtreeIfNeeded()
         if let scroll=communityRows.enclosingScrollView,let origin=origin{
             scroll.contentView.scroll(to:origin);scroll.reflectScrolledClipView(scroll.contentView)
         }
@@ -1086,7 +1206,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             }
             self.communityCursor=data["nextCursor"] as? [String:Any];self.communityPageCursor=cursor;self.communityMode=mode;self.communityQuery=query
             self.IDs(self.postID,items)
-            self.renderCommunityCards(items)
+            self.renderCommunityCards(items);self.setTechnicalDetails(false)
             if revalidation{self.hostedValidation=false;self.refreshButtons()}
             // Never restore a selection or viewport across actor changes.
             // Only restore a post that is still in this fresh authorized page.
@@ -1094,7 +1214,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 if let selected=restoreSelection,let index=self.communityCards.firstIndex(where:{$0["id"] as? String==selected}){
                     if self.selectCommunityIndex(index,reveal:false){self.feedScrollOrigin=restoreReturnScroll}
                 }
-                if let scroll=self.communityRows.enclosingScrollView,let origin=restoreScroll{
+                if let scroll=self.communityViewport(),let origin=restoreScroll{
                     self.contentSurface.layoutSubtreeIfNeeded()
                     scroll.contentView.scroll(to:origin);scroll.reflectScrolledClipView(scroll.contentView)
                 }
@@ -1178,6 +1298,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard communityWorks.indices.contains(index) else{return}
         clearCommunityRaster();communityCreation=communityWorks[index];communityAvailable=nil
         communitySelectionLabel.stringValue="Selected portfolio work · "+(communityCreation?["title"] as? String ?? "Creation")
+        communitySelectionBody.stringValue="";communitySelectionMeta.stringValue="Published work · Local signed key"
         refreshButtons();viewCommunityCreation()
     }
     private func communityCreationQuery(previewOnly:Bool){
@@ -1879,7 +2000,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     // presentation is restored without any vault mutation or modal prompt.
     func hostedPresentationSelfTest()->Bool{
         guard hasHostedSurface,!unlocked,selectedActor==nil,!busy,!reviewing,
-              hostedSearchScope()==nil,hostedSearchEntries().isEmpty else{return false}
+              hostedSearchScope()==nil,hostedSearchEntries().isEmpty,
+              !vaultGate.isHidden,identityGate.isHidden,profileEditor.isHidden,
+              recoveryPanel.isHidden,tabs.tabViewType == .noTabsNoBorder else{return false}
         let savedStatus=status.stringValue,root=window.contentView
         setHostedVisible(false)
         let hiddenRefused = !presentationActive && hostedSearchEntries().isEmpty && profileAudioPlayer==nil &&
@@ -1907,10 +2030,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             !selectHostedRoute("invalid-command"),!selectHostedSearchEntry("not-in-feed"),!selectHostedSearchEntry(entry.id),
             !selectHostedSearchEntry(entry.id,actor:"wrong",revision:first.revision),
             !selectHostedSearchEntry(entry.id,actor:first.actor,revision:"stale"),
-            selectHostedSearchEntry(entry.id,actor:first.actor,revision:first.revision),!communityContext.isHidden,
-            communitySelected?["id"] as? String==entry.id else{return false}
+            selectHostedSearchEntry(entry.id,actor:first.actor,revision:first.revision),!communityContext.isHidden,feedList.isHidden,
+            !communitySelectionBody.stringValue.isEmpty,communitySelected?["id"] as? String==entry.id else{return false}
         dismissCommunityContext()
-        guard communityContext.isHidden,canLeaveHostedRoute else{return false}
+        guard communityContext.isHidden,!feedList.isHidden,communitySelectionBody.stringValue.isEmpty,canLeaveHostedRoute else{return false}
         setHostedVisible(false)
         let outer=contentSurface.superview
         contentSurface.removeFromSuperview()

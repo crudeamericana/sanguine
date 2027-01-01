@@ -443,6 +443,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     fileprivate let advancedConnections=NSStackView()
     private let connectionDisclosure=NSButton(title:"AI connections",target:nil,action:nil)
     private let connectionDetails=NSStackView()
+    private let chatWorkspace=NSStackView()
+    private let localDownloadDetails=NSStackView()
+    private let localDownloadDisclosure=NSButton(title:"Find a model for this Mac",target:nil,action:nil)
+    private let reopenConnection=NSButton(title:"Reopen AI connection",target:nil,action:nil)
     private var responseConnectionMode:Int?
     fileprivate let connectionMode=NSSegmentedControl(labels:["Local","ChatGPT","API key"],trackingMode:.selectOne,target:nil,action:nil)
     fileprivate let localConnections=NSStackView(),planConnections=NSStackView(),apiConnections=NSStackView()
@@ -463,7 +467,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         provider.addItems(withTitles:["OpenAI","Anthropic","Google Gemini","OpenRouter"]);provider.selectItem(at:0)
         cloudModel.placeholderString="Provider model ID";mcpPort.placeholderString="Local MCP port";mcpProtocol.addItems(withTitles:["2026-07-28","2025-11-25"]);mcpName.placeholderString="Exact tool name from list";mcpArgs.placeholderString="JSON object arguments";mcpArgs.stringValue="{}";cloudKey.placeholderString="API key for this turn (not saved)"
         let heading=NSTextField(labelWithString:"Agent");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading;heading.setAccessibilityLabel("Agent")
-        let hint=NSTextField(wrappingLabelWithString:"Chat with an AI you already have, or connect one below. Paradise works without an agent. You approve any paid requests.");hint.textColor=ParadiseTheme.secondary;hint.font = .systemFont(ofSize:ParadiseTheme.bodySize)
+        let hint=NSTextField(wrappingLabelWithString:"Bring an AI you already use. Paradise works without one, and every paid request requires your approval.");hint.textColor=ParadiseTheme.secondary;hint.font = .systemFont(ofSize:ParadiseTheme.bodySize)
 #if PARADISE_AGENT_STREAM_FIXTURE
         fixtureHint=hint
 #endif
@@ -476,9 +480,27 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         for group in [localConnections,planConnections,apiConnections]{
             group.orientation = .vertical;group.alignment = .leading;group.spacing=ParadiseTheme.spaceSM
         }
-        for view in [section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload] as [NSView]{localConnections.addArrangedSubview(view)}
-        for view in [section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage] as [NSView]{planConnections.addArrangedSubview(view)}
-        for view in [section("Use an API key"),provider,providerInfo,cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
+        if hosted{
+            func row(_ views:[NSView])->NSStackView{let row=NSStackView(views:views);row.orientation = .horizontal;row.spacing=ParadiseTheme.spaceSM;return row}
+            models.setAccessibilityLabel("Installed model");recommendations.setAccessibilityLabel("Recommended local model");planAccounts.setAccessibilityLabel("ChatGPT account");planModels.setAccessibilityLabel("Eligible ChatGPT model")
+            let localHint=NSTextField(wrappingLabelWithString:"Use a model already installed on your Mac, or explicitly review an optional download.");localHint.textColor=ParadiseTheme.secondary
+            let planHint=NSTextField(wrappingLabelWithString:"Use an eligible existing ChatGPT plan. Sign-in opens the official system browser only when you choose it.");planHint.textColor=ParadiseTheme.secondary
+            let apiHint=NSTextField(wrappingLabelWithString:"Choose a provider and model. Your key is required for each message and is never saved.");apiHint.textColor=ParadiseTheme.secondary
+            for button in [discover,planStatus,cloud,send,reopenConnection]{ParadiseTheme.styleButton(button,emphasized:true)}
+            localDownloadDetails.orientation = .vertical;localDownloadDetails.alignment = .leading;localDownloadDetails.spacing=ParadiseTheme.spaceSM
+            for view in [scanSpecs,row([recommendations,reviewDownload]),row([downloadStatus,cancelDownload])] as [NSView]{localDownloadDetails.addArrangedSubview(view)}
+            localDownloadDisclosure.target=self;localDownloadDisclosure.action=#selector(toggleLocalDownloadDetails)
+            localDownloadDisclosure.setButtonType(.toggle);localDownloadDisclosure.setAccessibilityLabel("Show optional local model discovery and download")
+            localDownloadDetails.isHidden=true
+            for view in [section("Use an installed model"),localHint,discover,row([models,connect]),localDownloadDisclosure,localDownloadDetails] as [NSView]{localConnections.addArrangedSubview(view)}
+            for view in [section("Use your ChatGPT plan"),planHint,planStatus,row([planAccounts,planSignIn,planCancel]),section("Choose an eligible model"),row([planLoad,planModels,planUse]),row([planSignOut,planUsage])] as [NSView]{planConnections.addArrangedSubview(view)}
+            for view in [section("Use an API key"),apiHint,row([provider,providerInfo]),cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
+            for (group,label) in [(localConnections,localHint),(planConnections,planHint),(apiConnections,apiHint)]{label.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true}
+        }else{
+            for view in [section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload] as [NSView]{localConnections.addArrangedSubview(view)}
+            for view in [section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage] as [NSView]{planConnections.addArrangedSubview(view)}
+            for view in [section("Use an API key"),provider,providerInfo,cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
+        }
         connectionMode.setAccessibilityLabel("AI connection type");connectionMode.selectedSegmentBezelColor=ParadiseTheme.accent;connectionMode.selectedSegment=0
         connectionMode.target=self;connectionMode.action=#selector(selectConnectionMode)
         selectConnectionMode()
@@ -493,16 +515,28 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         conversation.toolTip="This display is not sent as additional context. It is cleared when the connection changes."
         draftStatus.font = .systemFont(ofSize:ParadiseTheme.metadataSize);draftStatus.textColor=ParadiseTheme.secondary
         draftStatus.setAccessibilityLabel("Draft readiness");draftStatus.isHidden=true
-        let chatActions=NSStackView(views:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=ParadiseTheme.spaceSM
+        let chatActions=NSStackView(views:hosted ? [send]:[send,stop,showPet]);chatActions.orientation = .horizontal;chatActions.spacing=ParadiseTheme.spaceSM
         let divider=NSBox();divider.boxType = .separator
         connectionDisclosure.setButtonType(.pushOnPushOff)
         connectionDisclosure.bezelStyle = .rounded;connectionDisclosure.target=self
         connectionDisclosure.action=#selector(toggleConnectionDetails);connectionDisclosure.state = .on
         connectionDisclosure.setAccessibilityLabel("Show AI connections")
         ParadiseTheme.styleButton(connectionDisclosure,emphasized:true)
-        connectionDetails.orientation = .vertical;connectionDetails.alignment = .leading;connectionDetails.spacing=ParadiseTheme.spaceSM
+        connectionDetails.orientation = .vertical;connectionDetails.alignment = .leading;connectionDetails.spacing=ParadiseTheme.spaceMD
         for view in [connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections] as [NSView]{connectionDetails.addArrangedSubview(view)}
-        let stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
+        let stack:NSStackView
+        if hosted{
+            connectionDisclosure.title="Choose a connection";ParadiseTheme.styleButton(connectionDisclosure,emphasized:true)
+            showPet.title="Companion window ↗";showPet.toolTip="Optional separate companion window"
+            reopenConnection.target=self;reopenConnection.action=#selector(showChat);reopenConnection.setAccessibilityLabel("Reopen AI connection")
+            let sessionActions=NSStackView(views:[connectionDisclosure,reopenConnection,stop,showPet]);sessionActions.orientation = .horizontal;sessionActions.spacing=ParadiseTheme.spaceSM
+            chatWorkspace.orientation = .vertical;chatWorkspace.alignment = .leading;chatWorkspace.spacing=ParadiseTheme.spaceMD
+            for view in [conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions] as [NSView]{chatWorkspace.addArrangedSubview(view)}
+            for view in [conversation,prompt,cloudKey]{view.widthAnchor.constraint(equalTo:chatWorkspace.widthAnchor).isActive=true}
+            stack=NSStackView(views:[heading,routeHeartbeat,hint,sessionActions,chatWorkspace,response,divider,connectionDetails])
+        }else{
+            stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
+        }
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
         stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
         // The hosted stack is mounted directly into the shell's existing
@@ -517,7 +551,9 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
             contentSurface=scroll;layoutWidth=content.widthAnchor
         }
-        for view in [routeHeartbeat,hint,conversation,response,prompt,cloudKey,divider,connectionDetails] as [NSView]{view.widthAnchor.constraint(equalTo:layoutWidth,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+        let widthViews:[NSView]=hosted ? [routeHeartbeat,hint,chatWorkspace,response,divider,connectionDetails]:[routeHeartbeat,hint,conversation,response,prompt,cloudKey,divider,connectionDetails]
+        for view in widthViews{view.widthAnchor.constraint(equalTo:layoutWidth,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+        if hosted{for group in [localConnections,planConnections,apiConnections]{group.widthAnchor.constraint(equalTo:connectionDetails.widthAnchor).isActive=true}}
         connectionMode.widthAnchor.constraint(equalTo:connectionDetails.widthAnchor).isActive=true
         response.font = .systemFont(ofSize:ParadiseTheme.bodySize);response.textColor=ParadiseTheme.text;response.setAccessibilityLabel("Agent response")
         cloudKey.setAccessibilityLabel("API key for this message")
@@ -557,10 +593,28 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             response.stringValue=connected ? "Connection settings. Your agent remains selected." : "Choose an AI to start chatting. You can use Paradise without one."
         }
     }
-    @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on}
+    @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on;if !hosted || hostedVisible{window.recalculateKeyViewLoop()}}
+    @objc private func toggleLocalDownloadDetails(){
+        guard !downloadActive else{localDownloadDisclosure.state = .on;return}
+        localDownloadDetails.isHidden=localDownloadDisclosure.state != .on
+        if hostedVisible{window.recalculateKeyViewLoop()}
+    }
+    private func updateHostedSessionPresentation(){
+        guard hosted else{return}
+        let active=connected || busy || planWaiting || mcpConnected || downloadActive
+        chatWorkspace.isHidden = !connected
+        stop.isHidden = !active || closed
+        reopenConnection.isHidden = !closed
+        connectionDisclosure.isHidden=closed
+        connectionDisclosure.title=connected ? "Connection settings":"Choose a connection"
+        ParadiseTheme.styleButton(connectionDisclosure,emphasized:!connected)
+        connectionDetails.isHidden=closed || connectionDisclosure.state != .on
+        if downloadActive{localDownloadDisclosure.state = .on;localDownloadDetails.isHidden=false}
+        localDownloadDisclosure.isEnabled = !busy && !closed && !downloadActive
+    }
     @objc private func toggleConnectionDetails(){
         connectionDetails.isHidden = connectionDisclosure.state != .on
-        ParadiseTheme.styleButton(connectionDisclosure,emphasized:connectionDisclosure.state == .on)
+        ParadiseTheme.styleButton(connectionDisclosure,emphasized:hosted ? !connected:connectionDisclosure.state == .on)
         if !hosted || hostedVisible{window.recalculateKeyViewLoop()}
     }
     #if PARADISE_AGENT_STREAM_FIXTURE
@@ -578,7 +632,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     }
     private func refreshStreamFixture(){
         guard fixtureConfig != nil else{return}
-        connectionDisclosure.isHidden=true;connectionDetails.isHidden=true;grant.isHidden=true
+        connectionDisclosure.isHidden=true;connectionDetails.isHidden=true;grant.isHidden=true;chatWorkspace.isHidden=false
         cloudKey.isHidden=true;showPet.isHidden=true;grant.state = .off;cloudKey.stringValue=""
         prompt.isEnabled = !busy && !closed && !resourcesClosed && (!hosted || hostedVisible)
         send.isEnabled=prompt.isEnabled
@@ -706,6 +760,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         planStatus.isEnabled = !busy && !closed;planAccounts.isEnabled = !busy && !closed && !planWaiting;planSignIn.isEnabled = planAccounts.isEnabled && planReady
         planCancel.isEnabled = !busy && !closed && planWaiting;planLoad.isEnabled = planAccounts.isEnabled && planReady && planAccounts.indexOfSelectedItem>0;planModels.isEnabled = !busy && !closed && !planWaiting;planUse.isEnabled = planModels.isEnabled && planModels.numberOfItems>0;planSignOut.isEnabled = planLoad.isEnabled
         stop.isEnabled = !closed
+        updateHostedSessionPresentation()
         refreshHeartbeatAppearance()
 #if PARADISE_AGENT_STREAM_FIXTURE
         refreshStreamFixture()
@@ -990,6 +1045,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         // Test the real presenter with synthetic text, never a plan login,
         // poll request, keychain lookup or external/provider call.
         let neutral=response.stringValue
+        guard chatWorkspace.isHidden,stop.isHidden,reopenConnection.isHidden,!connectionDetails.isHidden,localDownloadDetails.isHidden else{return false}
+        localDownloadDisclosure.state = .on;toggleLocalDownloadDetails()
+        guard !localDownloadDetails.isHidden else{return false}
+        localDownloadDisclosure.state = .off;toggleLocalDownloadDetails()
+        guard localDownloadDetails.isHidden else{return false}
         guard Self.setupConnectionMode("plan-status",selected:0)==1,
               Self.setupConnectionMode("hardware",selected:1)==0,
               Self.setupConnectionMode("provider-options",selected:0)==2 else{return false}

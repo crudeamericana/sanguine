@@ -370,7 +370,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
             return card
         }
-        func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)])->NSStackView{
+        func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)],contextual:Bool=false)->NSStackView{
             let heading=NSTextField(labelWithString:title)
             heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.text
             let explanation=description(hint)
@@ -380,6 +380,21 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 let primaryCard=tile(button,detail,primary:true)
                 v.addArrangedSubview(primaryCard)
                 primaryCard.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
+            }
+            if contextual{
+                let label=NSTextField(labelWithString:"More in this workspace")
+                label.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);label.textColor=ParadiseTheme.secondary
+                v.addArrangedSubview(label)
+                for (button,detail) in secondary{
+                    button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
+                    ParadiseTheme.styleButton(button,emphasized:false)
+                    button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
+                    let caption=description(detail)
+                    let row=NSStackView(views:[button,caption]);row.orientation = .horizontal;row.alignment = .centerY;row.spacing=ParadiseTheme.spaceMD
+                    button.setContentHuggingPriority(.required,for:.horizontal)
+                    v.addArrangedSubview(row);row.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
+                }
+                return v
             }
             // Secondary actions use a quiet two-column bento arrangement. At
             // the minimum supported shell width captions wrap, not truncate.
@@ -401,11 +416,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             primary:(startCanvas,canvasDetail),
             secondary:[(startTemplate,"Start with an editable layout."),(phase3,"Make, arrange and manage your tools."),(browser,"Open the browser tools."),(media,"Work with your local media."),(terminal,"Open Terminal when you need it.")])
         pages[.community]=page("Community","See what people are making. Join in whenever you're ready.",
-            primary:(socialLocal,"Explore your local feed, people and shared creations."),
-            secondary:[(repos,"See creations and their history."),(rooms,"Open your private rooms."),(appearance,"Make your profile your own.")])
+            primary:(socialLocal,"Open your own vault to explore your local feed, people and shared creations."),
+            secondary:[(repos,"See creations and their history."),(rooms,"Open your private rooms."),(appearance,"Make your profile your own.")],contextual:true)
         pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",
-            primary:(startAgent,"Connect or chat with your existing AI."),
-            secondary:[(recall,"Choose what you want your AI to remember.")])
+            primary:(startAgent,"Choose a connection, then chat when you are ready."),
+            secondary:[(recall,"Choose what you want your AI to remember.")],contextual:true)
         settingsPage=page("Settings & help","Local controls and help, available when you need them.",
             secondary:[(node,"Manage your local node explicitly."),(manual,"Read the bundled Blood guide offline."),(developerDisclosure,"Show optional local development tools.")])
         developerPage=page("Developer tools","Nothing runs until you open or approve it.",
@@ -790,7 +805,6 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 let bar=NSStackView(views:[agentBack]);bar.orientation = .horizontal
                 let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
                 panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
-                panel.contentSurface.heightAnchor.constraint(greaterThanOrEqualToConstant:560).isActive=true
                 inlineAgent=panel;agentSurface=surface
             }
             guard let surface=agentSurface else{throw NSError(domain:"Paradise",code:1)}
@@ -899,7 +913,6 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 let bar=NSStackView(views:[communityBack]);bar.orientation = .horizontal
                 let surface=NSStackView(views:[bar,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
                 panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
-                panel.contentSurface.heightAnchor.constraint(greaterThanOrEqualToConstant:560).isActive=true
                 inlineCommunity=panel;communitySurface=surface
             }
             guard let surface=communitySurface else{throw NSError(domain:"Paradise",code:1)}
