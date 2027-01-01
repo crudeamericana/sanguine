@@ -55,3 +55,5 @@ Optional model controls compactly expand in the same area. This tests
 native presentation and local signed test data, not actual provider login,
 model inference or public networking. Mac portable regression: 580/580
 including actual private Unix ACP fixture; independent protocol: 5/5.
+
+Continue with [creation library and private rooms](paradise-community-library-design.md).

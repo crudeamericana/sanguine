@@ -259,6 +259,22 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     let tabs=NSTabView()
     private var hostedTabHeight:NSLayoutConstraint?
     private let feedList=NSStackView()
+    private let repositoryList=NSStackView(),repositoryDetail=NSStackView(),repositoryRows=NSStackView()
+    private let roomList=NSStackView(),roomDetail=NSStackView(),roomRows=NSStackView(),roomMessages=NSStackView()
+    private let repositorySummary=NSTextField(wrappingLabelWithString:""),repositoryHistory=NSTextField(wrappingLabelWithString:"")
+    private let roomSummary=NSTextField(wrappingLabelWithString:"")
+    private let reviewContext=NSTextField(wrappingLabelWithString:"Select a repository before preparing a draft.")
+    private let reviewDescription=NSTextField()
+    private let libraryExactPanel=NSStackView()
+    private let libraryExactDisclosure=NSButton(title:"Reviewed releases & exact controls",target:nil,action:nil)
+    private var repositoryContextName:String?
+    private let repositoryBack=NSButton(title:"Back to repositories",target:nil,action:nil),roomBack=NSButton(title:"Back to rooms",target:nil,action:nil)
+    private var repositoryKeys:[String]=[],roomKeys:[String]=[]
+    private var repositorySelection:String?,roomSelection:String?
+    private weak var repositoryOrigin:NSButton?,roomOrigin:NSButton?
+    private var repositoryScroll:NSPoint?,roomScroll:NSPoint?
+    private var libraryRowButtons:[NSButton]=[]
+
     private let vaultGate=NSStackView(),identityGate=NSStackView(),profileEditor=NSStackView(),recoveryPanel=NSStackView()
     private let recoveryDisclosure=NSButton(title:"Recovery & backup",target:nil,action:nil)
     private let detailsDisclosure=NSButton(title:"Technical details",target:nil,action:nil)
@@ -520,9 +536,46 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let reviewViews:[NSView]=[importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),section("Explore a public design"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])]
         profileViews.append(contentsOf:reviewViews)
         let profile=stack(profileViews)
-        let work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease)),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
-        let review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Repositories for the selected repository, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
-        let rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,button("Open room",#selector(roomView)),roomText,button("Send private message…",#selector(roomSend))])
+        let work:NSView,review:NSView,rooms:NSView
+        if hosted{
+            let createRepo=button("Create repository…",#selector(repoCreate)),createRoom=button("Create room…",#selector(roomCreate)),sendRoom=button("Send private message…",#selector(roomSend))
+            ParadiseTheme.styleButton(createRepo,emphasized:true);ParadiseTheme.styleButton(createRoom,emphasized:true);ParadiseTheme.styleButton(sendRoom,emphasized:true)
+            configureGroup(repositoryRows,[]);configureGroup(roomRows,[]);configureGroup(roomMessages,[])
+            configureGroup(repositoryList,[section("Your repositories"),label("Organize your creations locally. Publication always requires independent review."),repositoryRows,button("Refresh repositories",#selector(reposRead)),section("New repository"),repository,descriptionField,createRepo])
+            configureGroup(roomList,[section("Your private rooms"),label("Only local authorized membership is shown. No external participants are automatically imported."),roomRows,button("Refresh rooms",#selector(roomsRead)),section("New room"),roomName,createRoom])
+            repositoryBack.target=self;repositoryBack.action=#selector(backToRepositories);repositoryBack.setAccessibilityLabel("Back to repositories")
+            roomBack.target=self;roomBack.action=#selector(backToRooms);roomBack.setAccessibilityLabel("Back to rooms")
+            repositorySummary.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);repositorySummary.textColor=ParadiseTheme.heading
+            repositoryHistory.font = .systemFont(ofSize:ParadiseTheme.bodySize);repositoryHistory.textColor=ParadiseTheme.text
+            roomSummary.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);roomSummary.textColor=ParadiseTheme.heading
+            let draftPanel=NSStackView(),publishPanel=NSStackView(),releasePanel=NSStackView()
+            reviewDescription.placeholderString="Description for the reviewed creation";reviewDescription.setAccessibilityLabel("Description for the reviewed creation")
+            configureGroup(draftPanel,[section("Create a private tool"),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),button("Continue to independent review",#selector(openLibraryReview))])
+            configureGroup(publishPanel,[section("Publish a reviewed release"),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish))])
+            configureGroup(releasePanel,[section("Inspect and use an exact release"),releaseID,rowButtons([button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease))]),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
+            libraryExactDisclosure.setButtonType(.toggle);libraryExactDisclosure.target=self;libraryExactDisclosure.action=#selector(toggleLibraryExact);libraryExactDisclosure.setAccessibilityLabel("Reviewed releases and exact controls")
+            configureGroup(libraryExactPanel,[publishPanel,releasePanel]);libraryExactPanel.isHidden=true
+            configureGroup(repositoryDetail,[repositoryBack,repositorySummary,repositoryHistory,draftPanel,libraryExactDisclosure,libraryExactPanel])
+            configureGroup(roomDetail,[roomBack,roomSummary,roomMessages,section("Message"),roomText,sendRoom])
+            for group in [repositoryList,roomList,repositoryDetail,roomDetail,draftPanel,publishPanel,releasePanel,libraryExactPanel]{
+                for view in group.arrangedSubviews where view is NSTextField || view is NSStackView{
+                    view.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true
+                    if let field=view as? NSTextField,let hint=field.placeholderString,!hint.isEmpty{field.setAccessibilityLabel(hint)}
+                }
+            }
+            repositoryDetail.isHidden=true;roomDetail.isHidden=true
+            work=stack([repositoryList,repositoryDetail],immersive:true)
+            rooms=stack([roomList,roomDetail],immersive:true)
+            review=stack([section("Independent review"),label("The reviewed draft remains private until its author explicitly publishes. A separately controlled vault is required; a key is not proof of a person."),
+                section("1. Verify the independent reviewer"),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),
+                section("2. Prepare the exact draft"),reviewContext,label("Choose a repository and create the tool in Repositories. Check the original rights and actual license before signing."),reviewDescription,reviewLicense,reviewNotice,reviewAttribution,rowButtons([button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest))]),
+                section("3. Exchange encrypted packets"),label("Create or select the short-lived receive session with the intended independent key."),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),rowButtons([button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket))]),
+                section("4. Inspect and approve"),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,rowButtons([button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse))]),button("Clear temporary review session",#selector(clearReviewSession))],immersive:true)
+        }else{
+        work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease)),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
+        review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Repositories for the selected repository, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
+        rooms=stack([label("Private local room. No external participants are automatically imported."),roomName,button("Create room…",#selector(roomCreate)),button("List rooms",#selector(roomsRead)),roomID,button("Open room",#selector(roomView)),roomText,button("Send private message…",#selector(roomSend))])
+        }
         for (control,values) in [(palette,["sanguine","paper","ink"]),(banner,["plain","ribbon","release-star"]),(badge,["none","maker","builder","remixer","keeper","collaborator"]),(pet,["sanguine","rose","ink","leaf"]),(accessory,["none","bow","cap","glasses","scarf","friend-pin"]),(animation,["still","blink","celebrate"])]{control.addItems(withTitles:values)}
         reduced.state = .on
         let saveCosmetics=button("Save cosmetic preferences…",#selector(saveAppearance)),saveEvidence=button("Save achievement visibility…",#selector(saveAchievementVisibility))
@@ -640,7 +693,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         }
         identityRoutePending=false
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
-        setTechnicalDetails(route != "account" && route != "feed");refreshHostedTabHeight()
+        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route));refreshHostedTabHeight()
         if presentationActive{
             output.string=""
             if route=="account"{accountStatus()}else{refreshRoute(route)}
@@ -765,6 +818,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         // while the hosted private snapshot is being revalidated.
         tabs.isHidden=hosted && (needsHostedRefresh || hostedValidation)
         for b in mutators{b.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
+        for b in libraryRowButtons{b.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
         for b in vaultButtons{b.isEnabled=presentationReady && unlocked && !busy}
         for b in lockedButtons{b.isEnabled = presentationReady && !unlocked && !busy}
         pass.isEnabled = presentationReady && !unlocked && !busy
@@ -828,7 +882,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         invalidateHostedSearch()
         if route != "profile"{stopProfileAudio()}
         output.string=""
-        setTechnicalDetails(route != "account" && route != "feed")
+        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route))
         refreshHostedTabHeight()
         if route=="account"{accountStatus();return}
         desiredRoute=route
@@ -839,10 +893,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         switch route {
         case "feed":feed()
         case "profile":if !livingLoaded{readLiving()}else{status.stringValue="Your editable local design is ready."}
-        case "repositories":reposRead()
-        case "rooms":roomsRead()
+        case "repositories":if hosted{resetRepositoryPresentation()};reposRead()
+        case "rooms":if hosted{resetRoomPresentation()};roomsRead()
         case "appearance":recognition()
-        case "review":output.string="Exchange signed contacts before starting a private review. The reviewed draft stays private until you explicitly Publish."
+        case "review":if hosted{reviewContext.stringValue=repositoryContextName.map{"Repository: "+$0+(widgetTitle.stringValue.isEmpty ? " · No tool title entered":" · "+widgetTitle.stringValue)} ?? "Select a repository before preparing a draft."};output.string="Exchange signed contacts before starting a private review. The reviewed draft stays private until you explicitly Publish."
         default:break
         }
     }
@@ -851,7 +905,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         identityRoutePending=false
         let route=desiredRoute
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
-        setTechnicalDetails(route != "account" && route != "feed");refreshHostedTabHeight()
+        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route));refreshHostedTabHeight()
         output.string=""
         if route=="account"{accountStatus()}else{refreshRoute(route)}
     }
@@ -860,7 +914,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         invalidateHostedSearch()
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil;setTechnicalDetails(false)
         if hosted{recoveryDisclosure.state = .off;recoveryPanel.isHidden=true}
-        clearCommunity()
+        clearCommunity();clearLibraryViews()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.removeAllItems()}
@@ -1002,6 +1056,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 case "reply":self.replyText.stringValue="";self.thread()
                 case "repo-create":
                     if let id=data?["id"] as? String{self.repositoryID.stringValue=id}
+                    if self.hosted{self.repositoryContextName=nil;self.draftID.stringValue="";self.releaseID.stringValue="";self.reviewID.stringValue="";self.approvalDigest.stringValue="";self.reviewDescription.stringValue=""}
                     self.repository.stringValue="";self.reposRead()
                 case "room-create":
                     if let id=data?["id"] as? String{self.roomID.stringValue=id}
@@ -1541,6 +1596,76 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]],items.isEmpty{self.output.string="No replies yet."}
     }}
     @objc func post(){mutate(["command":"post","text":message.stringValue])}
+    private func removeLibraryRows(_ group:NSStackView){
+        let removed=group.arrangedSubviews
+        libraryRowButtons.removeAll{button in removed.contains{button.isDescendant(of:$0)}}
+        for view in removed{group.removeArrangedSubview(view);view.removeFromSuperview()}
+    }
+    private func resetRepositoryPresentation(){
+        repositorySelection=nil;repositoryOrigin=nil;repositoryScroll=nil;repositoryKeys=[];libraryExactDisclosure.state = .off;libraryExactPanel.isHidden=true
+        removeLibraryRows(repositoryRows);repositorySummary.stringValue="";repositoryHistory.stringValue=""
+        repositoryDetail.isHidden=true;repositoryList.isHidden=false
+    }
+    private func resetRoomPresentation(){
+        roomSelection=nil;roomOrigin=nil;roomScroll=nil;roomKeys=[]
+        removeLibraryRows(roomRows);removeLibraryRows(roomMessages)
+        roomSummary.stringValue="";roomText.stringValue="";roomID.stringValue=""
+        roomDetail.isHidden=true;roomList.isHidden=false
+    }
+    private func clearLibraryViews(){
+        resetRepositoryPresentation();resetRoomPresentation();repositoryContextName=nil;reviewContext.stringValue="Select a repository before preparing a draft.";reviewDescription.stringValue=""
+    }
+    private func appendLibraryLabel(_ group:NSStackView,_ text:String){
+        let field=label(text);group.addArrangedSubview(field);field.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true
+    }
+    private func appendLibraryRow(_ group:NSStackView,title:String,summary:String,index:Int,action:Selector){
+        let name=label(title),body=label(summary)
+        name.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);body.textColor=ParadiseTheme.secondary
+        let open=NSButton(title:"Open",target:self,action:action);open.tag=index;open.setAccessibilityLabel("Open "+title)
+        let card=CommunityPostCard(views:[name,body,open]);card.orientation = .vertical;card.alignment = .leading;card.spacing=ParadiseTheme.spaceSM
+        card.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceMD,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceMD,right:ParadiseTheme.spaceMD)
+        for field in [name,body]{field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
+        group.addArrangedSubview(card);card.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true
+        libraryRowButtons.append(open)
+    }
+    @objc private func selectRepositoryRow(_ sender:NSButton){
+        guard presentationReady,unlocked,selectedActor != nil,!busy,routeName()=="repositories",repositoryKeys.indices.contains(sender.tag),libraryRowButtons.contains(where:{$0===sender}) else{return}
+        let id=repositoryKeys[sender.tag]
+        repositoryOrigin=sender;repositoryScroll=repositoryRows.enclosingScrollView?.contentView.bounds.origin
+        if repositoryID.stringValue != id{repositoryContextName=nil;draftID.stringValue="";releaseID.stringValue="";reviewID.stringValue="";approvalDigest.stringValue="";reviewDescription.stringValue=""}
+        repositoryID.stringValue=id;repoView()
+    }
+    @objc private func selectRoomRow(_ sender:NSButton){
+        guard presentationReady,unlocked,selectedActor != nil,!busy,routeName()=="rooms",roomKeys.indices.contains(sender.tag),libraryRowButtons.contains(where:{$0===sender}) else{return}
+        roomOrigin=sender;roomScroll=roomRows.enclosingScrollView?.contentView.bounds.origin
+        roomID.stringValue=roomKeys[sender.tag];roomText.stringValue="";roomView()
+    }
+    private func restoreLibraryFocus(_ group:NSStackView,_ button:NSButton?,_ origin:NSPoint?){
+        refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+        if let scroll=group.enclosingScrollView,let origin=origin{scroll.contentView.scroll(to:origin);scroll.reflectScrolledClipView(scroll.contentView)}
+        if let button=button{window.makeFirstResponder(button)}
+    }
+    @objc private func toggleLibraryExact(){
+        guard hosted,presentationReady,unlocked,selectedActor != nil,!busy,repositorySelection==repositoryID.stringValue else{return}
+        libraryExactPanel.isHidden=libraryExactDisclosure.state != .on
+        refreshHostedTabHeight();window.recalculateKeyViewLoop()
+    }
+    @objc private func backToRepositories(){
+        guard presentationReady,!busy else{return}
+        repositorySelection=nil;repositorySummary.stringValue="";repositoryHistory.stringValue=""
+        repositoryDetail.isHidden=true;repositoryList.isHidden=false;setTechnicalDetails(false)
+        restoreLibraryFocus(repositoryRows,repositoryOrigin,repositoryScroll)
+    }
+    @objc private func backToRooms(){
+        guard presentationReady,!busy else{return}
+        roomSelection=nil;roomID.stringValue="";roomText.stringValue="";roomSummary.stringValue="";removeLibraryRows(roomMessages)
+        roomDetail.isHidden=true;roomList.isHidden=false;setTechnicalDetails(false)
+        restoreLibraryFocus(roomRows,roomOrigin,roomScroll)
+    }
+    @objc private func openLibraryReview(){
+        guard presentationReady,unlocked,selectedActor != nil,!busy,repositorySelection==repositoryID.stringValue else{return}
+        _=selectHostedRoute("review")
+    }
     @objc func repoCreate(){mutate(["command":"repo-create","title":repository.stringValue,"text":descriptionField.stringValue])}
     private func IDs(_ field:NSComboBox,_ rows:[[String:Any]]){
         let prior=field.stringValue;field.removeAllItems()
@@ -1549,8 +1674,22 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     @objc func reposRead(){call(["command":"repositories"]){r in
         self.show(r)
-        guard r["ok"] as? Bool == true,let rows=r["data"] as? [[String:Any]] else{return}
+        guard r["ok"] as? Bool == true,let rows=r["data"] as? [[String:Any]] else{if self.hosted{self.resetRepositoryPresentation()};return}
         self.IDs(self.repositoryID,rows)
+        if self.hosted{
+            self.resetRepositoryPresentation()
+            for row in rows.prefix(128){
+                guard let id=row["id"] as? String,!self.repositoryKeys.contains(id),let name=row["name"] as? String else{continue}
+                let summary=row["description"] as? String ?? ""
+                let drafts=(row["drafts"] as? [[String:Any]])?.count ?? 0,releases=(row["releases"] as? [[String:Any]])?.count ?? 0
+                self.appendLibraryRow(self.repositoryRows,title:name,summary:String(summary.prefix(180))+" · \(drafts) drafts · \(releases) releases",index:self.repositoryKeys.count,action:#selector(self.selectRepositoryRow(_:)))
+                self.repositoryKeys.append(id)
+            }
+            if !self.repositoryKeys.contains(self.repositoryID.stringValue){self.repositoryContextName=nil;self.repositoryID.stringValue="";self.draftID.stringValue="";self.releaseID.stringValue="";self.reviewID.stringValue="";self.approvalDigest.stringValue="";self.reviewDescription.stringValue=""}
+            if self.repositoryKeys.isEmpty{self.appendLibraryLabel(self.repositoryRows,"No repositories yet. Create one to organize your work.")}
+
+            self.setTechnicalDetails(false)
+        }
         self.output.string=rows.isEmpty ? "No repositories yet. Create one to organize your work." : rows.map{
             let name=$0["name"] as? String ?? "Repository";let summary=$0["description"] as? String ?? "";let id=$0["id"] as? String ?? ""
             return name+"\n"+summary+"\nID: "+id
@@ -1565,12 +1704,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     @objc func unseed(){mutate(["command":"unseed","releaseId":releaseID.stringValue])}
     @objc func repoView() {
-        let request: [String:Any] = ["command":"repository","repo":repositoryID.stringValue]
-        call(request) { response in self.renderRepository(response) }
+        let id=repositoryID.stringValue,owner=selectedActor
+        let request: [String:Any] = ["command":"repository","repo":id]
+        call(request) { response in
+            guard self.selectedActor==owner,self.repositoryID.stringValue==id else{return}
+            self.renderRepository(response)
+        }
     }
     private func renderRepository(_ r:[String:Any]) {
         show(r)
-        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{return}
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any] else{if hosted{repositoryContextName=nil;repositoryID.stringValue="";resetRepositoryPresentation();setTechnicalDetails(true)};return}
         let drafts: [[String:Any]] = data["drafts"] as? [[String:Any]] ?? []
         let releases: [[String:Any]] = data["releases"] as? [[String:Any]] ?? []
         IDs(draftID,drafts)
@@ -1593,28 +1736,71 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let draftText = draftRows.isEmpty ? "None" : draftRows.joined(separator:"\n")
         let releaseText = releaseRows.isEmpty ? "None" : releaseRows.joined(separator:"\n\n")
         output.string = [name,summary,"","DRAFTS",draftText,"","RELEASES",releaseText].joined(separator:"\n")
+        if hosted,routeName()=="repositories",let id=data["id"] as? String,id==repositoryID.stringValue,repositoryKeys.contains(id){
+            repositorySelection=id;repositoryContextName=name;repositorySummary.stringValue=name
+            repositoryHistory.stringValue=[summary,"Drafts · "+String(drafts.count),drafts.map{($0["title"] as? String ?? "Draft")}.joined(separator:"\n"),"Releases · "+String(releases.count),releases.map{($0["title"] as? String ?? "Release")+" · "+($0["version"] as? String ?? "")}.joined(separator:"\n")].filter{!$0.isEmpty}.joined(separator:"\n")
+            repositoryList.isHidden=true;repositoryDetail.isHidden=false;setTechnicalDetails(false)
+            refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+            repositoryBack.scrollToVisible(repositoryBack.bounds);window.makeFirstResponder(repositoryBack)
+        }
     }
     @objc func publish(){mutate(["command":"publish","repo":repositoryID.stringValue,"draft":draftID.stringValue,"review":reviewID.stringValue,"approvalDigest":approvalDigest.stringValue,"visibility":"public","share":true])}
     @objc func roomCreate(){mutate(["command":"room-create","title":roomName.stringValue])}
     @objc func roomsRead(){call(["command":"rooms"]){r in
         self.show(r)
-        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["rooms"] as? [[String:Any]] else{return}
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["rooms"] as? [[String:Any]] else{if self.hosted{self.resetRoomPresentation()};return}
         self.IDs(self.roomID,rows)
+        if self.hosted{
+            self.resetRoomPresentation()
+            for row in rows.prefix(64){
+                guard let id=row["id"] as? String,!self.roomKeys.contains(id),let title=row["title"] as? String else{continue}
+                let count=(row["members"] as? [String])?.count ?? 0
+                self.appendLibraryRow(self.roomRows,title:title,summary:"Private room · \(count) local member"+(count==1 ? "":"s"),index:self.roomKeys.count,action:#selector(self.selectRoomRow(_:)))
+                self.roomKeys.append(id)
+            }
+            if self.roomKeys.isEmpty{self.appendLibraryLabel(self.roomRows,"No private rooms yet. Create a room or stay on your personal workspace.")}
+
+            self.setTechnicalDetails(false)
+        }
         self.output.string=rows.isEmpty ? "No private rooms yet. Create a room or stay on your personal workspace." : rows.map{
             let title=$0["title"] as? String ?? "Room",id=$0["id"] as? String ?? ""
             return title+"\nID: "+id
         }.joined(separator:"\n\n")
     }}
-    @objc func roomView(){call(["command":"room","room":roomID.stringValue]){r in
+    @objc func roomView(){
+        let id=roomID.stringValue,owner=selectedActor
+        call(["command":"room","room":id]){r in
+        guard self.selectedActor==owner,self.roomID.stringValue==id else{return}
         self.show(r)
-        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["messages"] as? [[String:Any]] else{return}
+        guard r["ok"] as? Bool == true,let data=r["data"] as? [String:Any],let rows=data["messages"] as? [[String:Any]] else{if self.hosted{self.resetRoomPresentation();self.setTechnicalDetails(true)};return}
         let title=data["title"] as? String ?? "Private room"
         self.output.string=title+"\n\n"+(rows.isEmpty ? "No messages yet." : rows.map{row in
             let author=String((row["author"] as? String ?? "").prefix(12));let text=(row["redacted"] as? Bool)==true ? "[Removed]" : (row["text"] as? String ?? "")
             return author+"\n"+text
         }.joined(separator:"\n\n"))
+        if self.hosted,self.routeName()=="rooms",data["id"] as? String==id,self.roomKeys.contains(id){
+            let opening=self.roomSelection != id
+            self.roomSelection=id;self.roomSummary.stringValue=title
+            self.removeLibraryRows(self.roomMessages)
+            if rows.isEmpty{self.appendLibraryLabel(self.roomMessages,"No messages yet.")}
+            for row in rows.suffix(128){
+                let author=row["author"] as? String ?? ""
+                let text=(row["redacted"] as? Bool)==true ? "[Removed]" : (row["text"] as? String ?? "")
+                let sender=self.label(author==owner ? "You":String(author.prefix(12))),body=self.label(text)
+                sender.font = .systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold);sender.textColor=ParadiseTheme.secondary
+                let message=NSStackView(views:[sender,body]);message.orientation = .vertical;message.alignment = .leading;message.spacing=ParadiseTheme.spaceXS
+                self.roomMessages.addArrangedSubview(message);message.widthAnchor.constraint(equalTo:self.roomMessages.widthAnchor).isActive=true
+                body.widthAnchor.constraint(equalTo:message.widthAnchor).isActive=true
+            }
+
+            self.roomList.isHidden=true;self.roomDetail.isHidden=false;self.setTechnicalDetails(false)
+            self.refreshHostedTabHeight();self.window.contentView?.layoutSubtreeIfNeeded()
+            if opening{self.roomBack.scrollToVisible(self.roomBack.bounds);self.window.makeFirstResponder(self.roomBack)}
+        }
     }}
-    @objc func roomSend(){mutate(["command":"room-message","room":roomID.stringValue,"text":roomText.stringValue])}
+    @objc func roomSend(){
+        guard !hosted || (presentationReady && routeName()=="rooms" && roomSelection==roomID.stringValue) else{return}
+        mutate(["command":"room-message","room":roomID.stringValue,"text":roomText.stringValue])}
     @objc func recognition(){
         guard let owner=selectedActor else{return}
         clearRecognitionState();refreshButtons()
@@ -1977,8 +2163,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     @objc func exportContact(){reviewed(["command":"registration-export"]){r in self.show(r);if r["ok"] as? Bool == true,let d=r["data"] as? [String:Any],let c=d["registration"]{self.savePublicJSON(c,"Paradise-contact.json")}}}
     @objc func importContact(){guard let c=readPublicJSON("Select signed public contact"),confirm("Pin independently obtained key?",reviewerKey.stringValue) else{return};reviewed(["command":"registration-import","registration":c,"expectedActor":reviewerKey.stringValue]){r in self.show(r)}}
-    @objc func stageReviewDraft(){guard confirm("Confirm own artifact rights","Review exact license notice and attribution; only your original rights-authorized literal content.") else{return};reviewed(["command":"repo-draft-local","repo":repositoryID.stringValue,"reviewer":reviewerKey.stringValue,"id":widgetID.stringValue,"version":"1.0.0","title":widgetTitle.stringValue,"text":widgetText.stringValue,"description":descriptionField.stringValue,"license":reviewLicense.stringValue,"licenseText":reviewNotice.stringValue,"attribution":reviewAttribution.stringValue,"visibility":"public","share":true,"licenseReviewed":true]){r in self.show(r);if let d=r["data"] as? [String:Any],let id=d["id"] as? String{self.draftID.stringValue=id}}}
-    @objc func prepareReviewRequest(){reviewed(["command":"review-request-export","repo":repositoryID.stringValue,"draft":draftID.stringValue,"reviewer":reviewerKey.stringValue,"expiresAt":Int(Date().timeIntervalSince1970*1000)+300000]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.outgoingReviewDigest=d["id"] as? String}}}
+    @objc func stageReviewDraft(){guard !hosted || repositoryContextName != nil else{status.stringValue="Choose a repository before preparing your draft.";return};guard confirm("Confirm own artifact rights","Review exact license notice and attribution; only your original rights-authorized literal content.") else{return};reviewed(["command":"repo-draft-local","repo":repositoryID.stringValue,"reviewer":reviewerKey.stringValue,"id":widgetID.stringValue,"version":"1.0.0","title":widgetTitle.stringValue,"text":widgetText.stringValue,"description":hosted ? reviewDescription.stringValue:descriptionField.stringValue,"license":reviewLicense.stringValue,"licenseText":reviewNotice.stringValue,"attribution":reviewAttribution.stringValue,"visibility":"public","share":true,"licenseReviewed":true]){r in self.show(r);if let d=r["data"] as? [String:Any],let id=d["id"] as? String{self.draftID.stringValue=id}}}
+    @objc func prepareReviewRequest(){guard !hosted || repositoryContextName != nil else{status.stringValue="Choose your repository before preparing a review.";return};reviewed(["command":"review-request-export","repo":repositoryID.stringValue,"draft":draftID.stringValue,"reviewer":reviewerKey.stringValue,"expiresAt":Int(Date().timeIntervalSince1970*1000)+300000]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.outgoingReviewDigest=d["id"] as? String}}}
     @objc func createReviewSession(){guard confirm("Create short-lived receive session?",reviewerKey.stringValue) else{return};call(["command":"review-channel-session","peer":reviewerKey.stringValue,"expiresAt":Int(Date().timeIntervalSince1970*1000)+240000,"approved":true]){r in self.show(r);if let d=r["data"] as? [String:Any],let v=d["session"]{self.savePublicJSON(v,"Paradise-receive-session.json")}}}
     @objc func sealReviewPacket(){guard let digest=outgoingReviewDigest,let session=readPublicJSON("Select intended recipient's signed receive session"),confirm("Seal exact private review?",digest+"\nRecipient: "+reviewerKey.stringValue) else{return};call(["command":"review-channel-seal","peer":reviewerKey.stringValue,"session":session,"approvedDigest":digest,"approved":true]){r in self.show(r);if let d=r["data"] as? [String:Any]{self.encryptedReviewDigest=d["digest"] as? String}}}
     @objc func saveReviewPacket(){guard let digest=encryptedReviewDigest else{return};let p=NSSavePanel();p.nameFieldStringValue="Paradise-review.json";guard runHostedModal({p.runModal()}) == .OK,let u=p.url,confirm("Write encrypted packet to selected owner-only folder?",digest) else{return};call(["command":"review-file-write","root":u.deletingLastPathComponent().resolvingSymlinksInPath().path,"filename":u.lastPathComponent,"approvedDigest":digest,"approved":true])}
@@ -2044,8 +2230,26 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         setHostedVisible(true)
         guard wait({self.hostedSearchScope()?.actor==actor}),
               hostedSearchScope()?.revision != first.revision,!selectHostedSearchEntry(entry.id,actor:first.actor,revision:first.revision),window.contentView===outer else{return false}
+        guard selectHostedRoute("repositories"),
+              wait({!self.busy && self.repositoryKeys.count==1}),
+              let repoButton=libraryRowButtons.first(where:{$0.isDescendant(of:repositoryRows)}) else{return false}
+        selectRepositoryRow(repoButton)
+        guard wait({!self.busy && self.repositorySelection != nil}),repositoryList.isHidden,!repositoryDetail.isHidden,
+              repositorySummary.stringValue=="Synthetic repository",libraryExactPanel.isHidden else{return false}
+        libraryExactDisclosure.state = .on;toggleLibraryExact()
+        guard !libraryExactPanel.isHidden else{return false}
+        backToRepositories()
+        guard repositoryDetail.isHidden,!repositoryList.isHidden,window.firstResponder===repoButton else{return false}
+        guard selectHostedRoute("rooms"),wait({!self.busy && self.roomKeys.count==1}),
+              let roomButton=libraryRowButtons.first(where:{$0.isDescendant(of:roomRows)}) else{return false}
+        selectRoomRow(roomButton)
+        guard wait({!self.busy && self.roomSelection != nil}),roomList.isHidden,!roomDetail.isHidden,
+              roomSummary.stringValue=="Synthetic room",roomMessages.arrangedSubviews.count==1 else{return false}
+        backToRooms()
+        guard roomDetail.isHidden,roomMessages.arrangedSubviews.isEmpty,window.firstResponder===roomButton else{return false}
         lock()
-        guard wait({!self.unlocked && !self.busy}),hostedSearchEntries().isEmpty,communityRows.arrangedSubviews.isEmpty else{return false}
+        guard wait({!self.unlocked && !self.busy}),hostedSearchEntries().isEmpty,communityRows.arrangedSubviews.isEmpty,
+              repositoryKeys.isEmpty,roomKeys.isEmpty,libraryRowButtons.isEmpty,roomMessages.arrangedSubviews.isEmpty else{return false}
         closeResources()
         return wait({!self.bridge.isRunning})
     }
@@ -2102,6 +2306,10 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     }
     let smokeText="Synthetic community smoke post."
     guard apply(first,["command":"post","text":smokeText])?["ok"] as? Bool==true else{return false}
+    guard apply(first,["command":"repo-create","title":"Synthetic repository","text":"Synthetic local repository only."])?["ok"] as? Bool==true,
+          let room=apply(first,["command":"room-create","title":"Synthetic room"]),room["ok"] as? Bool==true,
+          let roomData=room["data"] as? [String:Any],let roomID=roomData["id"] as? String,
+          apply(first,["command":"room-message","room":roomID,"text":"Synthetic signed local room message."])?["ok"] as? Bool==true else{return false}
     let fixture=URL(fileURLWithPath:args[2]).appendingPathComponent("community-smoke.txt")
     let fixtureBytes=Data("Synthetic original creation fixture.".utf8)
     guard !FileManager.default.fileExists(atPath:fixture.path),
@@ -2181,7 +2389,7 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
     defer{hosted.closeResources();shell.orderOut(nil)}
     guard shell.title=="Synthetic hosted Community",shell.delegate==nil,
           hosted.smokeHostedCommunity(actor:actor),invalidations>0 else{return false}
-    print("PASS: real local Community feed in the existing shell, route hide/reopen, scoped search, lock, and private host shutdown.")
+    print("PASS: real local Community feed, named repository and private room list/detail, exact controls, focus return, route hide/reopen, scoped search, lock, and private host shutdown.")
     return true
 }
 #if !PARADISE_HOSTED_COMMUNITY
