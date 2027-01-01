@@ -1,0 +1,13 @@
+# Developer literal preview reload — independent roadmap §7 candidate
+
+Exact product [3a15cc30144bec259073e68cd2ba51d6cbcb2f3c](https://github.com/crudeamericana/sanguine/commit/3a15cc30144bec259073e68cd2ba51d6cbcb2f3c) (tree 9cd9efb1b93506c76152ff2d25734e4b681a53a8). 555/555 exact hosted portable checks, zero failures/cancellations/skips, real Unix ACP 38.041216 ms; 6/6 new tests and 5/5 independent protocol. [Exact proof run](https://github.com/crudeamericana/sanguine/actions/runs/53055669040).
+
+A real data-only developer preview rebuild using existing package validator and renderer, separate from the native/executable path. `tools/developer/literal-preview-reload.mjs` accepts explicit exact source digest and current revision, a canonical 16 KiB text-only source, one active request, no grants, no external code or arbitrary commands. It prepares then atomically publishes only validated preview state; errors/cancel/stale preserve last-good; compatible selection persists, incompatible schema/identity resets. `tools/developer/preview.mjs --source <selected-file> --approved-sha256 <digest>` outputs one preview JSON, no file writes; actual regular-file/symlink/size boundaries and CLI tested. [Contract](paradise-developer-reload-contract.md).
+
+Switchblade pinned documentation supports separate development workspace, last-good generation, preparation before commit and state ABI checks. This candidate does not implement native Blood rebuild/restart, resident dylib swap or OS isolation. No production route or package resource added; .23 remains active. Native gate remains held, and executable/predictive/spatial candidate features remain unshipped.
+
+## Critical path
+Actual Apple Silicon macOS 15+ computer must be connected as an authorized execution environment; only Windows RComp and Linux cloud were listed. Latest integrated candidate is exact product 3a15cc30144bec259073e68cd2ba51d6cbcb2f3c, descended from 7B.4 product 84e447d7026a0d358550320655f9113f77eb62d7; its development-only files do not change production package closure. Do not count earlier SHA as native acceptance. Build private DMG on the real Mac with pinned operator prerequisites; verify exact artifact and embedded source provenance, no data/settings overwrite; then run actual Finder/clean standard account test and native UI, performance and offline/persistence acceptance. Clean new recipient hardware is distinct from a clean account on the developer Mac. No hosted Mac run repeated.
+
+
+**Subsequent native checkpoint:** [Actual Apple Silicon private beta](paradise-native-private-beta.md) passed canonical build, retained image and automatic acceptance. Development-only preview remains unshipped; manual release and executable hot reload remain held.

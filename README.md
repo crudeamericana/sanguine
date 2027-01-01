@@ -5,9 +5,13 @@
 
 Ask the AI you already use to make a dashboard, keep tools beside your notes and videos, and change them whenever you want. Start locally; share useful creations when you choose.
 
-**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-unified-step7a2).
+**In development.** Paradise is the product; Sanguine is the underlying code. The default branch is an overview. Start with the [standalone product candidate](https://github.com/crudeamericana/sanguine/tree/paradise-native-acceptance-repair).
 
 ## Canvas · Community · Agent
+
+**Native private Mac beta candidate:** [Actual Apple Silicon build and acceptance report](docs/paradise-native-private-beta.md) — 562/562 exact product portable checks, 5/5 protocol, canonical native build/DMG/package/reinstall and independent automatic acceptance passed. 237,280,791-byte private ad-hoc DMG; not notarized, Gatekeeper assessment not accepted, manual Finder/recipient/gesture/performance still held. Acceptance-only follow-up 563/563.
+
+**Independent developer preview reload:** [Data-only preview rebuild](docs/paradise-developer-preview-reload.md) — 555/555 exact hosted portable checks, zero failures/cancellations/skips, real Unix ACP 38.041216 ms; 6/6 new tests and 5/5 independent protocol; native executable reload held.
 
 **Unified Step 7B.4 candidate:** [Secure executable creativity contract foundation](docs/paradise-unified-step7b4.md) — inert held manifest, deny-by-default synthetic lifecycle and typed-output admission; **549/549 exact hosted portable checks**, zero failures/skips/cancellations, actual Unix ACP and 5/5 protocol. Arbitrary code/WASM execution, actual native isolation and developer reload remain held.
 
@@ -21,9 +25,9 @@ Ask the AI you already use to make a dashboard, keep tools beside your notes and
 
 **Unified Step 7A.2 candidate:** [Native synthetic streaming transport](docs/paradise-unified-step7a2.md) — 483/483 portable checks, actual private stdio fixture proven, compile-gated AppKit source only; native Mac smoke and real provider streaming held.
 
-**Unified Step 7A.1 candidate:** [Authorized streaming contract](docs/paradise-unified-step7a1.md) — 473/473 portable checks, unshipped pure fixture only; real provider and native streaming remain gated. [Step 6C native acceptance harness](docs/paradise-unified-step6c.md) 455/455 portable; actual Apple Silicon/Finder gate remains held. Spatial roadmap remains planned.
+**Unified Step 7A.1 candidate:** [Authorized streaming contract](docs/paradise-unified-step7a1.md) — 473/473 portable checks, unshipped pure fixture only; real provider and native streaming remain gated. [Step 6C native acceptance harness](docs/paradise-unified-step6c.md) 455/455 portable; actual Apple Silicon automated proof passed; manual Finder gate held. Spatial roadmap remains planned.
 
-**Unified Step 6B candidate:** [Self-contained Mac distribution](docs/paradise-unified-step6b.md) — pinned clean operator build, drag-to-Applications image layout, signed payload and relocation verification; actual Mac package/Finder acceptance remains pending. [Step 6A native responsiveness](docs/paradise-unified-step6a.md) passed 441/441 portable checks, native latency and source acceptance held.
+**Unified Step 6B candidate:** [Self-contained Mac distribution](docs/paradise-unified-step6b.md) — pinned clean operator build, drag-to-Applications image layout, signed payload and relocation verification; actual Mac package and automated relocation passed; manual Finder acceptance remains pending. [Step 6A native responsiveness](docs/paradise-unified-step6a.md) passed 441/441 portable checks, native latency and source acceptance held.
 
 **Unified Step 5 candidate:** [Blood modernization and performance](docs/paradise-unified-step5.md) — official Blood 0.0.28 checked isolated candidate; active 0.0.23 package held pending Mac acceptance. Measured pure portable search ranking improvements and optimized redraw/style work, preserving exact results and authority. Native timing, compilation and installer acceptance remain separate gates.
 
