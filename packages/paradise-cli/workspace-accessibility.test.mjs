@@ -8,7 +8,9 @@ test('native Edit uses the active responder with no clipboard or host intercepti
  for(const name of ['cut','copy','paste','selectAll'])assert.match(menu,new RegExp('NSText\\.'+name+'\\(_:\\)'));
  assert.match(menu,/item\.target=nil/);
  assert.doesNotMatch(menu,/NSPasteboard|bridge|request\(/);
- assert.match(search,/NSApp\.sendAction\(#selector\(NSText\.selectAll\(_:\)\),to:nil,from:nil\)/);
+ assert.match(search,/selectAll\.target==nil,selectAll\.action==#selector\(NSText\.selectAll\(_:\)\)/);
+ assert.match(search,/NSApp\.sendAction\(action,to:editor,from:selectAll\)/);
+ assert.match(search,/editor\.selectedRange==NSRange\(location:0,length:6\)/);
 });
 test('board has a semantic AX group and keyboard-only selection with no geometry mutation',()=>{
  const choice=board.slice(board.indexOf('private func chooseAdjacent'),board.indexOf('static func selectionAccessibilitySelfTest'));

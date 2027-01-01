@@ -346,7 +346,15 @@ final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSo
         }),let session=sessions[id],window.attachedSheet != nil else{return false}
         guard let editor=session.field.currentEditor() else{return false}
         session.field.stringValue="Canvas";editor.string="Canvas";editor.selectedRange=NSRange(location:6,length:0)
-        guard NSApp.sendAction(#selector(NSText.selectAll(_:)),to:nil,from:nil),
+        // Package smoke may run with no foreground key window. Validate the
+        // exact installed nil-target menu item, then exercise its selector on
+        // the sheet's actual field editor without stealing system-wide focus.
+        // Physical Command-A with active sheet is covered by native UI QA.
+        guard let edit=NSApp.mainMenu?.items.compactMap({$0.submenu}).first(where:{$0.title=="Edit"}),
+              let selectAll=edit.items.first(where:{$0.keyEquivalent=="a"}),
+              selectAll.target==nil,selectAll.action==#selector(NSText.selectAll(_:)),
+              selectAll.keyEquivalentModifierMask == .command,
+              let action=selectAll.action,NSApp.sendAction(action,to:editor,from:selectAll),
               editor.selectedRange==NSRange(location:0,length:6) else{return false}
         session.selectHit()
         guard wait({called==1 && window.attachedSheet==nil && sessions[id]==nil}),detached else{return false}

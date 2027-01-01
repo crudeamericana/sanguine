@@ -10,3 +10,5 @@ The baseline native app exposed the Canvas drawing surface as an unknown accessi
 - AX tree and real key interaction are not full VoiceOver, Switch Control or reduced-motion human acceptance. No global preferences modified. Clean-recipient Finder first launch, full assistive-tech evaluation, model TTFT, and independent supported-hardware performance remain explicit gates.
 
 - AppKit logged a one-time constraint constant-limit diagnostic in the light fixture without visible clipping of the audited surfaces; isolate the exact originating constraint before claiming it fixed.
+
+- The offline package smoke verifies the real Edit item selector, nil target, Command modifier and the actual sheet field editor selection without needing a foreground key window. Actual key dispatch was independently exercised in the visible fixture. The initial nil-target dispatch failed only because the package smoke sheet was not the key window; targeted repaired native launcher smoke passed with the prior signed resource closure.
