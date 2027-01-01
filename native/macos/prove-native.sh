@@ -33,7 +33,9 @@ node "$ROOT/native/macos/prepare-projection.mjs" "$TMP/app-store" "$TMP/package"
 cd "$TMP/canvas"
 "${OFFLINE[@]}" "$BLOOD_BIN" check
 "${OFFLINE[@]}" "$BLOOD_BIN" lint
-"${OFFLINE[@]}" "$BLOOD_BIN" test --engine vm
+# Canvas MemFs host-effect cases require native execution under Blood .23.
+# Run the entire suite in the native engine; VM refusals are not a pass.
+"${OFFLINE[@]}" "$BLOOD_BIN" test --engine native
 "${OFFLINE[@]}" "$BLOOD_BIN" build -o "$TMP/Sanguine"
 "${OFFLINE[@]}" "$BLOOD_BIN" build sanguine_desktop.smoke.main -o "$TMP/native-smoke"
 file "$TMP/Sanguine" "$TMP/native-smoke"

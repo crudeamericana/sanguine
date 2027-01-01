@@ -29,3 +29,10 @@ test('visual refactor preserves pinned compiler and isolated resource build',()=
  assert.match(read(entry('prove-beta.sh')),/"version":"0\.0\.23"/u);
  assert.doesNotMatch(read(entry('prove-beta.sh')),/switchblade|bwasm|blood-0\.0\.26|npm install/u);
 });
+
+test('native proof executes all Canvas host-effect tests natively without weakening widget VM proof',()=>{
+ const proof=read(entry('prove-native.sh'));
+ assert.match(proof,/cd "\$TMP\/widget"\n"\$\{OFFLINE\[@\]\}" "\$BLOOD_BIN" test --engine vm/u);
+ assert.match(proof,/cd "\$TMP\/canvas"[\s\S]*?"\$\{OFFLINE\[@\]\}" "\$BLOOD_BIN" test --engine native\n"\$\{OFFLINE\[@\]\}" "\$BLOOD_BIN" build/u);
+ assert.doesNotMatch(proof,/test --engine native[^\n]*(?:\|\||--filter|--skip)/u);
+});
