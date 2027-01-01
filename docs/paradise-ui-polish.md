@@ -25,8 +25,8 @@ candidate, not a new feature release or an activation of unshipped 7A/7B work.
    connection disclosure; the Agent segment uses Sanguine. Retain system
    keyboard focus indicators and accessible native controls. Do not change
    global system appearance.
-4. **Agent setup presentation.** Associate setup diagnostics with the
-   connection panel that requested them; clear stale display when changing
+4. **Agent setup presentation.** Associate setup diagnostics with their
+   intrinsic connection panel (including background plan status); clear stale display when changing
    panels. Prevent mode switches during a busy owned request. The internal
    reply, chosen provider, grants and approved transcript are not changed
    by this display reset. No external request, model download, BYOK or

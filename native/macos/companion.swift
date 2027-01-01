@@ -786,6 +786,21 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         lastHeartbeat=beat;heartbeatState=beat.state
         if beat.state=="idle" && !beat.connected{heartbeatState="unknown"}
     }
+    // Request ownership is intrinsic to the setup section, rather than the
+    // segment that happens to be selected when an existing plan timer fires.
+    private static func setupConnectionMode(_ kind:String,selected:Int)->Int?{
+        switch kind{
+        case "hardware","list","model-review","model-pull-start","model-pull-status","model-pull-cancel":return 0
+        case "plan-status","plan-models":return 1
+        case "provider-options":return 2
+        case "provider-agent-options":return selected // shared advanced section
+        default:return nil
+        }
+    }
+    private func presentResponse(_ text:String,setupMode:Int?){
+        guard setupMode==nil || setupMode==connectionMode.selectedSegment else{return}
+        responseConnectionMode=setupMode;response.stringValue=text
+    }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
         guard !busy && !closed else{return}
 #if PARADISE_AGENT_STREAM_FIXTURE
@@ -794,8 +809,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         discardDraftPreparation()
         invalidateConversationSearch()
         let kind=m["kind"] as? String ?? ""
-        let setupKinds:Set<String>=["hardware","list","model-review","model-pull-start","model-pull-status","model-pull-cancel","provider-options","provider-agent-options","plan-status","plan-models"]
-        let setupMode=setupKinds.contains(kind) ? connectionMode.selectedSegment:nil
+        let setupMode=Self.setupConnectionMode(kind,selected:connectionMode.selectedSegment)
         let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
         if dispatched && kind=="prompt"{routeHeartbeat.acceptedSendLatency.begin()}
         if ["select","compatible","acp","cloud","plan-start","plan-select","plan-model-select","plan-signout","disconnect"].contains(kind){
@@ -824,9 +838,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
                 self.heartbeatTransient=nil
                 guard let r=r else{self.agentTransportLost();return}
                 self.last=r
-                if setupMode==nil || setupMode==self.connectionMode.selectedSegment{
-                    self.responseConnectionMode=setupMode;self.response.stringValue=r.text
-                }
+                self.presentResponse(r.text,setupMode:setupMode)
                 if displayTurn{
                     let displayed=self.displayTranscript.finish(r.text,ok:r.ok)
                     self.renderDisplayTranscript();self.response.isHidden=displayed
@@ -975,6 +987,21 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
               !busy,!connected,!closed,last==nil,!pet.isVisible,displayTranscript.text.isEmpty,
               LocalAgentDisplayTranscript.selfTest(),ParadiseDraftReadiness.selfTest(),ParadiseLatencyProbe.selfTest() else{return false}
         let shell=window.contentView
+        // Test the real presenter with synthetic text, never a plan login,
+        // poll request, keychain lookup or external/provider call.
+        let neutral=response.stringValue
+        guard Self.setupConnectionMode("plan-status",selected:0)==1,
+              Self.setupConnectionMode("hardware",selected:1)==0,
+              Self.setupConnectionMode("provider-options",selected:0)==2 else{return false}
+        presentResponse("Synthetic local diagnostics",setupMode:0)
+        presentResponse("Synthetic background plan status",setupMode:Self.setupConnectionMode("plan-status",selected:0))
+        guard response.stringValue=="Synthetic local diagnostics" else{return false}
+        connectionMode.selectedSegment=1;selectConnectionMode()
+        guard response.stringValue==neutral else{return false}
+        presentResponse("Synthetic plan diagnostics",setupMode:1)
+        guard response.stringValue=="Synthetic plan diagnostics" else{return false}
+        connectionMode.selectedSegment=0;selectConnectionMode()
+        guard response.stringValue==neutral,last==nil,!connected else{return false}
         setHostedVisible(true)
         cloudKey.stringValue="synthetic-unsent";grant.state = .on
         setHostedVisible(false)

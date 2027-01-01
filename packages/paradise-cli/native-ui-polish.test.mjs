@@ -29,7 +29,15 @@ test('Agent panel switch resets only scoped display, not authority, with busy ga
  assert.match(a,/responseConnectionMode[^]*?mode != connectionMode\.selectedSegment[^]*?response\.stringValue=connected/);
  assert.doesNotMatch(a,/connected=|bridge\.call|clearDisplayTranscript\(|grant\s*=/);
  assert.match(agent,/connectionMode\.isEnabled = !busy && !closed/);
- assert.match(agent,/self\.last=r\s*if setupMode==nil \|\| setupMode==self\.connectionMode\.selectedSegment\{\s*self\.responseConnectionMode=setupMode;self\.response\.stringValue=r\.text/);
+ assert.match(agent,/self\.last=r\s*self\.presentResponse\(r\.text,setupMode:setupMode\)/);
+});
+test('background ChatGPT status owns its intrinsic panel, not current selection',()=>{
+ assert.match(agent,/case "plan-status","plan-models":return 1/);
+ assert.match(agent,/case "hardware","list","model-review","model-pull-start","model-pull-status","model-pull-cancel":return 0/);
+ assert.match(agent,/case "provider-options":return 2/);
+ assert.match(agent,/let setupMode=Self\.setupConnectionMode\(kind,selected:connectionMode\.selectedSegment\)/);
+ assert.match(agent,/private func presentResponse[^]*?guard setupMode==nil \|\| setupMode==connectionMode\.selectedSegment else\{return\}\s*responseConnectionMode=setupMode;response\.stringValue=text/);
+ assert.match(agent,/presentResponse\("Synthetic background plan status",setupMode:Self\.setupConnectionMode\("plan-status",selected:0\)\)\s*guard response\.stringValue=="Synthetic local diagnostics" else\{return false\}/);
 });
 test('disposable interactive fixture refuses normal startup and is excluded from release compile',()=>{
  assert.match(shell,/#if PARADISE_UI_POLISH_FIXTURE[^]*?guard fixture else\{exit\(2\)\}\s*#else\s*let fixture=false/);
