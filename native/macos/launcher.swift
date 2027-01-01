@@ -987,70 +987,81 @@ struct LauncherEntry {
         defer{l.shutdown()}
         l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
         if smoke{
+            // Explicit smoke failures must reap only this launcher's owned children.
+            func failSmoke(_ code:Int32)->Never{l.shutdown();exit(code)}
             func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
-            guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{exit(4)}
-            guard l.startCanvas.title=="Open Canvas",l.startTemplate.title=="Choose a template",l.startAgent.title=="Connect your AI",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{exit(8)}
+            guard l.children.isEmpty,l.window.isVisible,l.window.title=="Paradise",l.wordmark.stringValue=="PARADISE",l.tagline.stringValue=="written in blood." else{failSmoke(4)}
+            guard l.startCanvas.title=="Open Canvas",l.startTemplate.title=="Choose a template",l.startAgent.title=="Connect your AI",l.workspace.title=="Canvas",l.localAgent.title=="AI chat & connections",l.socialLocal.title=="Feed & people",l.repos.title=="Repositories",l.browser.title=="Browser",l.terminal.title=="Sanguine Terminal",l.media.title=="Media",l.rooms.title=="Rooms" else{failSmoke(8)}
             guard l.area == .workspace,l.workspaceNav.state == .on,!l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
-                  l.pageHost.arrangedSubviews.first===l.pages[.workspace],l.pageWidths.count==1 else{exit(39)}
+                  l.pageHost.arrangedSubviews.first===l.pages[.workspace],l.pageWidths.count==1 else{failSmoke(39)}
             let shell=l.window.contentView
             guard l.workspaceNav.keyEquivalent=="1",l.communityNav.keyEquivalent=="2",l.agentNav.keyEquivalent=="3",
-                  [l.workspaceNav,l.communityNav,l.agentNav].allSatisfy({$0.keyEquivalentModifierMask == .command}) else{exit(50)}
+                  [l.workspaceNav,l.communityNav,l.agentNav].allSatisfy({$0.keyEquivalentModifierMask == .command}) else{failSmoke(50)}
             l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===l.pages[.agent],l.window.contentView===shell else{exit(40)}
+                  l.pageHost.arrangedSubviews.first===l.pages[.agent],l.window.contentView===shell else{failSmoke(40)}
             l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{exit(41)}
-            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{exit(42)}
+                  l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{failSmoke(41)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{failSmoke(42)}
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
             guard ParadiseSearchPanel.selfTest(),l.searchButton.keyEquivalent=="k",
-                  l.searchButton.keyEquivalentModifierMask == .command else{exit(57)}
+                  l.searchButton.keyEquivalentModifierMask == .command else{failSmoke(57)}
             l.searchButton.performClick(nil)
-            guard l.window.attachedSheet != nil else{exit(57)}
+            guard l.window.attachedSheet != nil else{failSmoke(57)}
             ParadiseSearchPanel.invalidate(in:l.window)
-            guard wait({l.window.attachedSheet==nil}),ParadiseSearchPanel.sheetSelfTest(in:l.window),l.children.isEmpty,l.area == .workspace else{exit(57)}
+            guard wait({l.window.attachedSheet==nil}),ParadiseSearchPanel.sheetSelfTest(in:l.window),l.children.isEmpty,l.area == .workspace else{failSmoke(57)}
 #endif
             let originalPage=l.pageHost.arrangedSubviews.first
-            l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{exit(51)}
+            l.toggleDeveloper();guard !l.developerOpen,l.pageHost.arrangedSubviews.count==1 else{failSmoke(51)}
             l.settingsDisclosure.performClick(nil);guard l.settingsOpen,l.pageHost.arrangedSubviews.count==2,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==2 else{exit(43)}
+                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==2 else{failSmoke(43)}
             l.developerDisclosure.performClick(nil);guard l.settingsOpen,l.developerOpen,l.pageHost.arrangedSubviews.count==3,
-                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==3,l.children.isEmpty else{exit(45)}
+                  l.pageHost.arrangedSubviews.first===originalPage,l.pageWidths.count==3,l.children.isEmpty else{failSmoke(45)}
             l.communityNav.performClick(nil);guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
-                  l.pageWidths.count==1,l.area == .community,l.children.isEmpty else{exit(52)}
+                  l.pageWidths.count==1,l.area == .community,l.children.isEmpty else{failSmoke(52)}
             l.workspaceNav.performClick(nil)
             let projection=root.appendingPathComponent("workspace/approved-widget.txt")
             if l.sample.isEnabled{
                 l.settingsDisclosure.performClick(nil);l.developerDisclosure.performClick(nil)
-                guard l.settingsOpen,l.developerOpen,l.children.isEmpty else{exit(45)}
-                l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{exit(5)}
+                guard l.settingsOpen,l.developerOpen,l.children.isEmpty else{failSmoke(45)}
+                l.sample.performClick(nil);guard wait({l.lastOK && !l.busy}) else{failSmoke(5)}
                 l.settingsDisclosure.performClick(nil);guard !l.settingsOpen,!l.developerOpen,
-                      l.pageHost.arrangedSubviews.count==1,l.pageWidths.count==1 else{exit(46)}
+                      l.pageHost.arrangedSubviews.count==1,l.pageWidths.count==1 else{failSmoke(46)}
             }
             guard !l.settingsOpen,!l.developerOpen,l.pageHost.arrangedSubviews.count==1,
-                  l.pageWidths.count==1,l.area == .workspace,l.window.contentView===shell else{exit(44)}
-            guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{exit(6)}
+                  l.pageWidths.count==1,l.area == .workspace,l.window.contentView===shell else{failSmoke(44)}
+            guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{failSmoke(6)}
             l.startCanvas.performClick(nil)
 #if PARADISE_INLINE_CANVAS
-            guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{exit(53)}
-            l.communityNav.performClick(nil);guard l.area == .community,l.window.contentView===shell else{exit(54)}
-            l.workspaceNav.performClick(nil);guard wait({l.hasInlineBoard}),l.window.contentView===shell else{exit(55)}
+            guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(53)}
+            l.communityNav.performClick(nil);guard l.area == .community,l.window.contentView===shell else{failSmoke(54)}
+            l.workspaceNav.performClick(nil);guard wait({l.hasInlineBoard}),l.window.contentView===shell else{failSmoke(55)}
             l.openBloodWorkspace()
+            guard wait({l.hasInlineBoard}) else{failSmoke(55)}
 #endif
 #if PARADISE_HOSTED_COMMUNITY
             l.openSocialLocal()
-            guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.hostedCommunitySelfTest() else{exit(58)}
-            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{exit(59)}
-            l.communityNav.performClick(nil);guard wait({l.hasInlineCommunity}),l.window.contentView===shell else{exit(60)}
+            guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.hostedCommunitySelfTest() else{failSmoke(58)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{failSmoke(59)}
+#if PARADISE_INLINE_CANVAS
+            // Returning to Canvas starts the safe local search revalidation.
+            // Wait for the real idle snapshot before attempting another route.
+            guard wait({l.hasInlineBoard}) else{failSmoke(59)}
+#endif
+            l.communityNav.performClick(nil);guard wait({l.hasInlineCommunity}),l.window.contentView===shell else{failSmoke(60)}
 #endif
 #if PARADISE_HOSTED_AGENT
             l.openLocalAgent()
-            guard wait({l.hasInlineAgent}),l.agentSessionIdle,l.window.contentView===shell,l.children["local agent"]==nil,l.hostedAgentSelfTest() else{exit(61)}
-            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{exit(62)}
-            l.agentNav.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{exit(63)}
+            guard wait({l.hasInlineAgent}),l.agentSessionIdle,l.window.contentView===shell,l.children["local agent"]==nil,l.hostedAgentSelfTest() else{failSmoke(61)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{failSmoke(62)}
+#if PARADISE_INLINE_CANVAS
+            guard wait({l.hasInlineBoard}) else{failSmoke(62)}
 #endif
-            guard wait({l.children["workspace"]?.isRunning == true}) else{exit(7)}
-            guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{exit(36)}
-            l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{exit(37)}
-            guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{exit(38)}
+            l.agentNav.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(63)}
+#endif
+            guard wait({l.children["workspace"]?.isRunning == true}) else{failSmoke(7)}
+            guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{failSmoke(36)}
+            l.terminal.performClick(nil);guard wait({l.children["Sanguine Terminal"]?.isRunning == true}) else{failSmoke(37)}
+            guard let ownerPath=canonicalPath(root.path),let resourcePath=canonicalPath(resources.path) else{failSmoke(38)}
             let terminalPath=ownerPath+"/terminal",cliPath=resourcePath+"/bin/paradise"
             let terminalRoot=URL(fileURLWithPath:terminalPath,isDirectory:true)
             guard let terminalProcess=l.children["Sanguine Terminal"],terminalProcess.arguments==[terminalPath,cliPath],
@@ -1058,23 +1069,23 @@ struct LauncherEntry {
                   terminalProcess.environment?["HOME"]==terminalPath,
                   terminalProcess.environment?["PARADISE_HOME"]==ownerPath,
                   Set(terminalProcess.environment?.keys.map{$0} ?? [])==Set(["PATH","HOME","BLOOD_OFFLINE","BLOOD_TOOLCHAIN_AUTO","PYTHONNOUSERSITE","PARADISE_HOME"]),
-                  l.children["local node settings"]==nil else{exit(38)}
+                  l.children["local node settings"]==nil else{failSmoke(38)}
             // Verify the same packaged terminal actually creates its stopped native window,
             // not merely that Process.isRunning was true before startup guards executed.
-            guard let terminalExecutable=terminalProcess.executableURL else{exit(47)}
+            guard let terminalExecutable=terminalProcess.executableURL else{failSmoke(47)}
             let probe=l.process(terminalExecutable,["--window-smoke",terminalPath,cliPath],cwd:terminalRoot)
             probe.standardError=FileHandle.standardError;probe.standardOutput=FileHandle.standardOutput
-            do{try probe.run();probe.waitUntilExit()}catch{exit(47)}
-            guard probe.terminationStatus==0,terminalProcess.isRunning else{exit(48)}
-            l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{exit(49)}
+            do{try probe.run();probe.waitUntilExit()}catch{failSmoke(47)}
+            guard probe.terminationStatus==0,terminalProcess.isRunning else{failSmoke(48)}
+            l.shutdown();guard l.children.values.allSatisfy({!$0.isRunning}) else{failSmoke(49)}
 #if PARADISE_INLINE_CANVAS
-            guard l.inlineHostStopped else{exit(56)}
+            guard l.inlineHostStopped else{failSmoke(56)}
 #endif
 #if PARADISE_HOSTED_COMMUNITY
-            guard l.communityHostStopped else{exit(64)}
+            guard l.communityHostStopped else{failSmoke(64)}
 #endif
 #if PARADISE_HOSTED_AGENT
-            guard l.agentHostStopped else{exit(65)}
+            guard l.agentHostStopped else{failSmoke(65)}
 #endif
             print("PASS: installed Paradise launcher opened actual Blood canvas and explicit fixed terminal route, reaped children, no implicit terminal or local-node start.")
 #if PARADISE_INLINE_CANVAS

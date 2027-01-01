@@ -88,9 +88,17 @@ test('package smoke requires each actual hosted local surface and shutdown of ea
   assert.match(shell,/var hasInlineCommunity:Bool\{inlineCommunity\?\.contentSurface\.window===window && inlineCommunity\?\.hasHostedSurface==true\}/);
   assert.match(shell,/l\.hasInlineCommunity\}\),l\.window\.contentView===shell,l\.children\["local social workspace"\]==nil,l\.hostedCommunitySelfTest\(\)/);
   assert.match(shell,/l\.hasInlineAgent\}\),l\.agentSessionIdle,l\.window\.contentView===shell,l\.children\["local agent"\]==nil,l\.hostedAgentSelfTest\(\)/);
-  assert.match(shell,/l\.communityHostStopped else\{exit\(64\)\}/);
-  assert.match(shell,/l\.agentHostStopped else\{exit\(65\)\}/);
+  assert.match(shell,/l\.communityHostStopped else\{failSmoke\(64\)\}/);
+  assert.match(shell,/l\.agentHostStopped else\{failSmoke\(65\)\}/);
   assert.match(shell,/if let panel=inlineCommunity\{\s+panel\.closeResources\(\)[\s\S]*?while panel\.bridge\.isRunning && Date\(\)<deadline[\s\S]*?running\.append\(panel\.bridge\.child\)/);
   assert.match(shell,/if let panel=inlineAgent\{\s+panel\.closeResources\(\)\s+running\.append\(panel\.bridge\.child\)/);
   assert.match(shell,/for p in running where p\.isRunning\{p\.terminate\(\)\}/);
+});
+
+test('installed launcher smoke observes actual Canvas idle before returning to Community or Agent and reaps failures',()=>{
+ const smoke=readFileSync(new URL('../../native/macos/launcher.swift',import.meta.url),'utf8');
+ assert.match(smoke,/func failSmoke\(_ code:Int32\)->Never\{l\.shutdown\(\);exit\(code\)\}/);
+ assert.match(smoke,/guard wait\(\{l\.hasInlineBoard\}\) else\{failSmoke\(59\)\}\n#endif\n\s*l\.communityNav\.performClick/);
+ assert.match(smoke,/guard wait\(\{l\.hasInlineBoard\}\) else\{failSmoke\(62\)\}\n#endif\n\s*l\.agentNav\.performClick/);
+ assert.match(smoke,/guard wait\(\{l\.hasInlineCommunity\}\),l\.window\.contentView===shell else\{failSmoke\(60\)\}/);
 });

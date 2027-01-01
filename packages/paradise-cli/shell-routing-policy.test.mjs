@@ -82,7 +82,7 @@ test('packaged Step 2 mounts only the same-process AppKit Canvas presentation in
  assert.match(hosted,/pages\[\.workspace\]=surface;showArea\(\.workspace\)/);
  assert.match(launcher,/func openBloodWorkspace\(\)\{child\("workspace",bin\("blood-canvas"\)/);
  assert.match(launcher,/l\.hasInlineBoard\}\),l\.window\.contentView===shell,l\.children\["workspace tools"\]==nil/);
- assert.match(launcher,/l\.inlineHostStopped else\{exit\(56\)\}/);
+ assert.match(launcher,/l\.inlineHostStopped else\{failSmoke\(56\)\}/);
  assert.match(tools,/func closeResources\(\)[^]*?bridge\.close\(\)/);
  assert.match(tools,/func windowWillClose\(_ n:Notification\)\{closeResources\(\);if !hosted\{NSApp\.terminate\(nil\)\}\}/);
 });
