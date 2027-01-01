@@ -203,7 +203,14 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #endif
     }
     init(root:URL,resources:URL)throws{
-        self.root=root;self.resources=resources
+        // Bundle.main may expose the /var system alias after relocation.
+        // Node resolves module identity to its real path but keeps argv as
+        // supplied; trusted CLI entry guards require those identities match.
+        // Canonicalize the installed Resources directory once, not user paths.
+        var info=stat()
+        guard let exactResources=canonicalPath(resources.path),lstat(exactResources,&info)==0,
+              (info.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR) else{throw NSError(domain:"Paradise",code:1)}
+        self.root=root;self.resources=URL(fileURLWithPath:exactResources,isDirectory:true)
         super.init()
         try privateDir(root)
         try privateDir(root.appendingPathComponent("workspace"))

@@ -102,3 +102,12 @@ test('installed launcher smoke observes actual Canvas idle before returning to C
  assert.match(smoke,/guard wait\(\{l\.hasInlineBoard\}\) else\{failSmoke\(62\)\}\n#endif\n\s*l\.agentNav\.performClick/);
  assert.match(smoke,/guard wait\(\{l\.hasInlineCommunity\}\),l\.window\.contentView===shell else\{failSmoke\(60\)\}/);
 });
+
+test('trusted installed bundle resource root is canonicalized before child CLI paths, not user roots',()=>{
+ const init=section(shell,'init(root:URL,resources:URL)throws{','window.title="Paradise"');
+ assert.match(init,/canonicalPath\(resources\.path\),lstat\(exactResources,&info\)==0/);
+ assert.match(init,/self\.root=root;self\.resources=URL\(fileURLWithPath:exactResources,isDirectory:true\)/);
+ assert.match(init,/try privateDir\(root\)/);
+ const bridge=readFileSync(new URL('../social-network/native-local-bridge.mjs',import.meta.url),'utf8');
+ assert.match(bridge,/import\.meta\.url===pathToFileURL\(process\.argv\[1\]\)\.href/);
+});
