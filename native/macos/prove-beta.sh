@@ -202,8 +202,10 @@ test "$(cat layout.txt)" = "sanguine-layout-v1:11"
 cd "$R";"${OFFLINE[@]}" "$R/bin/node" tools/blood/verify-manual.mjs
 "${OFFLINE[@]}" "$R/bin/blood" guide >/dev/null
 "${OFFLINE[@]}" "$R/bin/companion" --demo-smoke "$R/bin/node" "$R/packages/agent-host/demo-bridge.mjs"
-mkdir -m 700 "$STATE/recall"
-"${OFFLINE[@]}" "$R/bin/companion" --recall-smoke "$R/bin/node" "$R/packages/recall/native-bridge.mjs" "$STATE/recall"
+# Shell Recall must remain locked with no vault bytes; standalone smoke owns a separate synthetic fixture.
+test ! -e "$STATE/recall/recall.v1.enc"
+RECALL_SMOKE="$TMP/recall-smoke";mkdir -m 700 "$RECALL_SMOKE";RECALL_SMOKE="$(cd "$RECALL_SMOKE" && pwd -P)"
+"${OFFLINE[@]}" "$R/bin/companion" --recall-smoke "$R/bin/node" "$R/packages/recall/native-bridge.mjs" "$RECALL_SMOKE"
 mkdir -m 700 "$STATE/node"
 PORTS="$("$R/bin/node" "$R/native/macos/bootstrap-local.mjs" "$STATE/node")"
 WS="$( "$R/bin/node" -e 'console.log(JSON.parse(process.argv[1]).ws)' "$PORTS")"

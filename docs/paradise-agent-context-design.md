@@ -65,7 +65,7 @@ Companion color change affected only the appearance; opening and hiding
 the deliberate desktop window restored focus. No real user data, network,
 model login/inference or paid action.
 
-Mac portable regression: 588/588 (actual private Unix ACP), protocol 5/5.
+Mac portable regression: 589/589 (actual private Unix ACP), protocol 5/5.
 Native package smoke adds hosted Recall locked mount, route exit/EOF/reopen,
 separate real synthetic encrypted vault reopen/close and inline cosmetic
 presentation assertions; old tests retained with explicit new source
@@ -79,3 +79,14 @@ accessibility setting combinations, rapid window resize and high-density
 data. Clean-recipient Finder/Gatekeeper and representative actual model
 TTFT remain separate release gates. Do not claim every possible formatting
 issue is resolved or enable unapproved inference.
+
+Native packaging remediation: initial new Recall shell smoke stopped at
+exit 68; no installer was retained. Two targeted exact-source launcher
+reproductions passed in private relocated copies, including the long install
+path. The updated smoke explicitly waits for actual Community revalidation
+and separates exact Recall EOF and restored Agent assertions with distinct
+failure codes. This preserves the real route gate rather than bypassing it.
+Standalone destructive synthetic Recall proof now has its own owner-only
+fixture; the shell asserts it never created vault bytes merely by opening
+the locked view. Both repaired native relocated launcher and actual
+standalone/hosted Recall proof passed before rebuilding.

@@ -222,6 +222,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private let communityBack=NSButton(title:"Community home",target:nil,action:nil)
     var hasInlineCommunity:Bool{inlineCommunity?.contentSurface.window===window && inlineCommunity?.hasHostedSurface==true}
     var communityHostStopped:Bool{inlineCommunity?.bridge.isRunning != true}
+    var communityRouteReady:Bool{inlineCommunity?.hasHostedSurface==true && inlineCommunity?.canLeaveHostedRoute==true}
     func hostedCommunitySelfTest()->Bool{inlineCommunity?.hostedPresentationSelfTest()==true}
 #endif
 #if PARADISE_HOSTED_AGENT
@@ -1352,13 +1353,22 @@ struct LauncherEntry {
             l.openRecall()
             guard l.hasInlineRecall,l.window.contentView===shell,l.children["private recall"]==nil else{failSmoke(67)}
             l.returnFromRecall()
-            guard wait({l.recallHostStopped}),l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(68)}
+            guard wait({l.recallHostStopped}) else{failSmoke(68)}
+            guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(70)}
             l.openRecall()
             guard l.hasInlineRecall else{failSmoke(67)}
             l.communityNav.performClick(nil)
             guard wait({l.recallHostStopped}),l.area == .community,l.window.contentView===shell else{failSmoke(69)}
+#if PARADISE_HOSTED_COMMUNITY
+            // Community revalidates the selected private identity on return.
+            // Wait for the same readiness gate that prevents a real user from
+            // leaving during an in-flight local operation; no artificial sleep.
+            guard wait({l.communityRouteReady}) else{failSmoke(71)}
+#endif
             l.agentNav.performClick(nil)
-            guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(68)}
+            guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(72)}
+            guard !FileManager.default.fileExists(atPath:root.appendingPathComponent("recall/recall.v1.enc").path) else{failSmoke(73)}
+            print("PASS: hosted Recall stays locked, returns to Agent, closes exact child on route exit and never creates an encrypted vault before explicit entry.")
 #endif
             guard wait({l.children["workspace"]?.isRunning == true}) else{failSmoke(7)}
             guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{failSmoke(36)}

@@ -53,3 +53,13 @@ test('shared layout corrects focus halo, caption alignment, gutters and keeps se
  assert.match(canvas,/presentationItems\.reversed\(\)\.first/);
  assert.match(agent,/localModelRow\?\.isHidden=models\.numberOfItems==0/);
 });
+test('installed smoke waits for real Community revalidation, exact Recall EOF and fresh standalone fixture',()=>{
+ assert.match(shell,/guard wait\(\{l\.recallHostStopped\}\) else\{failSmoke\(68\)\}/);
+ assert.match(shell,/guard wait\(\{l\.communityRouteReady\}\) else\{failSmoke\(71\)\}/);
+ assert.match(shell,/inlineCommunity\?\.hasHostedSurface==true && inlineCommunity\?\.canLeaveHostedRoute==true/);
+ assert.match(shell,/guard !FileManager\.default\.fileExists\(atPath:root\.appendingPathComponent\("recall\/recall\.v1\.enc"\)\.path\)/);
+ const proof=read('prove-beta.sh');
+ assert.match(proof,/test ! -e "\$STATE\/recall\/recall\.v1\.enc"/);
+ assert.match(proof,/RECALL_SMOKE="\$TMP\/recall-smoke";mkdir -m 700 "\$RECALL_SMOKE"/);
+ assert.match(proof,/--recall-smoke[^\n]*"\$RECALL_SMOKE"/);
+});
