@@ -27,7 +27,7 @@ test('new Community document begins at top while feed scroll restoration is reta
 });
 test('only approved single placement selects the unique added object and reveals the board',()=>{
  assert.match(canvas,/let priorIDs=Set\(self\.visibleBoard\.keys\)\s*self\.reviewedBoardRequest/);
- assert.match(canvas,/if placed,self\.hosted,self\.contentSurface\.window===self\.window\{\s*self\.createWorkflow\?\.setExpanded\(false\)\s*let added=Set\(self\.visibleBoard\.keys\)\.subtracting\(priorIDs\)/);
+ assert.match(canvas,/if placed,self\.hosted,self\.contentSurface\.window===self\.window\{\s*self\.createWorkflow\?\.setExpanded\(false\)\s*self\.savedToolForArrange=nil\s*let added=Set\(self\.visibleBoard\.keys\)\.subtracting\(priorIDs\)/);
  assert.match(canvas,/if added\.count==1,let newID=added\.first,[^]*?self\.boardItems\.selectItem\(at:index\);self\.selectSpatialBoard\(\)/);
  assert.match(canvas,/self\.spatialBoard\.scrollToVisible\(self\.spatialBoard\.bounds\)\s*_=self\.window\.makeFirstResponder\(self\.spatialBoard\)/);
 });

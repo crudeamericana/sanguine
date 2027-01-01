@@ -385,7 +385,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private weak var selectedCardButton:NSButton?
     private var feedScrollOrigin:NSPoint?
     private let communityCreationSection=NSStackView()
-    private let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
+    private let communityLayoutPreviewCard=NSStackView()
+    let communityLayoutPreview=NSTextField(wrappingLabelWithString:"")
     private let creationWidgetPicker=NSPopUpButton()
     private let creationBoardSketch=CommunityBoardSketch(frame:.zero)
     private let creationWidgetDetail=NSTextField(wrappingLabelWithString:"")
@@ -453,7 +454,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let moreWork=button("More work",#selector(nextCommunityPortfolioPage));communityPortfolioMore=moreWork
         let detailButton=button("Creation details",#selector(viewCommunityCreation))
         let previewButton=button("Preview",#selector(previewCommunityCreation))
-        let useButton=button("Use…",#selector(useCommunityCreation))
+        let useButton=button("Use locally…",#selector(useCommunityCreation))
         let remixButton=button("Remix in Canvas…",#selector(remixCommunityCreation))
         let downloadButton=button("Download…",#selector(downloadCommunityCreation))
         let seedButton=button("Keep local copy…",#selector(seedCommunityCreation))
@@ -463,10 +464,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let revealButton=button("Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
         configureRaster(communityRasterView,width:240,height:180,label:"Selected creation image preview")
         communityLayoutPreview.font = .systemFont(ofSize:ParadiseTheme.bodySize,weight:.medium)
-        communityLayoutPreview.maximumNumberOfLines=10;communityLayoutPreview.isHidden=true
+        communityLayoutPreview.maximumNumberOfLines=0;communityLayoutPreview.isHidden=true
         communityLayoutPreview.setAccessibilityLabel("Literal layout preview")
-        communityLayoutPreview.wantsLayer=true
-        communityLayoutPreview.layer?.cornerRadius=ParadiseTheme.radius
+        communityLayoutPreview.wantsLayer=false
+        communityLayoutPreviewCard.orientation = .vertical;communityLayoutPreviewCard.alignment = .leading
+        communityLayoutPreviewCard.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12)
+        communityLayoutPreviewCard.wantsLayer=true;communityLayoutPreviewCard.layer?.cornerRadius=ParadiseTheme.radius
+        communityLayoutPreviewCard.addArrangedSubview(communityLayoutPreview);communityLayoutPreviewCard.isHidden=true
+        communityLayoutPreview.widthAnchor.constraint(lessThanOrEqualToConstant:580).isActive=true
         creationWidgetPicker.target=self;creationWidgetPicker.action=#selector(selectCreationPreviewWidget);creationWidgetPicker.isHidden=true
         creationWidgetPicker.setAccessibilityLabel("Inspect creation widget")
         creationBoardSketch.widthAnchor.constraint(equalToConstant:420).isActive=true;creationBoardSketch.heightAnchor.constraint(equalToConstant:160).isActive=true;creationBoardSketch.isHidden=true
@@ -480,7 +485,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         // unrelated creation controls; an available saved-file location stays separate.
         communityCreationSection.orientation = .vertical;communityCreationSection.alignment = .leading;communityCreationSection.spacing=ParadiseTheme.spaceSM
         let creationViews:[NSView]=[section("Creation"),rowButtons([detailButton,previewButton]),rowButtons([useButton,remixButton,downloadButton]),
-            communityLayoutPreview,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),
+            communityLayoutPreviewCard,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),
             rowButtons([seedButton,unseedButton]),label("Download once, or keep a local copy to preserve the creation. This is not a live peer count.")]
         for view in creationViews{communityCreationSection.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true}}
         communityCreationSection.isHidden=true
@@ -488,8 +493,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communitySelectionBody.font = .systemFont(ofSize:ParadiseTheme.bodySize);communitySelectionBody.textColor=ParadiseTheme.text
         communitySelectionBody.isSelectable=true;communitySelectionBody.setAccessibilityLabel("Selected post content")
         communitySelectionMeta.font = .systemFont(ofSize:ParadiseTheme.metadataSize);communitySelectionMeta.textColor=ParadiseTheme.secondary
-        let contextViews:[NSView]=[communityContextClose,communitySelectionLabel,communitySelectionBody,communitySelectionMeta,rowButtons([creatorButton,repliesButton]),rowButtons([likeButton,repostButton]),replyText,replyButton,
-            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork]),communityCreationSection]
+        let contextViews:[NSView]=[communityContextClose,communitySelectionLabel,communitySelectionBody,communitySelectionMeta,communityCreationSection,rowButtons([creatorButton,repliesButton]),rowButtons([likeButton,repostButton]),replyText,replyButton,
+            row("Creator's work",communityPortfolio),rowButtons([openWork,moreWork])]
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         for field in [communitySelectionLabel,communitySelectionBody,communitySelectionMeta]{field.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true}
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
@@ -501,7 +506,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             feedQuery.widthAnchor.constraint(greaterThanOrEqualToConstant:220).isActive=true
             let refreshFeed=button("Refresh",#selector(feed))
             let filters=NSStackView(views:[feedMode,feedQuery,refreshFeed]);filters.orientation = .horizontal;filters.spacing=ParadiseTheme.spaceSM
-            configureGroup(feedList,[section("Your feed"),filters,section("Share something"),message,rowButtons([postButton,publishButton]),section("Posts"),communityRows,communityNext])
+            configureGroup(feedList,[section("Your feed"),filters,section("Share something"),message,rowButtons([postButton,publishButton]),label("Publish an owned CC0 file or reviewed Canvas layout. Local preview and exact approval come before publication."),section("Posts"),communityRows,communityNext])
             message.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
             communityRows.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
             home=stack([feedList,communityContext,revealButton],immersive:true)
@@ -1011,16 +1016,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     func confirm(_ title:String,_ body:String)->Bool{
         guard !closing,presentationReady,!reviewing,body.utf8.count<=32768 else{status.stringValue="Exact review too large or unavailable. Nothing approved.";return false}
         let a=NSAlert();a.messageText=title
-        if body.utf8.count<=512{a.informativeText=body}
-        else{
+        if body.utf8.count<=512{
+            a.informativeText=body
+            a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel")
+        }else{
             a.informativeText="Review the complete local action below."
-            let pane=NSScrollView(frame:NSRect(x:0,y:0,width:480,height:240))
-            let details=NSTextView(frame:pane.bounds);details.isEditable=false;details.isSelectable=true
-            details.isVerticallyResizable=true;details.autoresizingMask=[.width];details.textContainer?.widthTracksTextView=true
-            details.font = .monospacedSystemFont(ofSize:11,weight:.regular);details.string=body
-            pane.hasVerticalScroller=true;pane.documentView=details;a.accessoryView=pane
+            let pane=ParadiseExactReviewPane(text:body,width:510)
+            a.addButton(withTitle:"Approve");let cancel=a.addButton(withTitle:"Cancel")
+            ParadiseExactReviewPane.configure(a,pane:pane,cancel:cancel)
         }
-        a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel")
         return runHostedModal{a.runModal()} == .alertFirstButtonReturn
     }
     private func runHostedModal(_ modal:()->NSApplication.ModalResponse)->NSApplication.ModalResponse{
@@ -1107,13 +1111,20 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 let data=result["data"] as? [String:Any]
                 switch action["command"] as? String {
                 case "post":self.message.stringValue="";self.feed()
-                case "creation-publish":self.communityRemixSource=nil;self.feed()
+                case "creation-publish":
+                    self.communityRemixSource=nil
+                    self.feedMode.selectItem(at:0);self.feedQuery.stringValue=""
+                    self.requestCommunityFeed(revealPublishedCreation:data?["creationId"] as? String)
                 case "publish":self.status.stringValue="Reviewed release published to the local feed."
                 case "creation-download","creation-use","creation-remix":
                     let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
                     if let path=path,self.allowedCommunityExport(path){self.communityExportPath=path}
                     if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;let ready=(data?["handoff"] as? [String:Any])?["ready"] as? Bool == true;if ready{let routed=self.appearancePipe.openRemix();self.status.stringValue=routed ? "Private remix ready. Opening Canvas to review; nothing installed or published." : "Private remix ready. In Canvas Tools choose Open shared draft. Nothing installed or published."}else{self.status.stringValue="Recipe saved locally. Another draft may be waiting; open the saved file in Canvas if needed."}}
-                    else if command=="creation-use"{self.status.stringValue="Reviewed layout saved for Canvas editor. No automatic projection."}
+                    else if command=="creation-use"{
+                        let installed=data?["installed"] as? Bool==true
+                        let held=data?["installationHeld"] as? Bool==true
+                        self.status.stringValue=installed ? "Reviewed tool installed locally. Add it in Canvas Arrange; no automatic placement or retention." : (held ? "Layout saved locally; tool installation held. No automatic placement." : "Reviewed layout saved for Canvas editor. No automatic placement or retention.")
+                    }
                     else{self.status.stringValue="Exact file downloaded locally. No ongoing retention started."}
                 case "creation-seed","creation-unseed":self.communityCreationQuery(previewOnly:false)
                 case "profile-media-set":
@@ -1163,8 +1174,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let kind=communityCreation?["kind"] as? String ?? ""
         let bytesReady=communityAvailable != false
         let ownImage=kind=="image" && communityCreation?["actor"] as? String==selectedActor
-        for b in communityMediaButtons{b.isEnabled=hasCreation && bytesReady && ownImage}
-        profileAudioSet?.isEnabled=hasCreation && bytesReady && kind=="audio" && communityCreation?["actor"] as? String==selectedActor
+        for b in communityMediaButtons{b.isHidden=hosted && !ownImage;b.isEnabled=hasCreation && bytesReady && ownImage}
+        let ownAudio=kind=="audio" && communityCreation?["actor"] as? String==selectedActor
+        profileAudioSet?.isHidden=hosted && !ownAudio;profileAudioSet?.isEnabled=hasCreation && bytesReady && ownAudio
         communityUse?.isEnabled=hasCreation && bytesReady && (kind=="layout" || kind=="reviewed-tool")
         communityRemix?.isEnabled=hasCreation && bytesReady && kind=="layout"
         communityDownload?.isEnabled=hasCreation && bytesReady && kind != "reviewed-tool"
@@ -1315,7 +1327,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         status.stringValue="Back to your feed."
     }
     private func requestCommunityFeed(cursor:[String:Any]?=nil,restoreActor:String?=nil,restoreSelection:String?=nil,
-                                      restoreScroll:NSPoint?=nil,restoreReturnScroll:NSPoint?=nil){
+                                      restoreScroll:NSPoint?=nil,restoreReturnScroll:NSPoint?=nil,revealPublishedCreation:String?=nil){
         let mode=["all","following","discover"][max(0,min(2,feedMode.indexOfSelectedItem))]
         let query=feedQuery.stringValue
         var request:[String:Any]=["command":"feed","mode":mode,"query":query,"limit":25]
@@ -1332,6 +1344,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             self.IDs(self.postID,items)
             self.renderCommunityCards(items);self.setTechnicalDetails(false)
             if revalidation{self.hostedValidation=false;self.refreshButtons()}
+            if let id=revealPublishedCreation,self.routeName()=="feed",self.selectedActor != nil,
+               let index=self.communityCards.firstIndex(where:{self.cardCreation($0)?["id"] as? String==id && ($0["author"] as? String)==self.selectedActor}){
+                if self.selectCommunityIndex(index){self.status.stringValue="Published to your local feed. Preview, use or remix after explicit review."}
+            }
             // Never restore a selection or viewport across actor changes.
             // Only restore a post that is still in this fresh authorized page.
             if let owner=restoreActor,owner==self.selectedActor{
@@ -1354,21 +1370,26 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     @objc func openPublishComposer(){
         guard unlocked,selectedActor != nil,!busy else{return}
         let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
-        chooser.prompt="Select creation"
+        chooser.title="Choose your own CC0 creation";chooser.message="Select a reviewed layout export or an owned file. Nothing leaves this Mac.";chooser.prompt="Select creation"
         guard runHostedModal({chooser.runModal()}) == .OK,let url=chooser.url else{return}
-        let popup=NSPopUpButton();popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
+        let popup=NSPopUpButton();popup.setAccessibilityLabel("Creation post type");popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
         let title=NSTextField(string:String(url.deletingPathExtension().lastPathComponent.prefix(128)))
         let description=NSTextField();description.placeholderString="Short introduction to your creation"
         let version=NSTextField(string:"1.0.0")
         let previous=NSTextField(string:communityRemixSource ?? "");previous.placeholderString="Previous creation ID, only for an attributed remix/version"
         let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
         let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label("Previous exact creation (optional)"),previous]
-        form.frame=NSRect(x:0,y:0,width:480,height:320)
-        for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:480).isActive=true}}
-        for field in [title,description,version,previous]{field.widthAnchor.constraint(equalToConstant:460).isActive=true}
+        form.frame=NSRect(x:0,y:0,width:560,height:380)
+        for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:560).isActive=true}}
+        for (field,name) in [(title,"Creation title"),(description,"Creation description"),(version,"Creation version"),(previous,"Previous exact creation ID")]{
+            field.setAccessibilityLabel(name);field.widthAnchor.constraint(equalToConstant:540).isActive=true
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant:24).isActive=true
+        }
+        form.layoutSubtreeIfNeeded()
+        form.setFrameSize(NSSize(width:560,height:max(380,form.fittingSize.height)))
         let a=NSAlert();a.messageText="Prepare a creation post"
         a.informativeText="Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
-        a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");a.addButton(withTitle:"Cancel")
+        a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");let cancel=a.addButton(withTitle:"Cancel");a.buttons[0].keyEquivalent="";cancel.keyEquivalent="\r"
         guard runHostedModal({a.runModal()}) == .alertFirstButtonReturn else{return}
         let index=popup.indexOfSelectedItem
         guard (0...4).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
@@ -1461,12 +1482,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                         let widget=preview["widgetTitle"] as? String ?? "Arrangement only"
                         let body=String((preview["text"] as? String ?? "").prefix(1024))
                         let layoutName=expanded ? "Expanded" : "Compact"
-                        self.communityLayoutPreview.stringValue=title+" · "+layoutName+"\n"+widget+(body.isEmpty ? "" : "\n"+body)
+                        self.communityLayoutPreview.stringValue=widget+" · "+layoutName+(body.isEmpty ? "" : "\n\n"+body)
                         let light=appearance=="light"
                         self.communityLayoutPreview.textColor=ParadiseTheme.explicit(.text,light:light)
-                        self.communityLayoutPreview.layer?.backgroundColor=ParadiseTheme.explicit(.surface,light:light).cgColor
-                        self.communityLayoutPreview.isHidden=false
-                        self.showCreationPreviewWidgets([["title":widget,"text":body,"size":expanded ? "expanded":"compact"]],id:id)
+                        self.communityLayoutPreviewCard.layer?.backgroundColor=ParadiseTheme.explicit(.surface,light:light).cgColor
+                        self.communityLayoutPreview.isHidden=false;self.communityLayoutPreviewCard.isHidden=false
+                        // A single literal layout already has one exact readable card.
+                        // Multi-widget board previews retain the sketch and selectable inspector.
+                        self.creationBoardSketch.isHidden=true
+                        self.creationWidgetPicker.isHidden=true;self.creationWidgetDetail.isHidden=true
+                        self.refreshHostedTabHeight();self.contentSurface.layoutSubtreeIfNeeded()
+                        _=self.communityLayoutPreview.scrollToVisible(self.communityLayoutPreview.bounds)
                     }
                 }else{lines.append("Only safe structural metadata is shown. No media decoder or playback starts here.")}
             }
@@ -1489,7 +1515,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         view.setAccessibilityLabel(label)
         view.isHidden=true
     }
-    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true;communityLayoutPreview.stringValue="";communityLayoutPreview.isHidden=true;creationPreviewID=nil;creationPreviewWidgets=[];creationBoardSketch.clear();creationWidgetPicker.removeAllItems();creationWidgetPicker.isHidden=true;creationWidgetDetail.stringValue="";creationWidgetDetail.isHidden=true}
+    private func clearCommunityRaster(){communityRasterView.image=nil;communityRasterView.isHidden=true;communityLayoutPreview.stringValue="";communityLayoutPreview.isHidden=true;communityLayoutPreviewCard.isHidden=true;creationPreviewID=nil;creationPreviewWidgets=[];creationBoardSketch.clear();creationWidgetPicker.removeAllItems();creationWidgetPicker.isHidden=true;creationWidgetDetail.stringValue="";creationWidgetDetail.isHidden=true}
     private func showCreationPreviewWidgets(_ widgets:[[String:Any]],id:String){
         guard unlocked,communityCreation?["id"] as? String==id,(1...4).contains(widgets.count),widgets.allSatisfy({w in
             guard let title=w["title"] as? String,title.utf8.count<=128,let content=w["text"] as? String,content.utf8.count<=1024,let size=w["size"] as? String,["compact","expanded"].contains(size) else{return false}

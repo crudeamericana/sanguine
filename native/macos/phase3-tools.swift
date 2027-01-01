@@ -518,6 +518,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let canvasLicense=NSPopUpButton()
     let canvasState=NSTextField(wrappingLabelWithString:"No reviewed canvas candidate.")
     let canvasStage=NSButton(title:"Preview tool",target:nil,action:nil)
+    private let findSavedTool=NSButton(title:"Find saved tool in Arrange",target:nil,action:nil)
+    private var savedToolForArrange:String?
     let canvasLayoutImport=NSButton(title:"Preview shared layout…",target:nil,action:nil)
     private var detachedBoard:[String:(NSPanel,NSTextField)]=[:],visibleBoard:[String:BoardItem]=[:]
     let popBoard=NSButton(title:"Float selected tool",target:nil,action:nil)
@@ -544,6 +546,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var searchBoardReady=false,searchToolsReady=false,searchVisible=false
     private var searchRefreshInFlight=false
     private var searchRefreshCompletion:((Bool)->Void)?
+    private var pendingHostedRemixGeneration:UInt64?
     private func invalidateCanvasSearch(){
         searchGeneration &+= 1
         onSearchInvalidated?()
@@ -554,7 +557,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard hosted,searchVisible != visible else{return}
         searchVisible=visible
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
-        if visible{refreshHostedSearchSnapshot()}else{webPreview?.stop()}
+        if visible{refreshHostedSearchSnapshot()}else{pendingHostedRemixGeneration=nil;webPreview?.stop()}
     }
     // An explicit open/return can re-read the exact two fixed local status
     // operations. Reserve the same busy boundary for both reads; no review,
@@ -604,6 +607,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if !closing{busy=false;refresh()}
         let completion=searchRefreshCompletion;searchRefreshCompletion=nil
         completion?(ready && !closing)
+        let pending=pendingHostedRemixGeneration;pendingHostedRemixGeneration=nil
+        if ready,pending==searchGeneration,searchVisible,contentSurface.window===window,
+           !contentSurface.isHiddenOrHasHiddenAncestor,!closing,!busy{
+            _=receiveRemixRoute()
+        }
     }
     func hostedSearchRevision()->String?{
         guard hosted,searchVisible,contentSurface.window===window,!contentSurface.isHiddenOrHasHiddenAncestor,
@@ -825,9 +833,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             line([moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]),
             heading("Reviewed changes"),line([historyItems,boardRestore,undoProposal]),line([reviewProposal,copyBoard]),
             heading("Installed tools"),line([boardApps,boardAdd,boardRefresh]),line([popBoard,boardLegacy,boardImport])]
+        findSavedTool.target=self;findSavedTool.action=#selector(revealSavedTool);findSavedTool.isHidden=true
         let createViews:[NSView]=[heading("Your new tool"),note("Write a private literal tool. No account, code execution or network access needed."),canvasState,
             canvasTitle,canvasText,note("Tool identity & license (editable before review)"),line([canvasID,canvasVersion,canvasLicense]),canvasStage,
-            line([installTemplate,applyLegacyLayout]),note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
+            line([installTemplate,applyLegacyLayout]),findSavedTool,note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
             heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
             heading("Import or remix"),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
@@ -974,6 +983,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         boardDown.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem<boardItems.numberOfItems-1
         boardLegacy.isEnabled=canEditBoard && boardIsActive
         boardApps.isEnabled=canEditBoard && boardApps.numberOfItems>0;boardAdd.isEnabled=boardApps.isEnabled && boardApps.selectedItem != nil && visibleBoard.count<4
+        let savedAvailable=hosted && savedToolForArrange.map{id in boardApps.itemArray.contains{$0.representedObject as? String==id}}==true
+        findSavedTool.isHidden = !savedAvailable;findSavedTool.isEnabled=savedAvailable && canEditBoard
         boardItems.isEnabled=spatialBoard.enabled && !visibleBoard.isEmpty
         historyItems.isEnabled=canEditBoard && !boardHistory.isEmpty
         boardRestore.isEnabled=canEditBoard && (historyItems.selectedItem != nil || (boardHistory.isEmpty && boardPrevious))
@@ -996,7 +1007,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if hosted{installTemplate.title=canvasReview?.candidateHasWidget==false ? "Review Blood layout…":"Review creation…"}
         applyLegacyLayout.isHidden = !hosted || (canvasSource != "layout" && canvasSource != "community") || canvasReview?.candidateHasWidget != true
         applyLegacyLayout.isEnabled=installTemplate.isEnabled && !applyLegacyLayout.isHidden
-        canvasStage.isEnabled = !busy && canvasLiteralForm() != nil
+        canvasStage.title=canvasSource=="community" ? "Preview remix edits":"Preview tool"
+        canvasStage.setAccessibilityLabel(canvasStage.title)
+        canvasStage.isEnabled = !busy && canvasLiteralForm() != nil && (canvasSource != "community" || canvasLiteralForm()?.license=="CC0-1.0")
         canvasLayoutImport.isEnabled = !busy;canvasRefresh.isEnabled = !busy;canvasCancel.isEnabled = !busy
         canvasRollbackReview.isEnabled = !busy && canvasPreviousAvailable
         canvasRollback.isEnabled = !busy && canvasReviewKind=="rollback" && displayed(canvasReview)
@@ -1188,6 +1201,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         refresh()
     }
     @objc func canvasLiteralEdited(){
+        savedToolForArrange=nil
         if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
         canvasState.stringValue="Draft edited · preview before review"
         refresh()
@@ -1199,6 +1213,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func controlTextDidChange(_ notification:Notification){
         guard let field=notification.object as? NSTextField else{return}
         if [canvasID,canvasVersion,canvasTitle,canvasText].contains(where:{$0===field}){
+            savedToolForArrange=nil
             if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
             canvasState.stringValue="Draft edited · preview before review"
             status.stringValue="Literal editor changed. Stage the exact new content before promoting.";refresh();return
@@ -1223,7 +1238,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func readCanvasStatus(){loadCanvasStatus(after:{})}
     private func stageCanvas(_ action:[String:Any],source:String,literal:CanvasLiteralForm?=nil,starter:StarterForm?=nil){
-        invalidateCanvasReview()
+        savedToolForArrange=nil;invalidateCanvasReview()
         request(action){r in
             self.output.string=r.text
             if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{
@@ -1236,9 +1251,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 self.canvasCandidate=false;self.exportWidget.state = .off
             }
             self.updateCanvasState(r)
+            if self.hosted,r.ok,self.canvasPromotionReady(){
+                self.canvasState.stringValue="Private preview ready · nothing saved or placed. Review creation next."
+                self.refresh();self.contentSurface.layoutSubtreeIfNeeded()
+                _=self.installTemplate.scrollToVisible(self.installTemplate.bounds);_=self.window.makeFirstResponder(self.installTemplate)
+            }
         }
     }
     @objc func stageCanvasLiteral(){
+        // A Community draft must use the attributed host remix operation,
+        // never the ordinary literal-stage path that would lose its source.
+        if canvasSource=="community"{editRemixDraft();return}
         guard let form=canvasLiteralForm() else{return}
         if form.license=="CC0-1.0" && !confirm("Grant CC0 to this owned literal tool?","Confirm you own the content and can grant CC0. It remains a private staged candidate until deliberately promoted or exported."){return}
         let request:[String:Any]=["kind":"canvas-stage","id":form.id,"version":form.version,"title":form.title,"text":form.text,"license":form.license]
@@ -1249,7 +1272,21 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard panel.runModal() == .OK,let url=panel.url else{return}
         stageCanvas(["kind":"canvas-stage-agent","path":url.path],source:"agent")
     }
+    private var hasUnsavedLiteral:Bool{
+        (!canvasTitle.stringValue.isEmpty || !canvasText.stringValue.isEmpty) &&
+           (lastSavedLiteral==nil || canvasLiteralForm() != lastSavedLiteral)
+    }
     @discardableResult func receiveRemixRoute()->Bool{
+        // Returning from Community may already be refreshing the two fixed
+        // local status reads. Queue only this single explicit handoff at the
+        // exact mounted generation; never replace an existing private edit.
+        guard !closing,!boardDraftMode,!reviewModalActive,canvasReview==nil,
+              canvasSource.isEmpty,!hasUnsavedLiteral else{return false}
+        if hosted,searchRefreshInFlight,searchVisible,contentSurface.window===window{
+            guard pendingHostedRemixGeneration==nil else{return false}
+            pendingHostedRemixGeneration=searchGeneration
+            return true
+        }
         guard !busy,!closing,!boardDraftMode,canvasSource != "community",!reviewModalActive else{return false}
         tabs.selectTabViewItem(at:WorkspaceRoute.remix.index)
         guard visibleTab == WorkspaceRoute.remix.index else{return false}
@@ -1257,6 +1294,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         openSharedDraft();return true
     }
     @objc func openSharedDraft(){
+        guard !busy,!closing,!boardDraftMode,!reviewModalActive else{return}
+        if canvasReview != nil || hasUnsavedLiteral || !canvasSource.isEmpty{
+            guard confirm("Replace this unsaved editor draft?","The existing local editor fields and staged preview will be replaced only if the shared draft opens. Installed tools and Canvas objects are unchanged.") else{return}
+        }
+        savedToolForArrange=nil
         invalidateCanvasReview()
         request(["kind":"canvas-stage-remix"]){r in
             self.output.string=r.text
@@ -1274,6 +1316,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 self.canvasID.stringValue="remix-"+String(UUID().uuidString.lowercased().prefix(12))
                 self.canvasVersion.stringValue="1.0.0";self.canvasLicense.selectItem(at:1)
             }
+            self.canvasState.stringValue="Private remix draft · edit the title or content, then review your changes. Nothing installed or published."
+            self.status.stringValue="Private remix opened from the reviewed source."
+            if self.hosted{
+                self.revealWorkflow(self.createWorkflow)
+                _=self.window.makeFirstResponder(self.canvasTitle)
+                DispatchQueue.main.async{[weak self] in
+                    guard let self=self,self.searchVisible,self.canvasSource=="community",!self.busy,
+                          self.canvasTitle.window===self.window,!self.canvasTitle.isHiddenOrHasHiddenAncestor else{return}
+                    if self.window.firstResponder===self.window || self.window.firstResponder==nil{_=self.window.makeFirstResponder(self.canvasTitle)}
+                }
+            }
         }
     }
     @objc func editRemixDraft(){
@@ -1281,6 +1334,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         request(["kind":"canvas-edit-remix","id":form.id,"version":form.version,"title":form.title,"text":form.text,"license":form.license]){r in
             self.output.string=r.text;guard r.ok,r.reviewTicket != nil,r.reviewDigest != nil else{return}
             self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource="community";self.reviewedLiteral=form;self.canvasCandidate=true
+            self.canvasState.stringValue="Private remix preview ready. Review this exact revision before saving."
+            if self.hosted{self.refresh();self.revealWorkflow(self.createWorkflow);_=self.installTemplate.scrollToVisible(self.installTemplate.bounds);_=self.window.makeFirstResponder(self.installTemplate)}
         }
     }
     @objc func readBoard(){loadBoard()}
@@ -1347,6 +1402,12 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         scroll.reflectScrolledClipView(scroll.contentView)
     }
     @objc private func revealArrangeWorkflow(){revealWorkflow(arrangeWorkflow)}
+    @objc private func revealSavedTool(){
+        guard hosted,!busy,!closing,!boardDraftMode,let id=savedToolForArrange,
+              let index=boardApps.itemArray.firstIndex(where:{$0.representedObject as? String==id}) else{return}
+        boardApps.selectItem(at:index);refresh();revealWorkflow(arrangeWorkflow)
+        _=boardApps.scrollToVisible(boardApps.bounds);_=window.makeFirstResponder(boardApps)
+    }
     @objc private func revealShareWorkflow(){revealWorkflow(shareWorkflow)}
     private func expandCreateWorkflow(){createWorkflow?.setExpanded(true);refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()}
     @objc func focusLiteral(){
@@ -1499,15 +1560,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         invalidateCanvasSearch();reviewModalActive=true;defer{reviewModalActive=false}
         let alert=NSAlert();alert.messageText=heading
         alert.informativeText="Review the exact local recipe, capabilities and digest. Nothing runs or publishes automatically."
-        let scroll=NSScrollView(frame:NSRect(x:0,y:0,width:510,height:240))
-        let detail=NSTextView(frame:scroll.bounds);detail.isEditable=false;detail.isSelectable=true;detail.isRichText=false
-        detail.font = .monospacedSystemFont(ofSize:11,weight:.regular);detail.isVerticallyResizable=true
-        detail.autoresizingMask=[.width];detail.textContainer?.widthTracksTextView=true
-        detail.string=r.text+"\n\nReview digest: "+digest
-        scroll.documentView=detail;scroll.hasVerticalScroller=true;alert.accessoryView=scroll
+        let pane=ParadiseExactReviewPane(text:r.text+"\n\nReview digest: "+digest)
         alert.addButton(withTitle:primaryTitle ?? (allowKeep ? "Add to canvas" : "Approve exact action"))
         if allowKeep{alert.addButton(withTitle:"Keep in tools")}
-        alert.addButton(withTitle:"Cancel")
+        let cancel=alert.addButton(withTitle:"Cancel")
+        ParadiseExactReviewPane.configure(alert,pane:pane,cancel:cancel)
         return alert.runModal()
     }
     private func confirmCanvasReview(_ heading:String,_ r:ToolReply)->Bool{
@@ -1531,15 +1588,22 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             if self.hosted && !saveForBoard && v.ok{self.canvasState.stringValue="Legacy Blood preview updated. The spatial board is unchanged."}
             guard saveForBoard,v.ok,v.placement=="kept",let id=v.installedId else{return}
             self.canvasState.stringValue="Saved to Tools. The board is unchanged."
+            self.savedToolForArrange=id
             self.loadBoard(preferredAppID:id){ready in
                 guard place,ready,!self.boardDraftMode,let revision=self.boardRevision,self.visibleBoard.count<4 else{
-                    if place{self.canvasState.stringValue="Saved to Tools. Board not changed; refresh or make room before placing it."};return
+                    if place{self.canvasState.stringValue="Saved to Tools. Board not changed; refresh or make room before placing it."}
+                    self.refresh()
+                    if ready,self.hosted,self.findSavedTool.isEnabled{
+                        self.canvasState.stringValue=self.visibleBoard.count>=4 ? "Saved to Tools. Canvas has four tools; make room in Arrange before adding this one.":"Saved to Tools. Find it in Arrange for a separate placement review."
+                        self.contentSurface.layoutSubtreeIfNeeded();_=self.findSavedTool.scrollToVisible(self.findSavedTool.bounds);_=self.window.makeFirstResponder(self.findSavedTool)
+                    };return
                 }
                 let priorIDs=Set(self.visibleBoard.keys)
                 self.reviewedBoardRequest(["kind":"canvas-board-review","action":"batch","expectedRevision":revision,"actions":[["action":"add","appId":id]]],title:"Place this exact saved tool on Canvas?"){placed in
                     self.canvasState.stringValue=placed ? "Reviewed tool placed on your Canvas.":"Saved to Tools. Board placement was not completed."
                     if placed,self.hosted,self.contentSurface.window===self.window{
                         self.createWorkflow?.setExpanded(false)
+                        self.savedToolForArrange=nil
                         let added=Set(self.visibleBoard.keys).subtracting(priorIDs)
                         if added.count==1,let newID=added.first,
                            let index=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==newID}){

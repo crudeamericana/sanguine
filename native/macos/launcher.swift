@@ -1434,7 +1434,7 @@ struct LauncherEntry {
             l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell,
                   l.status.stringValue=="Canvas · local workspace",l.window.firstResponder===l.workspaceNav else{failSmoke(42)}
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-            guard ParadiseSearchPanel.selfTest(),l.searchButton.keyEquivalent=="k",
+            guard ParadiseExactReviewPane.selfTest(),ParadiseSearchPanel.selfTest(),l.searchButton.keyEquivalent=="k",
                   l.searchButton.keyEquivalentModifierMask == .command else{failSmoke(57)}
             l.searchButton.performClick(nil)
             guard l.window.attachedSheet != nil else{failSmoke(57)}
