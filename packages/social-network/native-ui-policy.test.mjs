@@ -34,9 +34,10 @@ test('native lock clears private state before custom reply and review never trun
 test('companion replaces per-byte native read with bounded chunk framing',()=>{
  const companion=read('companion.swift');
  assert.doesNotMatch(companion,/read\(upToCount:1\)/);
- assert.match(companion,/read\(upToCount:4096\)/);
+ assert.match(companion,/Darwin\.read\(fd,\$0\.baseAddress!,4096\)/);
+ assert.match(companion,/Darwin\.poll\(&p,1,100\)/);
  assert.match(companion,/end-self\.pending\.startIndex<20000/);
- assert.match(companion,/guard self\.pending\.isEmpty else/);
+ assert.match(companion,/guard self\.pending\.isEmpty,extraReady>=0,\(after\.revents & Int16\(POLLIN\)\)==0 else/);
  assert.match(companion,/self\.failed=true;self\.pending\.removeAll\(\)/);
 });
 

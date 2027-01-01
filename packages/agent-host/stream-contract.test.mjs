@@ -123,7 +123,7 @@ test('pure fixture remains unshipped and cannot be reached by legacy provider or
  // ordinary native source projection must retain the original exclusion.
  const production=src('../../native/macos/companion.swift').replace(/#if PARADISE_AGENT_STREAM_FIXTURE[\s\S]*?#endif/gu,'');
  assert.doesNotMatch(production,/stream-contract|stream-fixture|prompt-stream|AgentStreamFixtureBridge|turnStreamFixture/);
- assert.match(src('../../native/macos/companion.swift'),/guard self\.pending\.isEmpty else\{throw/);assert.match(src('./local-bridge.mjs'),/m\.approved!==true/);
+ assert.match(src('../../native/macos/companion.swift'),/guard self\.pending\.isEmpty,extraReady>=0,\(after\.revents & Int16\(POLLIN\)\)==0 else\{throw/);assert.match(src('./local-bridge.mjs'),/m\.approved!==true/);
  for(const p of ['./stream-contract.mjs','./stream-fixture.mjs'])assert.doesNotMatch(src(p),/fetch\s*\(|node:(?:fs|net|child_process)|createConnections\(|provider\.turn\(/);
 });
 
