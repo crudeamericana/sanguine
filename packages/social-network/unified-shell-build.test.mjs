@@ -36,3 +36,10 @@ test('native proof executes all Canvas host-effect tests natively without weaken
  assert.match(proof,/cd "\$TMP\/canvas"[\s\S]*?"\$\{OFFLINE\[@\]\}" "\$BLOOD_BIN" test --engine native\n"\$\{OFFLINE\[@\]\}" "\$BLOOD_BIN" build/u);
  assert.doesNotMatch(proof,/test --engine native[^\n]*(?:\|\||--filter|--skip)/u);
 });
+
+test('native smoke invalidates scene after direct board state transitions before accessibility assertions',()=>{
+ const smoke=read(entry('smoke.blood'));
+ assert.match(smoke,/apply_board_projection\(mut state, board\.to_str\(\)\?\)[^\n]*\n[^\n]*\n\s*w\.invalidate\(\)\n\s*let board_frame/u);
+ assert.match(smoke,/clear_board_projection\(mut state\)\n\s*w\.invalidate\(\)\n\s*let legacy_frame/u);
+ assert.match(smoke,/w\.a11y\.node\(swap\) is \.Some\) \|\| \(w\.a11y\.node\(resize\) is \.Some\) \|\| \(w\.a11y\.node\(shared\) is \.Some\)/u);
+});

@@ -87,6 +87,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         board.push_str("22222222222222222222222222222222\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nexpanded\n500,0,500,500\nSecond test tool")
         board.push_byte(30u8)
         if !sanguine_desktop.apply_board_projection(mut state, board.to_str()?) { return 19u8 }
+        // Direct fixture mutations outside input_with must invalidate the scene.
+        w.invalidate()
         let board_frame = w.step_with(state, mut sh, t, sanguine_desktop.draw)
         let _ = sh.present(mut w, board_frame, false)
         if state.board.len() != 2 || state.board[0].text != "First test tool" || !state.board[1].expanded || state.board[1].rect != .Some(sanguine_desktop.BoardRect { x: 500, y: 0, w: 500, h: 500 }) { return 20u8 }
@@ -94,6 +96,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         if !(w.a11y.node(refresh) is .Some) { return 22u8 }
         if sanguine_desktop.apply_board_projection(mut state, "bad") || state.board.len() != 2 { return 23u8 }
         sanguine_desktop.clear_board_projection(mut state)
+        w.invalidate()
         let legacy_frame = w.step_with(state, mut sh, t, sanguine_desktop.draw)
         let _ = sh.present(mut w, legacy_frame, false)
         if !(w.a11y.node(swap) is .Some) || state.layout != arranged { return 24u8 }
