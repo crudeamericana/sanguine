@@ -70,6 +70,13 @@ struct BoardCamera:Equatable {
 final class SpatialBoardView:NSView {
     private let interactionLatency=ParadiseLatencyProbe()
     private var items:[BoardItem]=[]
+    // Selection is a transient presentation layer: lift the selected card so
+    // its text and resize handle are not obscured. Hit testing uses this exact
+    // same order; durable board geometry and ordering are never rewritten.
+    private var presentationItems:[BoardItem]{
+        guard let selected=selected,let front=items.first(where:{$0.id==selected}) else{return items}
+        return items.filter{$0.id != selected}+[front]
+    }
     private var revision:String?
     private var boardActive=false
     private var legacyText:String?
@@ -166,7 +173,7 @@ final class SpatialBoardView:NSView {
                 }
             }else{("Make it yours. Add or create a tool above." as NSString).draw(at:NSPoint(x:v.minX+16,y:v.minY+16),withAttributes:attrs)}
         }
-        for item in items {
+        for item in presentationItems {
             guard let r=item.rect else{continue}
             let shown=drag.flatMap{$0.id==item.id ? $0.preview:nil} ?? r
             let f=frame(shown)
@@ -200,7 +207,7 @@ final class SpatialBoardView:NSView {
         let point=convert(event.locationInWindow,from:nil)
         guard viewport.contains(point),let origin=camera.world(point,in:viewport) else{return}
         window?.makeFirstResponder(self)
-        if !spaceHeld,let revision=revision,let item=items.reversed().first(where:{if let r=$0.rect{return frame(r).contains(point)};return false}),let base=item.rect{
+        if !spaceHeld,let revision=revision,let item=presentationItems.reversed().first(where:{if let r=$0.rect{return frame(r).contains(point)};return false}),let base=item.rect{
             let resize=selected==item.id && handle(frame(base)).contains(point)
             interactionLatency.begin();selected=item.id;onSelect?(item.id)
             drag=(item.id,origin,base,base,resize,revision);needsDisplay=true

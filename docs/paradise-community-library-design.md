@@ -60,3 +60,5 @@ controls contextual, preserving an intentional opt-in floating companion.
 Further profile editing polish and deliberate accessibility/performance
 gates remain; clean-recipient Finder and real authorized model TTFT are
 independent release gates.
+
+Continue with [Agent Recall, Companion and formatting audit](paradise-agent-context-design.md).

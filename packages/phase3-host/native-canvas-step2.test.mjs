@@ -116,7 +116,7 @@ test('inactive original Canvas is an inert read-only preview, not silently migra
  assert.match(view,/!active && !legacyHeld && \(legacyText\?\.utf8\.count \?\? 0\)<=1024/);
  assert.match(view,/Original Canvas · read-only/);
  assert.match(view,/The original projection is held/);
- assert.match(view,/items\.reversed\(\)\.first/);
+ assert.match(view,/presentationItems\.reversed\(\)\.first/);
  assert.doesNotMatch(view,/canvas-board-apply|canvas-promote|\brequest\(/);
  assert.match(native,/legacyText:boardDraftMode \? nil:r\.boardLegacyText,legacyHeld:!boardDraftMode && r\.boardLegacyHeld==true/);
 });

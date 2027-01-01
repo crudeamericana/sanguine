@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../../native/macos/companion.swift',import.me
 const panel=source.slice(source.indexOf('final class LocalAgentPanel'),source.indexOf('final class Companion: NSObject'));
 const section=(start,end)=>panel.slice(panel.indexOf(start),panel.indexOf(end));
 test('hosted agent is direct AppKit content, with no takeover of shell or standalone entry',()=>{
-  assert.match(panel,/init\(bridge:DemoBridge,hostedIn:NSWindow\?=nil,onShowChat:\(\(\)->Void\)\?=nil\)/);
+  assert.match(panel,/init\(bridge:DemoBridge,hostedIn:NSWindow\?=nil,onShowChat:\(\(\)->Void\)\?=nil,onOpenRecall:\(\(\)->Void\)\?=nil\)/);
   assert.match(panel,/self\.window=hostedIn \?\? NSPanel/);
   assert.match(panel,/if !hosted\{window\.title=.*?window\.delegate=self;/);
   assert.match(panel,/if hosted\{\s*contentSurface=stack;/);

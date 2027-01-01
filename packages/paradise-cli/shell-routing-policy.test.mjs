@@ -28,7 +28,7 @@ test('route/disclosure changes are presentation-only and do not start any proces
  const nav=section('private func showArea(','func privateDir(');
  assert.doesNotMatch(nav,/\b(?:Process|child|openWorkspace|openLocalAgent|openSocial|openTools|installSample|openNode|openTerminal|FileHandle|URLSession)\s*\(/);
  assert.match(nav,/guard \[workspaceNav,communityNav,agentNav\]\.contains\(where:\{\$0===sender\}\)/);
- assert.match(nav,/routeOffsets\[area\]=routeScroll\.contentView\.bounds\.minY/);
+ assert.match(nav,/let offset=routeScroll\.contentView\.bounds\.minY[^]*?let previousOffset:CGFloat=area == \.agent && inlineRecall != nil \? \(recallReturnOffset\?\.y \?\? offset\):offset[^]*?routeOffsets\[area\]=previousOffset/);
  assert.match(nav,/area=next;routeGeneration &\+= 1;settingsOpen=false;developerOpen=false/);
  assert.match(nav,/pageWidths\.removeValue\(forKey:key\)\?\.isActive=false/);
  assert.match(nav,/if pageWidths\[key\] != nil\{continue\}/);

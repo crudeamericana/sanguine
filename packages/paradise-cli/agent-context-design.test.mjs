@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=n=>readFileSync(new URL('../../native/macos/'+n,import.meta.url),'utf8');
+const shell=read('launcher.swift'),agent=read('companion.swift'),canvas=read('phase3-tools.swift'),social=read('social-local.swift');
+const part=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+a.length));
+test('private Recall is only opened explicitly in the Agent shell with separate bounded host',()=>{
+ const open=part(shell,'@objc func openRecall(){','func seed(');
+ assert.match(open,/guard retiredRecallHost\?\.isRunning != true/);
+ assert.match(open,/DemoBridge\(executable:bin\("node"\)\.path,script:resource\("packages\/recall\/native-bridge\.mjs"\),extra:\[d\.resolvingSymlinksInPath\(\)\.path\]\)/);
+ assert.match(open,/RecallPanel\(bridge:bridge,hostedIn:window\)/);
+ assert.match(open,/inlineAgent\?\.setHostedVisible\(false\)/);
+ assert.match(open,/inlineRecall=panel;recallSurface=surface;pages\[\.agent\]=surface/);
+ assert.match(open,/panel\.closeResources\(\);retiredRecallHost=panel\.bridge\.child/);
+ assert.match(open,/window\.makeFirstResponder\(focus\)/);
+ assert.match(shell,/func applicationDidResignActive[^]*?if inlineRecall != nil\{closeRecall\(restore:true\)\}/);
+ assert.match(shell,/func windowWillMiniaturize[^]*?if inlineRecall != nil\{closeRecall\(restore:true\)\}/);
+});
+test('Recall UI state is fail closed, clears query selection and drains exact child on lock',()=>{
+ const recall=part(agent,'final class RecallPanel: NSObject','final class CodingPanel');
+ assert.match(recall,/guard !closed,!busy,bridge\.child\.isRunning,\(!hosted \|\| contentSurface\.window===window\) else\{return\}/);
+ assert.match(recall,/guard !self\.closed,\(!self\.hosted \|\| self\.contentSurface\.window===self\.window\) else\{return\}/);
+ assert.match(recall,/lockedForm\.isHidden=opened;unlockedForm\.isHidden = !opened/);
+ assert.match(recall,/captureForm\.isHidden=paused/);
+ assert.match(recall,/func controlTextDidChange[^]*?invalidateSelection\(\);last=nil/);
+ assert.match(recall,/r\.count==1 && self\.query\.stringValue==exactQuery/);
+ assert.match(recall,/guard opened,selected,selectedQuery==query\.stringValue,!busy,!closed else\{return\}/);
+ assert.match(recall,/let approved=alert\.runModal\(\) == \.alertSecondButtonReturn/);
+ assert.match(recall,/deleteReview\?\.string=""/);
+ assert.match(recall,/guard !closed else\{return\};closed=true;invalidatePrivateState\(\)/);
+ assert.match(recall,/for field in \[passphrase,label,excerpt,query\]\{field\.stringValue=""\}/);
+ assert.match(recall,/bridge\.finishInput\(\)/);
+ assert.match(agent,/func finishInput\(\)\{queue\.async\{\[self\] in try\? self\.input\.fileHandleForWriting\.close\(\)\}\}/);
+ assert.doesNotMatch(recall,/NSPasteboard|URLSession|openURL|agent-host|grant|captureScreen/);
+});
+test('inline companion presentation and optional desktop mirror do not connect or dispatch',()=>{
+ assert.match(agent,/let previewRow=NSStackView\(views:\[petView,controls\]\)/);
+ assert.match(agent,/ps=NSStackView\(views:\[desktopPetView,desktopPetStatus,petChat,petPin,petHide\]\)/);
+ assert.match(agent,/desktopPetStatus\.stringValue=petStatus\.stringValue/);
+ const action=part(agent,'@objc private func toggleCompanionContext(){','@objc func updatePetAppearance()');
+ assert.match(action,/companionContext\.isHidden=companionDisclosure\.state != \.on/);
+ assert.doesNotMatch(action,/request\(|bridge\.call\(|connect\(|makeKeyAndOrderFront\(/);
+ assert.match(agent,/if hosted,hostedVisible,!resourcesClosed\{\s*window\.makeKeyAndOrderFront\(nil\)\s*let target=companionContext\.isHidden \? companionDisclosure:showPet/);
+});
+test('shared layout corrects focus halo, caption alignment, gutters and keeps selected geometry presentation-only',()=>{
+ assert.match(shell,/isBordered=false;alignment = \.left;focusRingType = \.none/);
+ assert.match(shell,/NSColor\.keyboardFocusIndicatorColor\.setStroke\(\);focus\.lineWidth=2/);
+ assert.match(shell,/button\.widthAnchor\.constraint\(equalToConstant:column\)/);
+ assert.match(shell,/pageHost\.leadingAnchor\.constraint\(equalTo:content\.leadingAnchor,constant:ParadiseTheme\.spaceXS\)/);
+ assert.match(social,/tabs\.tabViewType == \.noTabsNoBorder \? 0:32/);
+ assert.match(canvas,/return items\.filter\{\$0\.id != selected\}\+\[front\]/);
+ assert.match(canvas,/for item in presentationItems/);
+ assert.match(canvas,/presentationItems\.reversed\(\)\.first/);
+ assert.match(agent,/localModelRow\?\.isHidden=models\.numberOfItems==0/);
+});

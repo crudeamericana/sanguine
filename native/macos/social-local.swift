@@ -792,7 +792,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if let selected=tabs.selectedTabViewItem?.view as? NSStackView{
             let contentHeight=selected.fittingSize.height
             guard contentHeight.isFinite,contentHeight>=0,contentHeight<=60000 else{return}
-            let chrome=max(32,tabs.bounds.height-tabs.contentRect.height)
+            let chrome=max(tabs.tabViewType == .noTabsNoBorder ? 0:32,tabs.bounds.height-tabs.contentRect.height)
             let next=max(180,ceil(contentHeight+chrome))
             if abs(height.constant-next)>0.5{height.constant=next}
         }else if height.constant != 320{height.constant=320}

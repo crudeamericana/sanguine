@@ -60,7 +60,7 @@ private final class ParadiseCard:NSStackView {
 private final class ParadiseSourceButton:NSButton {
     private var selectedSource=false
     func configure(symbol:String){
-        isBordered=false;alignment = .left
+        isBordered=false;alignment = .left;focusRingType = .none
         image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
         imagePosition = .imageLeading
         imageScaling = .scaleProportionallyDown
@@ -189,6 +189,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let media=NSButton(title:"Media",target:nil,action:nil)
     let appearance=NSButton(title:"Profile & appearance",target:nil,action:nil)
     let recall=NSButton(title:"Private recall",target:nil,action:nil)
+    let companionHome=NSButton(title:"Companion",target:nil,action:nil)
     let node=NSButton(title:"Local node settings",target:nil,action:nil)
     let code=NSButton(title:"Coding preview",target:nil,action:nil)
     let cleanup=NSButton(title:"Cleanup preview",target:nil,action:nil)
@@ -227,6 +228,13 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private var agentHome:NSView?,agentSurface:NSView?
     private var inlineAgent:LocalAgentPanel?
     private let agentBack=NSButton(title:"Agent home",target:nil,action:nil)
+    private var inlineRecall:RecallPanel?,recallSurface:NSView?,recallReturnPage:NSView?
+    private weak var recallReturnFocus:NSButton?
+    private var recallReturnOffset:NSPoint?
+    private var retiredRecallHost:Process?
+    private let recallBack=NSButton(title:"Lock & return to Agent",target:nil,action:nil)
+    var hasInlineRecall:Bool{inlineRecall?.contentSurface.window===window && inlineRecall?.bridge.child.isRunning==true}
+    var recallHostStopped:Bool{inlineRecall==nil && retiredRecallHost?.isRunning != true}
     var hasInlineAgent:Bool{inlineAgent?.contentSurface.window===window && inlineAgent?.bridge.child.isRunning==true}
     var agentHostStopped:Bool{inlineAgent?.bridge.child.isRunning != true}
     var agentSessionIdle:Bool{inlineAgent?.connected==false && inlineAgent?.busy==false && inlineAgent?.last==nil}
@@ -332,7 +340,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         tagline.font = .systemFont(ofSize:ParadiseTheme.metadataSize);tagline.textColor=ParadiseTheme.secondary
         let brand=NSStackView(views:[wordmark,tagline]);brand.orientation = .vertical;brand.alignment = .leading;brand.spacing=ParadiseTheme.spaceXS
         brand.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceSM,left:ParadiseTheme.spaceSM,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceSM)
-        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(terminal,#selector(openTerminal)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
+        for (b,a) in [(workspace,#selector(openWorkspace)),(sample,#selector(installSample)),(manual,#selector(openManual)),(companion,#selector(openCompanion)),(localAgent,#selector(openLocalAgent)),(phase3,#selector(openPhase3)),(socialLocal,#selector(openSocialLocal)),(recall,#selector(openRecall)),(companionHome,#selector(openAgentCompanion)),(node,#selector(openNode)),(code,#selector(openCode)),(cleanup,#selector(openCleanup)),(repos,#selector(openRepos)),(rooms,#selector(openRooms)),(browser,#selector(openBrowser)),(terminal,#selector(openTerminal)),(media,#selector(openMedia)),(appearance,#selector(openAppearance)),(startCanvas,#selector(openWorkspace)),(startTemplate,#selector(openTemplates)),(startAgent,#selector(openLocalAgent))] {b.target=self;b.action=a}
         // Three fixed primary routes. Switching route changes presentation
         // only; the supervised renderer/host starts on its explicit action.
         // No cross-process view embedding or new mutation/permission pathway.
@@ -372,7 +380,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
         func page(_ title:String,_ hint:String,primary:(NSButton,String)?=nil,secondary:[(NSButton,String)],contextual:Bool=false)->NSStackView{
             let heading=NSTextField(labelWithString:title)
-            heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.text
+            heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading
             let explanation=description(hint)
             let v=NSStackView(views:[heading,explanation]);v.orientation = .vertical;v.alignment = .leading;v.spacing=ParadiseTheme.spaceLG
             explanation.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
@@ -385,14 +393,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 let label=NSTextField(labelWithString:"More in this workspace")
                 label.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);label.textColor=ParadiseTheme.secondary
                 v.addArrangedSubview(label)
+                let column=max(156,secondary.map{ceil($0.0.intrinsicContentSize.width)}.max() ?? 0)
                 for (button,detail) in secondary{
                     button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
                     ParadiseTheme.styleButton(button,emphasized:false)
                     button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
                     let caption=description(detail)
                     let row=NSStackView(views:[button,caption]);row.orientation = .horizontal;row.alignment = .centerY;row.spacing=ParadiseTheme.spaceMD
-                    button.setContentHuggingPriority(.required,for:.horizontal)
+                    button.widthAnchor.constraint(equalToConstant:column).isActive=true
+                    button.setContentCompressionResistancePriority(.required,for:.horizontal)
                     v.addArrangedSubview(row);row.widthAnchor.constraint(equalTo:v.widthAnchor).isActive=true
+                    v.setCustomSpacing(ParadiseTheme.spaceXS,after:row)
                 }
                 return v
             }
@@ -420,7 +431,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             secondary:[(repos,"See creations and their history."),(rooms,"Open your private rooms."),(appearance,"Make your profile your own.")],contextual:true)
         pages[.agent]=page("Agent","Use AI you already have, or get started without it. Connecting is optional.",
             primary:(startAgent,"Choose a connection, then chat when you are ready."),
-            secondary:[(recall,"Choose what you want your AI to remember.")],contextual:true)
+            secondary:[(recall,"Save and search your own encrypted references. Nothing is automatically sent to AI."),(companionHome,"Customize your local companion. Connecting an AI is optional.")],contextual:true)
         settingsPage=page("Settings & help","Local controls and help, available when you need them.",
             secondary:[(node,"Manage your local node explicitly."),(manual,"Read the bundled Blood guide offline."),(developerDisclosure,"Show optional local development tools.")])
         developerPage=page("Developer tools","Nothing runs until you open or approve it.",
@@ -445,7 +456,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         pageHost.orientation = .vertical;pageHost.alignment = .leading;pageHost.spacing=ParadiseTheme.spaceXXL
         let scroll=routeScroll;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
         let content=ParadiseScrollDocument();content.addSubview(pageHost);pageHost.translatesAutoresizingMaskIntoConstraints=false
-        NSLayoutConstraint.activate([pageHost.leadingAnchor.constraint(equalTo:content.leadingAnchor),pageHost.trailingAnchor.constraint(equalTo:content.trailingAnchor),pageHost.topAnchor.constraint(equalTo:content.topAnchor),pageHost.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
+        NSLayoutConstraint.activate([pageHost.leadingAnchor.constraint(equalTo:content.leadingAnchor,constant:ParadiseTheme.spaceXS),pageHost.trailingAnchor.constraint(equalTo:content.trailingAnchor,constant:-ParadiseTheme.spaceSM),pageHost.topAnchor.constraint(equalTo:content.topAnchor,constant:ParadiseTheme.spaceXS),pageHost.bottomAnchor.constraint(equalTo:content.bottomAnchor,constant:-ParadiseTheme.spaceSM)])
         scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
         // The primary rail and truthful status footer stay visible while only
         // the current route scrolls. No second launcher or modal setup maze.
@@ -500,7 +511,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         if area == .community && inlineCommunity?.canLeaveHostedRoute==false{return false}
 #endif
 #if PARADISE_HOSTED_AGENT
-        if area == .agent && inlineAgent?.busy==true{return false}
+        if area == .agent{
+            if inlineRecall != nil && inlineRecall?.canLeaveHostedRoute==false{return false}
+            if inlineRecall==nil && inlineAgent?.busy==true{return false}
+        }
 #endif
         return true
     }
@@ -527,15 +541,21 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         if area == .community{inlineCommunity?.setHostedVisible(false)}
 #endif
 #if PARADISE_HOSTED_AGENT
-        if area == .agent{inlineAgent?.setHostedVisible(false)}
+        if area == .agent{inlineAgent?.setHostedVisible(false);if inlineRecall != nil{closeRecall(restore:false)}}
 #endif
     }
     @discardableResult private func showArea(_ next:LauncherArea)->Bool{
         guard canLeaveCurrentArea(for:next) else{renderNavigation();status.stringValue="Finish the current local action first.";return false}
         let changed=area != next
         if changed{
+            let offset=routeScroll.contentView.bounds.minY
+#if PARADISE_HOSTED_AGENT
+            let previousOffset:CGFloat=area == .agent && inlineRecall != nil ? (recallReturnOffset?.y ?? offset):offset
+#else
+            let previousOffset=offset
+#endif
             hideCurrentHostedRoute()
-            routeOffsets[area]=routeScroll.contentView.bounds.minY
+            routeOffsets[area]=previousOffset
             area=next;routeGeneration &+= 1;settingsOpen=false;developerOpen=false
             status.stringValue=routeStatus(next)
         }
@@ -572,6 +592,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         focusCurrentRoute()
     }
     @objc func toggleSettings(){
+#if PARADISE_HOSTED_AGENT
+        if inlineRecall != nil{
+            guard inlineRecall?.canLeaveHostedRoute==true else{status.stringValue="Finish the current private recall action first.";return}
+            closeRecall(restore:true)
+        }
+#endif
         settingsOpen.toggle();if !settingsOpen{developerOpen=false};renderNavigation()
         if settingsOpen,let panel=settingsPage{routeScroll.layoutSubtreeIfNeeded();panel.scrollToVisible(panel.bounds)}
         else{_=window.makeFirstResponder(settingsDisclosure)}
@@ -788,6 +814,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         let d=root.appendingPathComponent("agent-plan")
         do{
             guard canLeaveCurrentArea(for:.agent) else{status.stringValue="Finish the current local action first.";return}
+#if PARADISE_HOSTED_AGENT
+            if inlineRecall != nil{guard inlineRecall?.canLeaveHostedRoute==true else{status.stringValue="Finish the current private recall action first.";return};closeRecall(restore:true)}
+#endif
             try privateDir(d)
 #if PARADISE_HOSTED_AGENT
             let panel:LocalAgentPanel
@@ -798,7 +827,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
                 guard inlineAgent?.bridge.child.isRunning != true else{status.stringValue="Waiting for the local Agent connection to close.";return}
                 inlineAgent?.closeResources()
                 let bridge=try DemoBridge(executable:bin("node").path,script:resource("packages/agent-host/local-bridge.mjs"),extra:["11434",bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path])
-                panel=LocalAgentPanel(bridge:bridge,hostedIn:window,onShowChat:{[weak self] in self?.openLocalAgent()})
+                panel=LocalAgentPanel(bridge:bridge,hostedIn:window,onShowChat:{[weak self] in self?.openLocalAgent()},onOpenRecall:{[weak self] in self?.openRecall()})
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY
                 panel.onSearchInvalidated={[weak self] in self?.invalidateHostedSearch()}
 #endif
@@ -820,7 +849,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
 #if PARADISE_HOSTED_AGENT
     @objc private func showAgentHome(){
-        guard !shuttingDown,inlineAgent?.busy != true,let home=agentHome else{return}
+        guard !shuttingDown,inlineAgent?.busy != true,inlineRecall==nil,let home=agentHome else{return}
         inlineAgent?.setHostedVisible(false)
         pages[.agent]=home;_ = showArea(.agent);scrollRouteToTop()
     }
@@ -1055,11 +1084,65 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
     }
 #endif
+    @objc func openAgentCompanion(){
+#if PARADISE_HOSTED_AGENT
+        openLocalAgent()
+        if area == .agent,let panel=inlineAgent,panel.contentSurface.window===window{panel.revealHostedCompanion()}
+#else
+        openCompanion()
+#endif
+    }
     @objc func openRecall(){
         let d=root.appendingPathComponent("recall")
-        do{try privateDir(d);child("private recall",bin("companion"),["--private-recall",bin("node").path,resource("packages/recall/native-bridge.mjs"),d.path],cwd:root)}
-        catch{status.stringValue="Private recall unavailable"}
+        do{
+            guard canLeaveCurrentArea(for:.agent) else{status.stringValue="Finish the current local action first.";return}
+#if PARADISE_HOSTED_AGENT
+            guard !shuttingDown,inlineAgent?.busy != true else{status.stringValue="Finish the current Agent action first.";return}
+            if inlineRecall != nil{return}
+            guard retiredRecallHost?.isRunning != true else{status.stringValue="Private recall is locking. Try again in a moment.";return}
+            try privateDir(d)
+            let bridge=try DemoBridge(executable:bin("node").path,script:resource("packages/recall/native-bridge.mjs"),extra:[d.resolvingSymlinksInPath().path])
+            let panel=RecallPanel(bridge:bridge,hostedIn:window)
+            recallReturnPage=pages[.agent] ?? agentHome
+            recallReturnFocus=agentSurface != nil && pages[.agent]===agentSurface ? inlineAgent?.recallShortcut:recall
+            recallReturnOffset=routeScroll.contentView.bounds.origin
+            recallBack.target=self;recallBack.action=#selector(returnFromRecall);recallBack.setAccessibilityLabel("Lock private recall and return to Agent")
+            let surface=NSStackView(views:[recallBack,panel.contentSurface]);surface.orientation = .vertical;surface.alignment = .leading;surface.spacing=ParadiseTheme.spaceSM
+            panel.contentSurface.widthAnchor.constraint(equalTo:surface.widthAnchor).isActive=true
+            inlineAgent?.setHostedVisible(false)
+            inlineRecall=panel;recallSurface=surface;pages[.agent]=surface
+            guard showArea(.agent) else{closeRecall(restore:false);return}
+            scrollRouteToTop();status.stringValue="Private recall · encrypted local references"
+            window.makeFirstResponder(panel.passphrase)
+#else
+            try privateDir(d);child("private recall",bin("companion"),["--private-recall",bin("node").path,resource("packages/recall/native-bridge.mjs"),d.path],cwd:root)
+#endif
+        }catch{status.stringValue="Private recall unavailable"}
     }
+#if PARADISE_HOSTED_AGENT
+    @objc fileprivate func returnFromRecall(){
+        guard inlineRecall?.canLeaveHostedRoute==true else{status.stringValue="Finish the current private recall action first.";return}
+        closeRecall(restore:true)
+    }
+    private func closeRecall(restore:Bool){
+        guard let panel=inlineRecall else{return}
+        // Invalidate private UI synchronously, drain at most the already
+        // accepted action then EOF. Never retain a passphrase, selected
+        // reference, host capability or a hidden decrypted Recall surface.
+        panel.closeResources();retiredRecallHost=panel.bridge.child
+        inlineRecall=nil;recallSurface=nil
+        pages[.agent]=recallReturnPage ?? agentHome
+        let focus=recallReturnFocus,offset=recallReturnOffset
+        recallReturnPage=nil;recallReturnFocus=nil;recallReturnOffset=nil
+        if restore && !shuttingDown && area == .agent{
+            renderNavigation();synchronizeHostedVisibility();window.contentView?.layoutSubtreeIfNeeded()
+            if let offset=offset{routeScroll.contentView.scroll(to:offset);routeScroll.reflectScrolledClipView(routeScroll.contentView)}
+            status.stringValue=routeStatus(.agent)
+            if let focus=focus,focus.window===window{window.makeFirstResponder(focus)}
+            else{focusCurrentRoute()}
+        }
+    }
+#endif
     func seed(_ d:URL,duplicate:Bool)throws{
         try privateDir(d)
         let fm=FileManager.default
@@ -1133,6 +1216,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
 #endif
 #if PARADISE_HOSTED_AGENT
+        if inlineRecall != nil{closeRecall(restore:false)}
+        if let host=retiredRecallHost{
+            let deadline=Date().addingTimeInterval(3)
+            while host.isRunning && Date()<deadline{Thread.sleep(forTimeInterval:0.025)}
+            running.append(host)
+        }
         if let panel=inlineAgent{
             panel.closeResources()
             running.append(panel.bridge.child)
@@ -1145,11 +1234,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         while Date()<until && running.contains(where:{$0.isRunning}){Thread.sleep(forTimeInterval:0.025)}
     }
     func applicationDidResignActive(_ notification:Notification){
+#if PARADISE_HOSTED_AGENT
+        if inlineRecall != nil{closeRecall(restore:true)}
+#endif
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
         pendingSearchOpen=nil;ParadiseSearchPanel.invalidate(in:window)
 #endif
     }
     func windowWillMiniaturize(_ notification:Notification){
+#if PARADISE_HOSTED_AGENT
+        if inlineRecall != nil{closeRecall(restore:true)}
+#endif
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
         pendingSearchOpen=nil;ParadiseSearchPanel.invalidate(in:window)
 #endif
@@ -1254,6 +1349,16 @@ struct LauncherEntry {
             guard wait({l.hasInlineBoard}) else{failSmoke(62)}
 #endif
             l.agentNav.performClick(nil);guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(63)}
+            l.openRecall()
+            guard l.hasInlineRecall,l.window.contentView===shell,l.children["private recall"]==nil else{failSmoke(67)}
+            l.returnFromRecall()
+            guard wait({l.recallHostStopped}),l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(68)}
+            l.openRecall()
+            guard l.hasInlineRecall else{failSmoke(67)}
+            l.communityNav.performClick(nil)
+            guard wait({l.recallHostStopped}),l.area == .community,l.window.contentView===shell else{failSmoke(69)}
+            l.agentNav.performClick(nil)
+            guard l.hasInlineAgent,l.agentSessionIdle,l.window.contentView===shell else{failSmoke(68)}
 #endif
             guard wait({l.children["workspace"]?.isRunning == true}) else{failSmoke(7)}
             guard l.children["Sanguine Terminal"]==nil,l.children["local node settings"]==nil else{failSmoke(36)}

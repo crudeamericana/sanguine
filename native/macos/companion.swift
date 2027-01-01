@@ -89,11 +89,19 @@ final class DemoBridge {
             DispatchQueue.main.async { done(response) }
         }
     }
+    // Recall only: let the sole current serialized operation finish, then
+    // signal EOF so the private host can zeroize its key and release state.
+    // The panel has already revoked presentation and cannot submit more work.
+    func finishInput(){queue.async{[self] in try? self.input.fileHandleForWriting.close()}}
     deinit { try? input.fileHandleForWriting.close() }
 }
 
-final class RecallPanel: NSObject {
-    let window = NSPanel(contentRect:NSRect(x:0,y:0,width:470,height:420),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+private final class RecallScrollDocument:NSView{override var isFlipped:Bool{true}}
+final class RecallPanel: NSObject,NSTextFieldDelegate {
+    let window:NSWindow
+    let contentSurface:NSView
+    private let hosted:Bool
+    private var closed=false
     let passphrase=NSSecureTextField()
     let unlock=NSButton(title:"Unlock private recall",target:nil,action:nil)
     let toggle=NSButton(title:"Enable selected capture",target:nil,action:nil)
@@ -103,71 +111,161 @@ final class RecallPanel: NSObject {
     let prepare=NSButton(title:"Preview selected handoff",target:nil,action:nil)
     let delete=NSButton(title:"Delete selected reference",target:nil,action:nil)
     let status=NSTextField(wrappingLabelWithString:"Locked. No automatic capture.")
+    private let lockedForm=NSStackView(),unlockedForm=NSStackView(),captureForm=NSStackView(),resultActions=NSStackView()
+    private let selectedText=NSTextField(wrappingLabelWithString:"")
+    private var selectionSummary="",selectedQuery:String?
+    private var deleteAlert:NSAlert?
+    private weak var deleteReview:NSTextView?
     var last:DemoReply?
     var busy=false
     var opened=false
     var paused=true
     var selected=false
     let bridge:DemoBridge
-    init(bridge:DemoBridge){
-        self.bridge=bridge
+    var canLeaveHostedRoute:Bool{!busy && deleteAlert==nil}
+    init(bridge:DemoBridge,hostedIn:NSWindow?=nil){
+        self.bridge=bridge;hosted=hostedIn != nil
+        window=hostedIn ?? NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:580),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+        let stack=NSStackView();contentSurface=stack
         super.init()
-        window.title="Paradise · Private recall"
-        window.isReleasedWhenClosed=false
-        passphrase.placeholderString="Local vault passphrase"
+        if !hosted{window.title="Paradise · Private recall";window.isReleasedWhenClosed=false;window.backgroundColor=ParadiseTheme.background}
+        passphrase.placeholderString="Local vault passphrase (12+ characters)"
         label.placeholderString="Reference label"
         excerpt.placeholderString="Paste selected text only"
-        query.placeholderString="Search selected references"
+        query.placeholderString="Search selected references";query.delegate=self
         let controls:[(NSButton,Selector)]=[(unlock,#selector(unlockVault)),(toggle,#selector(toggleCapture)),(add,#selector(addReference)),(search,#selector(searchReferences)),(prepare,#selector(preview)),(delete,#selector(remove))]
-        for (b,a) in controls { b.target=self;b.action=a }
-        let desc=NSTextField(wrappingLabelWithString:"Only text you deliberately paste. No background recording. Handoff preview never sends automatically.")
-        let stack=NSStackView(views:[desc,passphrase,unlock,toggle,label,excerpt,add,query,search,prepare,delete,status])
-        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
-        stack.edgeInsets=NSEdgeInsets(top:16,left:16,bottom:16,right:16)
-        window.contentView=stack
-        window.center()
+        for (b,a) in controls {b.target=self;b.action=a;b.setAccessibilityLabel(b.title)}
+        for field in [passphrase,label,excerpt,query]{field.setAccessibilityLabel(field.placeholderString ?? "")}
+        func heading(_ title:String,_ large:Bool=false)->NSTextField{
+            let text=NSTextField(labelWithString:title);text.font = .systemFont(ofSize:large ? ParadiseTheme.headingSize:ParadiseTheme.titleSize,weight:.semibold);text.textColor=large ? ParadiseTheme.heading:ParadiseTheme.text;return text
+        }
+        func body(_ text:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:text);field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=ParadiseTheme.secondary;return field}
+        func group(_ stack:NSStackView,_ views:[NSView],inset:CGFloat=0){
+            stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
+            for view in views{
+                stack.addArrangedSubview(view)
+                if view is NSTextField || view is NSStackView{view.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*inset).isActive=true}
+            }
+        }
+        let buttons=NSStackView(views:[prepare,delete]);buttons.orientation = .horizontal;buttons.spacing=ParadiseTheme.spaceSM
+        let find=NSStackView(views:[query,search]);find.orientation = .horizontal;find.spacing=ParadiseTheme.spaceSM
+        query.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        search.setContentHuggingPriority(.required,for:.horizontal)
+        status.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Recall status")
+        selectedText.font = .systemFont(ofSize:ParadiseTheme.bodySize);selectedText.textColor=ParadiseTheme.text;selectedText.isSelectable=true;selectedText.setAccessibilityLabel("Selected local reference")
+        group(resultActions,[heading("Selected reference"),selectedText,buttons])
+        group(captureForm,[heading("Save a selected reference"),label,excerpt,add])
+        group(lockedForm,[heading("Unlock your encrypted vault"),body("Use your own local passphrase. On a new vault, this becomes its passphrase. Nothing is sent to an AI."),passphrase,unlock])
+        group(unlockedForm,[heading("Selected capture"),body("Capture only the text you explicitly paste. No recording, clipboard monitoring or automatic handoff."),toggle,captureForm,heading("Find a reference"),find,resultActions])
+        group(stack,[heading("Private recall",true),body("Your private, encrypted references stay on this Mac. A handoff preview never sends automatically."),lockedForm,unlockedForm,status],inset:ParadiseTheme.spaceLG)
+        stack.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
+        for button in [unlock,add,search]{ParadiseTheme.styleButton(button,emphasized:true)}
+        if !hosted{
+            let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.drawsBackground=false
+            let doc=RecallScrollDocument();doc.addSubview(stack);stack.translatesAutoresizingMaskIntoConstraints=false
+            NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:doc.leadingAnchor),stack.trailingAnchor.constraint(equalTo:doc.trailingAnchor),stack.topAnchor.constraint(equalTo:doc.topAnchor),stack.bottomAnchor.constraint(equalTo:doc.bottomAnchor)])
+            scroll.documentView=doc;doc.translatesAutoresizingMaskIntoConstraints=false;doc.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
+            window.contentView=scroll;window.center()
+        }
+        bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{guard let self=self,!self.closed else{return};self.invalidatePrivateState();self.status.stringValue="Vault connection closed. Reopen private recall.";self.refresh()}}
         refresh()
     }
     func refresh(){
-        unlock.isEnabled = !opened && !busy
-        passphrase.isEnabled = !opened && !busy
-        toggle.isEnabled = opened && !busy
-        toggle.title = paused ? "Enable selected capture" : "Pause selected capture"
-        add.isEnabled = opened && !paused && !busy
+        unlock.isEnabled = !opened && !busy && !closed && bridge.child.isRunning
+        passphrase.isEnabled = unlock.isEnabled
+        toggle.isEnabled = opened && !busy && !closed
+        toggle.title = paused ? "Enable selected capture" : "Pause selected capture";toggle.setAccessibilityLabel(toggle.title)
+        add.isEnabled = opened && !paused && !busy && !closed
         label.isEnabled = add.isEnabled;excerpt.isEnabled=add.isEnabled
-        query.isEnabled=opened && !busy;search.isEnabled=query.isEnabled
-        prepare.isEnabled=opened && selected && !busy;delete.isEnabled=prepare.isEnabled
+        query.isEnabled=opened && !busy && !closed;search.isEnabled=query.isEnabled
+        prepare.isEnabled=opened && selected && selectedQuery==query.stringValue && !busy && !closed;delete.isEnabled=prepare.isEnabled
+        lockedForm.isHidden=opened;unlockedForm.isHidden = !opened
+        captureForm.isHidden=paused
+        resultActions.isHidden = !selected
+        if hosted,contentSurface.window===window{window.recalculateKeyViewLoop()}
+    }
+    private func invalidateSelection(){selected=false;selectedQuery=nil;selectionSummary="";selectedText.stringValue=""}
+    private func invalidatePrivateState(){
+        opened=false;paused=true;busy=false;last=nil;invalidateSelection()
+        for field in [passphrase,label,excerpt,query]{field.stringValue=""}
+    }
+    func controlTextDidChange(_ notification:Notification){
+        guard notification.object as? NSTextField===query else{return}
+        invalidateSelection();last=nil
+        status.stringValue="Search to select one reference.";refresh()
     }
     func request(_ m:[String:Any],done:@escaping(DemoReply)->Void){
-        guard !busy else{return};busy=true;last=nil;refresh()
+        guard !closed,!busy,bridge.child.isRunning,(!hosted || contentSurface.window===window) else{return}
+        busy=true;last=nil;refresh()
         bridge.call(m){reply in
+            guard !self.closed,(!self.hosted || self.contentSurface.window===self.window) else{return}
             self.busy=false;self.last=reply
             self.status.stringValue=reply?.text ?? "Vault unavailable"
-            if let r=reply, r.ok{done(r)}
+            if let r=reply,r.ok{done(r)}
+            else if reply==nil{self.invalidatePrivateState();self.status.stringValue="Vault unavailable. Reopen private recall."}
+            else{self.invalidateSelection()}
             self.refresh()
         }
     }
     @objc func unlockVault(){
+        guard !opened,!busy,!closed else{return}
         let p=passphrase.stringValue;passphrase.stringValue=""
         request(["kind":"unlock","passphrase":p,"approved":true]){r in
             self.opened=true;self.paused=r.text=="Capture paused"
         }
     }
     @objc func toggleCapture(){
+        guard opened,!busy,!closed else{return}
         let next = !paused
-        request(["kind":"pause","value":next,"approved":true]){_ in self.paused=next}
+        request(["kind":"pause","value":next,"approved":true]){_ in self.paused=next;if next{self.label.stringValue="";self.excerpt.stringValue=""}}
     }
     @objc func addReference(){
+        guard opened,!paused,!busy,!closed else{return}
         request(["kind":"add","label":label.stringValue,"text":excerpt.stringValue,"approved":true]){_ in
-            self.label.stringValue="";self.excerpt.stringValue="";self.selected=false
+            self.label.stringValue="";self.excerpt.stringValue="";self.invalidateSelection()
         }
     }
     @objc func searchReferences(){
-        selected=false
-        request(["kind":"search","query":query.stringValue,"approved":true]){r in self.selected=r.count==1}
+        guard opened,!busy,!closed else{return}
+        let exactQuery=query.stringValue
+        invalidateSelection()
+        request(["kind":"search","query":exactQuery,"approved":true]){r in
+            if r.count==1 && self.query.stringValue==exactQuery{
+                self.selected=true;self.selectedQuery=exactQuery;self.selectionSummary=r.text
+                self.selectedText.stringValue=r.text;self.status.stringValue="One matching reference. Nothing sent."
+            }
+        }
     }
-    @objc func preview(){request(["kind":"prepare","approved":true]){_ in}}
-    @objc func remove(){request(["kind":"delete","approved":true]){_ in self.selected=false}}
+    @objc func preview(){
+        guard opened,selected,selectedQuery==query.stringValue,!busy,!closed else{return}
+        request(["kind":"prepare","approved":true]){r in self.selectedText.stringValue=r.text;self.status.stringValue="Preview only · not sent"}
+    }
+    @objc func remove(){
+        guard opened,selected,selectedQuery==query.stringValue,!busy,!closed else{return}
+        if hosted{
+            let alert=NSAlert();alert.alertStyle = .warning;alert.messageText="Delete this private reference?";alert.informativeText="Review the exact selected reference. This removes it from your encrypted local vault."
+            let review=NSTextView(frame:NSRect(x:0,y:0,width:420,height:160));review.string=selectionSummary;review.isEditable=false;review.font = .systemFont(ofSize:ParadiseTheme.bodySize);review.setAccessibilityLabel("Exact selected reference")
+            review.isVerticallyResizable=true;review.isHorizontallyResizable=false;review.autoresizingMask=[.width];review.textContainer?.widthTracksTextView=true
+            let scroll=NSScrollView(frame:review.frame);scroll.hasVerticalScroller=true;scroll.documentView=review;alert.accessoryView=scroll
+            let cancel=alert.addButton(withTitle:"Cancel");cancel.keyEquivalent="\r"
+            let destructive=alert.addButton(withTitle:"Delete reference");destructive.hasDestructiveAction=true;destructive.keyEquivalent=""
+            deleteAlert=alert;deleteReview=review
+            let approved=alert.runModal() == .alertSecondButtonReturn
+            review.string="";deleteAlert=nil;deleteReview=nil
+            guard approved,!closed,selected,selectedQuery==query.stringValue else{return}
+        }
+        request(["kind":"delete","approved":true]){_ in self.invalidateSelection()}
+    }
+    func closeResources(){
+        guard !closed else{return};closed=true;invalidatePrivateState()
+        if let alert=deleteAlert{
+            deleteReview?.string=""
+            if NSApp.modalWindow===alert.window{NSApp.abortModal();alert.window.orderOut(nil)}
+            deleteAlert=nil;deleteReview=nil
+        }
+        status.stringValue="Locked. No automatic capture.";refresh()
+        bridge.finishInput()
+    }
 }
 
 final class CodingPanel:NSObject {
@@ -361,6 +459,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     let window:NSWindow
     private let hosted:Bool
     private let onShowChat:(()->Void)?
+    private let onOpenRecall:(()->Void)?
     private var hostedVisible=false,resourcesClosed=false
     private(set) var contentSurface:NSView=NSView()
     var hasHostedAppearance:Bool{hosted && sharedAppearance != nil}
@@ -403,6 +502,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         return true
     }
     let petView=CompanionPetView(frame:.zero)
+    private let desktopPetView=CompanionPetView(frame:.zero)
+    private let desktopPetStatus=NSTextField(wrappingLabelWithString:"No agent connected")
+    private let companionContext=NSStackView()
+    private let companionDisclosure=NSButton(title:"Companion",target:nil,action:nil)
+    let recallShortcut=NSButton(title:"Private recall",target:nil,action:nil)
     let petReduced=NSButton(checkboxWithTitle:"Reduce motion",target:nil,action:nil)
     let petColor=NSPopUpButton(),petAccessory=NSPopUpButton(),petAnimation=NSPopUpButton()
     let petHide=NSButton(title:"Hide companion",target:nil,action:nil)
@@ -445,6 +549,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     private let connectionDetails=NSStackView()
     private let chatWorkspace=NSStackView()
     private let localDownloadDetails=NSStackView()
+    private var localModelRow:NSStackView?,recommendationRow:NSStackView?,downloadActionRow:NSStackView?,planModelGroup:NSStackView?
     private let localDownloadDisclosure=NSButton(title:"Find a model for this Mac",target:nil,action:nil)
     private let reopenConnection=NSButton(title:"Reopen AI connection",target:nil,action:nil)
     private var responseConnectionMode:Int?
@@ -453,10 +558,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     let bridge:DemoBridge
     var busy=false,connected=false,closed=false,cloudMode=false,acpMode=false
     var last:DemoReply?
-    init(bridge:DemoBridge,hostedIn:NSWindow?=nil,onShowChat:(()->Void)?=nil){
+    init(bridge:DemoBridge,hostedIn:NSWindow?=nil,onShowChat:(()->Void)?=nil,onOpenRecall:(()->Void)?=nil){
         self.bridge=bridge
         self.hosted=hostedIn != nil
-        self.onShowChat=onShowChat
+        self.onShowChat=onShowChat;self.onOpenRecall=onOpenRecall
         self.window=hostedIn ?? NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:675),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         super.init()
         if !hosted{window.title="Paradise · Agent";window.isReleasedWhenClosed=false;window.delegate=self;window.backgroundColor=ParadiseTheme.background}
@@ -488,12 +593,16 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             let apiHint=NSTextField(wrappingLabelWithString:"Choose a provider and model. Your key is required for each message and is never saved.");apiHint.textColor=ParadiseTheme.secondary
             for button in [discover,planStatus,cloud,send,reopenConnection]{ParadiseTheme.styleButton(button,emphasized:true)}
             localDownloadDetails.orientation = .vertical;localDownloadDetails.alignment = .leading;localDownloadDetails.spacing=ParadiseTheme.spaceSM
-            for view in [scanSpecs,row([recommendations,reviewDownload]),row([downloadStatus,cancelDownload])] as [NSView]{localDownloadDetails.addArrangedSubview(view)}
+            let installed=row([models,connect]),recommendation=row([recommendations,reviewDownload]),downloadActions=row([downloadStatus,cancelDownload])
+            localModelRow=installed;recommendationRow=recommendation;downloadActionRow=downloadActions
+            for view in [scanSpecs,recommendation,downloadActions] as [NSView]{localDownloadDetails.addArrangedSubview(view)}
             localDownloadDisclosure.target=self;localDownloadDisclosure.action=#selector(toggleLocalDownloadDetails)
             localDownloadDisclosure.setButtonType(.toggle);localDownloadDisclosure.setAccessibilityLabel("Show optional local model discovery and download")
             localDownloadDetails.isHidden=true
-            for view in [section("Use an installed model"),localHint,discover,row([models,connect]),localDownloadDisclosure,localDownloadDetails] as [NSView]{localConnections.addArrangedSubview(view)}
-            for view in [section("Use your ChatGPT plan"),planHint,planStatus,row([planAccounts,planSignIn,planCancel]),section("Choose an eligible model"),row([planLoad,planModels,planUse]),row([planSignOut,planUsage])] as [NSView]{planConnections.addArrangedSubview(view)}
+            for view in [section("Use an installed model"),localHint,discover,installed,localDownloadDisclosure,localDownloadDetails] as [NSView]{localConnections.addArrangedSubview(view)}
+            planAccounts.target=self;planAccounts.action=#selector(planAccountSelectionChanged)
+            let planModelsGroup=NSStackView(views:[section("Choose an eligible model"),row([planLoad,planModels,planUse]),planSignOut]);planModelsGroup.orientation = .vertical;planModelsGroup.alignment = .leading;planModelsGroup.spacing=ParadiseTheme.spaceSM;planModelGroup=planModelsGroup
+            for view in [section("Use your ChatGPT plan"),planHint,planStatus,row([planAccounts,planSignIn,planCancel]),planModelsGroup,planUsage] as [NSView]{planConnections.addArrangedSubview(view)}
             for view in [section("Use an API key"),apiHint,row([provider,providerInfo]),cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
             for (group,label) in [(localConnections,localHint),(planConnections,planHint),(apiConnections,apiHint)]{label.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true}
         }else{
@@ -527,13 +636,16 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         let stack:NSStackView
         if hosted{
             connectionDisclosure.title="Choose a connection";ParadiseTheme.styleButton(connectionDisclosure,emphasized:true)
-            showPet.title="Companion window ↗";showPet.toolTip="Optional separate companion window"
+            showPet.title="Open desktop companion ↗";showPet.toolTip="Optional separate companion window"
+            companionDisclosure.setButtonType(.toggle);companionDisclosure.target=self;companionDisclosure.action=#selector(toggleCompanionContext);companionDisclosure.setAccessibilityLabel("Show companion controls")
+            recallShortcut.target=self;recallShortcut.action=#selector(openPrivateRecall);recallShortcut.setAccessibilityLabel("Private recall")
+            companionContext.orientation = .vertical;companionContext.alignment = .leading;companionContext.spacing=ParadiseTheme.spaceMD;companionContext.isHidden=true
             reopenConnection.target=self;reopenConnection.action=#selector(showChat);reopenConnection.setAccessibilityLabel("Reopen AI connection")
-            let sessionActions=NSStackView(views:[connectionDisclosure,reopenConnection,stop,showPet]);sessionActions.orientation = .horizontal;sessionActions.spacing=ParadiseTheme.spaceSM
+            let sessionActions=NSStackView(views:[connectionDisclosure,reopenConnection,stop,recallShortcut,companionDisclosure]);sessionActions.orientation = .horizontal;sessionActions.spacing=ParadiseTheme.spaceSM
             chatWorkspace.orientation = .vertical;chatWorkspace.alignment = .leading;chatWorkspace.spacing=ParadiseTheme.spaceMD
             for view in [conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions] as [NSView]{chatWorkspace.addArrangedSubview(view)}
             for view in [conversation,prompt,cloudKey]{view.widthAnchor.constraint(equalTo:chatWorkspace.widthAnchor).isActive=true}
-            stack=NSStackView(views:[heading,routeHeartbeat,hint,sessionActions,chatWorkspace,response,divider,connectionDetails])
+            stack=NSStackView(views:[heading,routeHeartbeat,hint,sessionActions,chatWorkspace,response,divider,companionContext,connectionDetails])
         }else{
             stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
         }
@@ -551,7 +663,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             scroll.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:scroll.contentView.widthAnchor).isActive=true
             contentSurface=scroll;layoutWidth=content.widthAnchor
         }
-        let widthViews:[NSView]=hosted ? [routeHeartbeat,hint,chatWorkspace,response,divider,connectionDetails]:[routeHeartbeat,hint,conversation,response,prompt,cloudKey,divider,connectionDetails]
+        let widthViews:[NSView]=hosted ? [routeHeartbeat,hint,chatWorkspace,response,divider,companionContext,connectionDetails]:[routeHeartbeat,hint,conversation,response,prompt,cloudKey,divider,connectionDetails]
         for view in widthViews{view.widthAnchor.constraint(equalTo:layoutWidth,constant:-2*ParadiseTheme.spaceLG).isActive=true}
         if hosted{for group in [localConnections,planConnections,apiConnections]{group.widthAnchor.constraint(equalTo:connectionDetails.widthAnchor).isActive=true}}
         connectionMode.widthAnchor.constraint(equalTo:connectionDetails.widthAnchor).isActive=true
@@ -575,8 +687,21 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         let motion=NSStackView(views:[NSTextField(labelWithString:"Animation"),petAnimation,petReduced]);motion.orientation = .horizontal;motion.spacing=6
         appearanceLabel.font = .systemFont(ofSize:ParadiseTheme.metadataSize);appearanceLabel.textColor=ParadiseTheme.secondary
         appearanceLabel.widthAnchor.constraint(equalToConstant:260).isActive=true
-        let ps=NSStackView(views:[petView,petStatus,petChat,appearanceLabel,colors,motion,petPin,petHide])
-        ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=7;ps.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12);pet.contentView=ps
+        let ps:NSStackView
+        if hosted{
+            let contextHeading=section("Companion appearance")
+            let controls=NSStackView(views:[appearanceLabel,colors,motion,showPet]);controls.orientation = .vertical;controls.alignment = .leading;controls.spacing=ParadiseTheme.spaceSM
+            let previewRow=NSStackView(views:[petView,controls]);previewRow.orientation = .horizontal;previewRow.alignment = .centerY;previewRow.spacing=ParadiseTheme.spaceXL
+            companionContext.addArrangedSubview(contextHeading);companionContext.addArrangedSubview(previewRow)
+            previewRow.widthAnchor.constraint(lessThanOrEqualTo:companionContext.widthAnchor).isActive=true
+            desktopPetView.widthAnchor.constraint(equalToConstant:260).isActive=true
+            desktopPetView.heightAnchor.constraint(equalToConstant:126).isActive=true
+            desktopPetStatus.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold);desktopPetStatus.textColor=ParadiseTheme.text
+            desktopPetStatus.widthAnchor.constraint(equalToConstant:260).isActive=true;desktopPetStatus.setAccessibilityLabel("Agent activity status")
+            ps=NSStackView(views:[desktopPetView,desktopPetStatus,petChat,petPin,petHide])
+        }else{ps=NSStackView(views:[petView,petStatus,petChat,appearanceLabel,colors,motion,petPin,petHide])}
+        ps.orientation = .vertical;ps.alignment = .leading;ps.spacing=ParadiseTheme.spaceSM;ps.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceMD,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceMD,right:ParadiseTheme.spaceMD);pet.contentView=ps
+        if hosted{let size=ps.fittingSize;pet.setContentSize(NSSize(width:max(284,ceil(size.width)),height:max(240,ceil(size.height))))}
         petChat.setAccessibilityLabel("Talk to your agent")
         bridge.child.terminationHandler={[weak self] _ in DispatchQueue.main.async{self?.agentTransportLost()}}
         refresh()
@@ -593,6 +718,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             response.stringValue=connected ? "Connection settings. Your agent remains selected." : "Choose an AI to start chatting. You can use Paradise without one."
         }
     }
+    @objc private func planAccountSelectionChanged(){guard hosted else{return};refresh();window.recalculateKeyViewLoop()}
     @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on;if !hosted || hostedVisible{window.recalculateKeyViewLoop()}}
     @objc private func toggleLocalDownloadDetails(){
         guard !downloadActive else{localDownloadDisclosure.state = .on;return}
@@ -611,6 +737,12 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         connectionDetails.isHidden=closed || connectionDisclosure.state != .on
         if downloadActive{localDownloadDisclosure.state = .on;localDownloadDetails.isHidden=false}
         localDownloadDisclosure.isEnabled = !busy && !closed && !downloadActive
+        localModelRow?.isHidden=models.numberOfItems==0
+        recommendationRow?.isHidden=recommendations.numberOfItems==0
+        downloadActionRow?.isHidden = !downloadActive
+        planAccounts.isHidden = !planReady;planSignIn.isHidden = !planReady;planCancel.isHidden = !planWaiting
+        planModelGroup?.isHidden = !planReady || planAccounts.indexOfSelectedItem<=0
+        planModels.isHidden=planModels.numberOfItems==0;planUse.isHidden=planModels.numberOfItems==0
     }
     @objc private func toggleConnectionDetails(){
         connectionDetails.isHidden = connectionDisclosure.state != .on
@@ -633,7 +765,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     private func refreshStreamFixture(){
         guard fixtureConfig != nil else{return}
         connectionDisclosure.isHidden=true;connectionDetails.isHidden=true;grant.isHidden=true;chatWorkspace.isHidden=false
-        cloudKey.isHidden=true;showPet.isHidden=true;grant.state = .off;cloudKey.stringValue=""
+        cloudKey.isHidden=true;showPet.isHidden=true;recallShortcut.isHidden=true;companionDisclosure.isHidden=true;companionContext.isHidden=true;grant.state = .off;cloudKey.stringValue=""
         prompt.isEnabled = !busy && !closed && !resourcesClosed && (!hosted || hostedVisible)
         send.isEnabled=prompt.isEnabled
         stop.isEnabled=fixtureStream != nil && fixtureBinding != nil && !closed
@@ -760,6 +892,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         planStatus.isEnabled = !busy && !closed;planAccounts.isEnabled = !busy && !closed && !planWaiting;planSignIn.isEnabled = planAccounts.isEnabled && planReady
         planCancel.isEnabled = !busy && !closed && planWaiting;planLoad.isEnabled = planAccounts.isEnabled && planReady && planAccounts.indexOfSelectedItem>0;planModels.isEnabled = !busy && !closed && !planWaiting;planUse.isEnabled = planModels.isEnabled && planModels.numberOfItems>0;planSignOut.isEnabled = planLoad.isEnabled
         stop.isEnabled = !closed
+        recallShortcut.isEnabled = hosted && !busy && !resourcesClosed
         updateHostedSessionPresentation()
         refreshHeartbeatAppearance()
 #if PARADISE_AGENT_STREAM_FIXTURE
@@ -780,7 +913,11 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         let cosmetics=sharedAppearance ?? CompanionPetView.freeRecipe(color:petColor.indexOfSelectedItem,accessory:petAccessory.indexOfSelectedItem,animation:petAnimation.indexOfSelectedItem)
         petColor.isEnabled=sharedAppearance==nil;petAccessory.isEnabled=sharedAppearance==nil
         petAnimation.isEnabled = sharedAppearance==nil && petReduced.state != .on
-        _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
+        _=petView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown" || (hosted && (!hostedVisible || companionContext.isHidden)))
+        if hosted{
+            desktopPetStatus.stringValue=petStatus.stringValue
+            _=desktopPetView.setState(state,cosmetics:cosmetics,reducedMotion:petReduced.state == .on || state=="unknown")
+        }
     }
     @discardableResult private func acceptAppearance(_ recipe:[String:Any]?)->Bool{
         // Same data-only validation used by the standalone supervised pipe.
@@ -799,8 +936,27 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         let reader=AppearancePipeReader();appearanceReader=reader
         reader.start{[weak self] recipe in _=self?.acceptAppearance(recipe)}
     }
+    @objc private func openPrivateRecall(){guard hosted,hostedVisible,!busy,!resourcesClosed else{return};onOpenRecall?()}
+    func revealHostedCompanion(){
+        guard hosted,hostedVisible,!resourcesClosed else{return}
+        companionDisclosure.state = .on;toggleCompanionContext()
+        contentSurface.layoutSubtreeIfNeeded()
+        companionDisclosure.scrollToVisible(companionDisclosure.bounds);window.makeFirstResponder(companionDisclosure)
+    }
+    @objc private func toggleCompanionContext(){
+        guard hosted,hostedVisible,!resourcesClosed else{return}
+        companionContext.isHidden=companionDisclosure.state != .on
+        refreshHeartbeatAppearance();window.recalculateKeyViewLoop()
+    }
     @objc func updatePetAppearance(){refreshHeartbeatAppearance()}
-    @objc func hidePet(){pet.orderOut(nil)}
+    @objc func hidePet(){
+        pet.orderOut(nil)
+        if hosted,hostedVisible,!resourcesClosed{
+            window.makeKeyAndOrderFront(nil)
+            let target=companionContext.isHidden ? companionDisclosure:showPet
+            target.scrollToVisible(target.bounds);window.makeFirstResponder(target)
+        }
+    }
     private func stopHeartbeatTimer(){heartbeatTimer?.invalidate();heartbeatTimer=nil}
     private func renderDisplayTranscript(){
         invalidateConversationSearch()
@@ -1045,6 +1201,12 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         // Test the real presenter with synthetic text, never a plan login,
         // poll request, keychain lookup or external/provider call.
         let neutral=response.stringValue
+        guard companionContext.isHidden,recallShortcut.isEnabled,!pet.isVisible else{return false}
+        companionDisclosure.state = .on;toggleCompanionContext()
+        guard !companionContext.isHidden,petView.window===window,!pet.isVisible else{return false}
+        petColor.selectItem(at:1);updatePetAppearance()
+        companionDisclosure.state = .off;toggleCompanionContext()
+        guard companionContext.isHidden,!pet.isVisible,last==nil,!connected else{return false}
         guard chatWorkspace.isHidden,stop.isHidden,reopenConnection.isHidden,!connectionDetails.isHidden,localDownloadDetails.isHidden else{return false}
         localDownloadDisclosure.state = .on;toggleLocalDownloadDetails()
         guard !localDownloadDetails.isHidden else{return false}
@@ -1085,7 +1247,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         // optional pet and scoped presentation state; repeated shutdown is safe.
         pet.orderOut(nil);disconnect();bridge.close()
         cloudKey.stringValue="";grant.state = .off;stopHeartbeatTimer();planPoll?.invalidate();planPoll=nil
-        clearDisplayTranscript();acceptAppearance(nil);petView.clear()
+        clearDisplayTranscript();acceptAppearance(nil);petView.clear();desktopPetView.clear()
     }
 }
 
@@ -1376,7 +1538,20 @@ if agentSmoke {
     p.toggle.performClick(nil);guard wait({p.paused && !p.busy}),!p.add.isEnabled else{exit(26)}
     p.delete.performClick(nil);guard wait({p.last?.text=="Selected reference deleted" && !p.busy}) else{exit(27)}
     p.search.performClick(nil);guard wait({p.last?.text=="No matching references" && !p.busy}) else{exit(28)}
-    print("PASS: actual native secure recall unlock, opt-in selected capture, local search, unsent handoff preview, pause and delete under denied network.")
+    p.closeResources();guard wait({!rb.child.isRunning}),p.last==nil,!p.opened,!p.selected,p.passphrase.stringValue.isEmpty else{exit(29)}
+    let hostedBridge:DemoBridge
+    do{hostedBridge=try DemoBridge(executable:args[1],script:args[2],extra:[args[3]])}catch{exit(29)}
+    let shell=NSWindow(contentRect:NSRect(x:0,y:0,width:850,height:620),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let hosted=RecallPanel(bridge:hostedBridge,hostedIn:shell)
+    shell.contentView=hosted.contentSurface;shell.makeKeyAndOrderFront(nil)
+    guard !hosted.opened,!hosted.selected,!hosted.add.isEnabled,hosted.contentSurface.window===shell else{exit(29)}
+    hosted.passphrase.stringValue="synthetic recall passphrase for CI only";hosted.unlock.performClick(nil)
+    guard wait({hosted.opened && hosted.paused && !hosted.busy}) else{exit(29)}
+    hosted.query.stringValue="orchid";hosted.search.performClick(nil)
+    guard wait({hosted.last?.text=="No matching references" && !hosted.busy}) else{exit(29)}
+    hosted.closeResources();guard wait({!hostedBridge.child.isRunning}),hosted.last==nil,!hosted.opened,!hosted.selected,hosted.query.stringValue.isEmpty else{exit(29)}
+    shell.orderOut(nil)
+    print("PASS: actual native secure recall unlock, opt-in selected capture, local search, unsent handoff preview, pause and delete under denied network; hosted reopen, lock, EOF and private state cleared.")
 } else if args == ["--smoke"] || demoMode {
     guard companion.window.isVisible, companion.window.level == .normal,
           !companion.chat.isVisible, companion.window.isMovableByWindowBackground,
