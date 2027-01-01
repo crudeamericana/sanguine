@@ -178,7 +178,7 @@ final class SpatialBoardView:NSView {
                 let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold),.foregroundColor:ParadiseTheme.text]
                 (item.title as NSString).draw(in:NSRect(x:f.minX+8,y:f.minY+8,width:f.width-16,height:18),withAttributes:attrs)
                 if f.height>42 {
-                    let body=item.text.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false).dropFirst().first.map(String.init) ?? ""
+                    let body=item.text.split(separator:"\n",omittingEmptySubsequences:false).dropFirst().joined(separator:"\n")
                     let bodyAttrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:ParadiseTheme.metadataSize),.foregroundColor:ParadiseTheme.secondary]
                     (body as NSString).draw(in:NSRect(x:f.minX+8,y:f.minY+29,width:f.width-16,height:f.height-37),withAttributes:bodyAttrs)
                 }
@@ -336,13 +336,16 @@ final class ToolBridge {
 // Built-in local preview. It never accepts URLs, opens a remote page, or runs page scripts.
 // This is not the separately reviewed agent-controlled Chromium runtime.
 final class LocalWebPreview:NSObject,WKNavigationDelegate,WKUIDelegate,NSWindowDelegate {
-    let window=NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:340),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+    let window:NSPanel?
+    private(set) var contentSurface:NSView=NSView()
+    var onVisibilityChanged:(()->Void)?
     let web:WKWebView
     let details=NSButton(title:"Open local details",target:nil,action:nil)
     let home=NSButton(title:"Home",target:nil,action:nil)
     let close=NSButton(title:"Close",target:nil,action:nil)
     var loaded=false,showingDetails=false
-    override init(){
+    init(hosted:Bool=false){
+        window=hosted ? nil:NSPanel(contentRect:NSRect(x:0,y:0,width:480,height:340),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript=false
@@ -350,27 +353,28 @@ final class LocalWebPreview:NSObject,WKNavigationDelegate,WKUIDelegate,NSWindowD
         web=WKWebView(frame:.zero,configuration:config)
         super.init()
         web.navigationDelegate=self;web.uiDelegate=self
-        window.title="Paradise · Offline web preview";window.delegate=self;window.isReleasedWhenClosed=false
+        window?.title="Paradise · Offline web preview";window?.delegate=self;window?.isReleasedWhenClosed=false
         for (button,action) in [(home,#selector(showHome)),(details,#selector(showDetails)),(close,#selector(stop))]{button.target=self;button.action=action}
         let row=NSStackView(views:[home,details,close]);row.orientation = .horizontal;row.spacing=8
         let stack=NSStackView(views:[NSTextField(labelWithString:"Local example only · no websites or accounts"),row,web])
         stack.orientation = .vertical;stack.spacing=8;stack.edgeInsets=NSEdgeInsets(top:12,left:12,bottom:12,right:12)
         web.heightAnchor.constraint(greaterThanOrEqualToConstant:220).isActive=true
         web.widthAnchor.constraint(greaterThanOrEqualToConstant:420).isActive=true
-        window.contentView=stack;window.center()
+        contentSurface=stack
+        if let window=window{window.contentView=stack;window.center()}else{contentSurface.isHidden=true}
     }
     static func permits(_ url:URL?)->Bool {url?.absoluteString=="about:blank"}
     func render(detail:Bool){
         loaded=false;showingDetails=detail;web.stopLoading()
         let title=detail ? "Local workspace details" : "Paradise offline preview"
         let text=detail ? "Your tools remain local. This preview does not connect to a website." : "A small native web surface for local content."
-        let html="<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>"+title+"</title><style>body{font:16px system-ui;margin:24px;background:#1C080E;color:#F6E7EB}h1{color:#F28B9D}</style></head><body><h1>"+title+"</h1><p>"+text+"</p></body></html>"
+        let html="<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>"+title+"</title><style>body{font:16px system-ui;margin:24px;background:#211C21;color:#FAF6F7}h1{color:#F0A6B3}@media(prefers-color-scheme:light){body{background:#FFF8F8;color:#21161A}h1{color:#8C1D2C}}</style></head><body><h1>"+title+"</h1><p>"+text+"</p></body></html>"
         web.loadHTMLString(html,baseURL:URL(string:"about:blank"))
     }
     @objc func showHome(){render(detail:false)}
     @objc func showDetails(){render(detail:true)}
-    @objc func stop(){web.stopLoading();loaded=false;window.orderOut(nil)}
-    func show(){window.makeKeyAndOrderFront(nil);showHome()}
+    @objc func stop(){web.stopLoading();loaded=false;if let window=window{window.orderOut(nil)}else{contentSurface.isHidden=true;onVisibilityChanged?()}}
+    func show(){if let window=window{window.makeKeyAndOrderFront(nil)}else{contentSurface.isHidden=false;onVisibilityChanged?()};showHome()}
     func windowWillClose(_ n:Notification){web.stopLoading();loaded=false}
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
         decisionHandler(Self.permits(navigationAction.request.url) && navigationAction.targetFrame?.isMainFrame==true ? .allow : .cancel)
@@ -389,6 +393,48 @@ enum WorkspaceRoute:String {
         switch self {case .catalog:return 0;case .media:return 1;case .browser:return 2;case .templates,.canvas,.remix:return 3}
     }
 }
+// One in-window disclosure per actual creative workflow. These contain
+// original reviewed controls, not a second copy of data or approval state.
+private final class CanvasWorkflowSection:NSStackView {
+    private let disclosure=NSButton(title:"",target:nil,action:nil)
+    private let body:NSStackView
+    var onChange:(()->Void)?
+    private let label:String
+    private(set) var expanded=false
+    init(_ label:String,views:[NSView]){
+        self.label=label;body=NSStackView(views:views)
+        super.init(frame:.zero)
+        orientation = .vertical;alignment = .leading;spacing=ParadiseTheme.spaceSM
+        body.orientation = .vertical;body.alignment = .leading;body.spacing=ParadiseTheme.spaceMD
+        body.edgeInsets=NSEdgeInsets(top:4,left:12,bottom:12,right:12)
+        disclosure.title=label;disclosure.setButtonType(.toggle);disclosure.isBordered=false;disclosure.alignment = .left
+        disclosure.imagePosition = .imageLeading;disclosure.imageHugsTitle=true
+        disclosure.setAccessibilityLabel(label);disclosure.target=self;disclosure.action=#selector(toggle)
+        disclosure.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
+        disclosure.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold)
+        addArrangedSubview(disclosure);addArrangedSubview(body)
+        body.widthAnchor.constraint(equalTo:widthAnchor).isActive=true
+        disclosure.widthAnchor.constraint(equalTo:widthAnchor).isActive=true
+        for view in views{
+            if let field=view as? NSTextField{
+                if field.isBordered{field.widthAnchor.constraint(equalTo:body.widthAnchor,constant:-24).isActive=true}
+                else{field.widthAnchor.constraint(lessThanOrEqualTo:body.widthAnchor,constant:-24).isActive=true}
+            }
+        }
+        setExpanded(false)
+    }
+    required init?(coder:NSCoder){return nil}
+    @objc private func toggle(){setExpanded(!expanded)}
+    func setExpanded(_ value:Bool){
+        expanded=value;body.isHidden = !value;disclosure.state=value ? .on:.off
+        disclosure.image=NSImage(systemSymbolName:value ? "chevron.down":"chevron.right",accessibilityDescription:nil)
+        disclosure.contentTintColor=ParadiseTheme.heading
+        let title=NSAttributedString(string:label,attributes:[.font:disclosure.font ?? NSFont.systemFont(ofSize:ParadiseTheme.labelSize),.foregroundColor:ParadiseTheme.text])
+        disclosure.attributedTitle=title;disclosure.attributedAlternateTitle=title
+        disclosure.toolTip=value ? "Hide "+label:"Show "+label
+        onChange?()
+    }
+}
 final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDelegate {
     let window:NSWindow
     private let hosted:Bool
@@ -399,6 +445,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var hostedTabContents:[NSStackView]=[]
     private var hostedTabHeight:NSLayoutConstraint?
     private var hostedBoardHeight:NSLayoutConstraint?
+    private var createWorkflow:CanvasWorkflowSection?
+    private var arrangeWorkflow:CanvasWorkflowSection?
+    private var shareWorkflow:CanvasWorkflowSection?
+    private let boardSummary=NSTextField(labelWithString:"Private Canvas")
+    private let newLiteral=NSButton(title:"New tool",target:nil,action:nil)
+    private let openArrangeWorkflow=NSButton(title:"Arrange",target:nil,action:nil)
+    private let openShareWorkflow=NSButton(title:"Share",target:nil,action:nil)
+    private let inlineWebPreviewSlot=NSStackView()
     private let titleLabel=NSTextField(labelWithString:"Tools")
     let player=AVPlayerView()
     let tabs=NSTabView()
@@ -462,7 +516,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard hosted,searchVisible != visible else{return}
         searchVisible=visible
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
-        if visible{refreshHostedSearchSnapshot()}
+        if visible{refreshHostedSearchSnapshot()}else{webPreview?.stop()}
     }
     // An explicit open/return can re-read the exact two fixed local status
     // operations. Reserve the same busy boundary for both reads; no review,
@@ -580,6 +634,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let exportReveal=NSButton(title:"Show saved file",target:nil,action:nil)
     var canvasReview:ToolReply?,canvasReviewKind="",canvasSource=""
     var reviewedLiteral:CanvasLiteralForm?,reviewedExport:CanvasExportForm?
+    private var lastSavedLiteral:CanvasLiteralForm?
     var canvasCandidate=false,canvasPreviousAvailable=false,canvasCurrentDigest:String?,canvasExportPath:String?
     var templateReview:ToolReply?,copyReview:ToolReply?,roomReview:ToolReply?,roomURL:URL?
     var receivedCopy=false,roomRunning=false
@@ -704,6 +759,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
             content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
             if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+            for view in views where view is CanvasWorkflowSection || view===inlineWebPreviewSlot{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
             if scrollable && !hosted{
                 let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc
             }else{item.view=content}
@@ -722,28 +778,46 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             line([forkID,forkTitle,fork]),line([remixIndex,remixText,reviewRemix,saveRemix])])
         tab("Media",[heading("Local videos"),note("Watch videos you have permission to use. Nothing plays, uploads or seeds automatically."),
             line([media,reopen,remove]),player,heading("Private local copy"),line([prepareCopy,acceptCopy,stopCopy,removeCopy])])
+        inlineWebPreviewSlot.orientation = .vertical;inlineWebPreviewSlot.alignment = .leading;inlineWebPreviewSlot.isHidden=true
         tab("Browser",[heading("Browse safely"),note("Open an offline preview without a browser, account or Internet connection."),
-            line([nativePreview]),heading("Optional browser runtime"),note("Check for the optional browser. It uses a fresh, isolated profile and opens only with your approval."),
+            line([nativePreview]),inlineWebPreviewSlot,heading("Optional browser runtime"),note("Check for the optional browser. It uses a fresh, isolated profile and opens only with your approval."),
             line([browser,read,details,stop])])
-        var editorViews:[NSView]=[note("Make it yours. Your objects stay private until you share them."),
-            line([addCreate,boardApps,boardAdd,boardRefresh]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
-            note("Drag a selected card or its corner, then review the exact change. Space-drag pans; pinch or Command-scroll zooms. Arrow keys move; Shift-arrows resize."),
-            line([boardItems,boardUp,boardDown,boardResize,boardRemove]),line([moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]),
-            line([historyItems,boardRestore,undoProposal]),line([reviewProposal,copyBoard]),line([popBoard,boardLegacy,boardImport,boardExport,boardExportAll]),line([promoteBoardDraft,cancelBoardDraft]),
-            heading("Create or import a tool"),note("Create a private literal tool. No account, code execution or network access needed."),canvasState,
-            line([canvasRefresh,canvasCancel]),line([canvasID,canvasVersion,canvasTitle]),canvasText,line([canvasLicense,canvasStage]),
+        let arrangeViews:[NSView]=[
+            heading("Selected tool"),line([boardItems,boardUp,boardDown,boardResize,boardRemove]),
+            line([moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]),
+            heading("Reviewed changes"),line([historyItems,boardRestore,undoProposal]),line([reviewProposal,copyBoard]),
+            heading("Installed tools"),line([boardApps,boardAdd,boardRefresh]),line([popBoard,boardLegacy,boardImport])]
+        let createViews:[NSView]=[heading("Your new tool"),note("Write a private literal tool. No account, code execution or network access needed."),canvasState,
+            canvasTitle,canvasText,note("Tool identity & license (editable before review)"),line([canvasID,canvasVersion,canvasLicense]),canvasStage,
+            line([installTemplate,applyLegacyLayout]),note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
             heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
-            line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft])]
-        let reviewViews:[NSView]=[heading("Review your creation"),note("Review the exact tool before saving. Board placement is a separate reviewed change."),
-            line([installTemplate,applyLegacyLayout]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
+            heading("Import or remix"),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
+            line([canvasRefresh,canvasCancel]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
             note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
-        editorViews.append(contentsOf:reviewViews)
         let exportViews:[NSView]=[heading("Share a local layout file"),note("Save a CC0 layout file, optionally including a reviewed widget you own. Nothing is posted or opened automatically."),
-            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),
+            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),line([boardExport,boardExportAll]),
             heading("Appearance"),note("Preview appearance, then save to refresh an open canvas."),line([appearances,themePreview,applyTheme,readTheme]),themeState]
-        editorViews.append(contentsOf:exportViews)
-        tab("Canvas editor",editorViews,scrollable:true)
+        var editorViews:[NSView]
+        if hosted{
+            newLiteral.target=self;newLiteral.action=#selector(focusLiteral);newLiteral.bezelStyle = .rounded
+            newLiteral.image=NSImage(systemSymbolName:"plus",accessibilityDescription:nil);newLiteral.imagePosition = .imageLeading
+            newLiteral.setAccessibilityLabel("Create a new private tool");ParadiseTheme.styleButton(newLiteral,emphasized:true)
+            for (control,action,label) in [(openArrangeWorkflow,#selector(revealArrangeWorkflow),"Arrange tools and review history"),(openShareWorkflow,#selector(revealShareWorkflow),"Review sharing and appearance")]{control.target=self;control.action=action;control.setAccessibilityLabel(label)}
+            addCreate.title="More ways…";addCreate.setAccessibilityLabel("Add or create a tool")
+            boardSummary.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);boardSummary.textColor=ParadiseTheme.secondary
+            let arrange=CanvasWorkflowSection("Arrange & history",views:arrangeViews),create=CanvasWorkflowSection("Create & review",views:createViews),share=CanvasWorkflowSection("Share & appearance",views:exportViews)
+            arrangeWorkflow=arrange;createWorkflow=create;shareWorkflow=share
+            for section in [arrange,create,share]{section.onChange={[weak self] in self?.refreshHostedTabHeight();self?.window.recalculateKeyViewLoop()}}
+            editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+                note("Drag to arrange. Use the corner to resize, or arrow keys and Shift-arrows. Every edit is reviewed."),
+                line([promoteBoardDraft,cancelBoardDraft]),arrange,create,share]
+        }else{
+            editorViews=[note("Make it yours. Your objects stay private until you share them."),line([addCreate]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+                note("Drag a selected card or its corner, then review the exact change. Space-drag pans; pinch or Command-scroll zooms. Arrow keys move; Shift-arrows resize."),line([promoteBoardDraft,cancelBoardDraft])]
+            editorViews.append(contentsOf:arrangeViews);editorViews.append(contentsOf:createViews);editorViews.append(contentsOf:exportViews)
+        }
+        tab(hosted ? "Canvas":"Canvas editor",editorViews,scrollable:true)
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
         tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
@@ -778,7 +852,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard hosted,let constraint=hostedTabHeight,hostedTabContents.indices.contains(visibleTab) else{return}
         let selected=hostedTabContents[visibleTab]
         let contentHeight=selected.fittingSize.height
-        guard contentHeight.isFinite,contentHeight>=0 else{return}
+        guard contentHeight.isFinite,contentHeight>=0,contentHeight<=20000 else{return}
         // Allow the platform tab chrome plus padding around the full intrinsic
         // content. The shell owns scrolling, not an inner clipped viewport.
         let chrome=max(36,tabs.bounds.height-tabs.contentRect.height)
@@ -791,6 +865,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let next=tabView.indexOfTabViewItem(item)
         guard next>=0,next != visibleTab else{return}
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
+        if visibleTab==WorkspaceRoute.browser.index{webPreview?.stop()}
         tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
         visibleTab=next;updateRouteTitle()
         output.string=tabOutput[next] ?? ""
@@ -808,7 +883,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         }
     }
     private func updateRouteTitle(){
-        titleLabel.stringValue=visibleTab==WorkspaceRoute.canvas.index ? "Canvas":"Tools"
+        let titles=["Discover","Media","Browser","Canvas","Rooms"]
+        titleLabel.stringValue=titles.indices.contains(visibleTab) ? titles[visibleTab]:"Tools"
         if !hosted{window.title="Paradise · "+titleLabel.stringValue}
     }
     @discardableResult func selectRoute(_ route:WorkspaceRoute)->Bool{
@@ -829,6 +905,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 self.request(["kind":"media-copy-status"]){c in self.receivedCopy=c.ok && c.count==1;self.mediaInitialized=r.ok && c.ok}
             }
         case .templates:
+            expandCreateWorkflow()
             if templatesInitialized{startCanvas();return}
             request(["kind":"theme-status"]){t in
                 if t.ok,let saved=t.appearance,["light","dark"].contains(saved){
@@ -851,7 +928,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let canEditBoard=spatialBoard.enabled && !boardDraftMode
         for button in [moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]{button.isEnabled=spatialBoard.enabled && hasSelection}
         for button in [zoomOut,zoomIn,fitCanvas,snapBoard]{button.isEnabled=spatialBoard.enabled}
-        for button in [boardLegacy,boardImport,boardRefresh,sharedDraft,addCreate]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        for button in [openArrangeWorkflow,openShareWorkflow]{button.isEnabled = !busy && !closing}
+        for button in [boardLegacy,boardImport,boardRefresh,sharedDraft,addCreate,newLiteral]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        boardSummary.stringValue=boardRevision==nil ? "Private · preparing workspace" : (boardDraftMode ? "Private shared draft":"Private · \(visibleBoard.count) "+(visibleBoard.count==1 ? "tool":"tools"))
         for button in [popBoard,boardResize,boardRemove]{button.isEnabled=canEditBoard && hasSelection}
         boardUp.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem>0
         boardDown.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem<boardItems.numberOfItems-1
@@ -1072,6 +1151,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func canvasLiteralEdited(){
         if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
+        canvasState.stringValue="Draft edited · preview before review"
         refresh()
     }
     @objc func canvasExportEdited(){
@@ -1082,6 +1162,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard let field=notification.object as? NSTextField else{return}
         if [canvasID,canvasVersion,canvasTitle,canvasText].contains(where:{$0===field}){
             if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
+            canvasState.stringValue="Draft edited · preview before review"
             status.stringValue="Literal editor changed. Stage the exact new content before promoting.";refresh();return
         }
         if [exportTitle,exportDescription,exportAuthor].contains(where:{$0===field}){canvasExportEdited();return}
@@ -1108,6 +1189,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         request(action){r in
             self.output.string=r.text
             if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{
+                self.expandCreateWorkflow()
                 self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource=source
                 self.reviewedLiteral=literal;self.reviewedForm=starter;self.templateReview=source=="template" ? r:nil
                 self.canvasCandidate=true
@@ -1147,6 +1229,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 return
             }
             guard r.ok,r.reviewTicket != nil,r.reviewDigest != nil else{return}
+            self.expandCreateWorkflow()
             self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource="community";self.canvasCandidate=true
             if let title=r.draftTitle,let text=r.draftText{
                 self.canvasTitle.stringValue=title;self.canvasText.stringValue=text
@@ -1217,8 +1300,32 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         for (title,action,enabled) in entries{let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.isEnabled=enabled;menu.addItem(item)}
         menu.popUp(positioning:nil,at:NSPoint(x:0,y:addCreate.bounds.height),in:addCreate)
     }
-    @objc func focusLiteral(){window.makeFirstResponder(canvasID);canvasID.scrollToVisible(canvasID.bounds)}
+    private func revealWorkflow(_ section:CanvasWorkflowSection?){
+        guard let section=section,hosted else{return}
+        section.setExpanded(true);refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+        guard let scroll=section.enclosingScrollView,let document=scroll.documentView,document.isFlipped else{return}
+        let top=document.convert(section.bounds,from:section).minY
+        scroll.contentView.scroll(to:NSPoint(x:0,y:max(0,top-12)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+    @objc private func revealArrangeWorkflow(){revealWorkflow(arrangeWorkflow)}
+    @objc private func revealShareWorkflow(){revealWorkflow(shareWorkflow)}
+    private func expandCreateWorkflow(){createWorkflow?.setExpanded(true);refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()}
+    @objc func focusLiteral(){
+        if hosted{
+            // New is a local form operation only. Never overwrite an unsaved
+            // or staged edit; rotate the ID only on a blank or exactly saved form.
+            let unchangedSaved=lastSavedLiteral != nil && canvasLiteralForm()==lastSavedLiteral
+            if canvasReview==nil,!canvasCandidate,((canvasID.stringValue.isEmpty && canvasTitle.stringValue.isEmpty && canvasText.stringValue.isEmpty) || unchangedSaved){
+                canvasID.stringValue="tool-"+String(UUID().uuidString.lowercased().prefix(12))
+                canvasVersion.stringValue="1.0.0";canvasTitle.stringValue="";canvasText.stringValue="";canvasLicense.selectItem(at:0)
+                canvasLiteralEdited();canvasState.stringValue="Ready for your new tool"
+            }
+            revealWorkflow(createWorkflow);window.makeFirstResponder(canvasTitle)
+        }else{window.makeFirstResponder(canvasID);canvasID.scrollToVisible(canvasID.bounds)}
+    }
     @objc func focusStarter(){
+        expandCreateWorkflow()
         if templates.numberOfItems==0{refreshTemplates()};window.makeFirstResponder(templates);templates.scrollToVisible(templates.bounds)
     }
     @objc func reviewBoardProposal(){
@@ -1336,8 +1443,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard !ids.isEmpty,let form=canvasExportForm(),!form.description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,confirm("Export selected CC0 tools?","Only selected exact CC0 declarations are exported, no private workspace data or runtime state. Confirm you have the rights.") else{status.stringValue="Enter layout title, description and author below.";return}
         reviewedBoardRequest(["kind":boardDraftMode ? "canvas-board-remix-export-review":"canvas-board-export-review","ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true])
     }
-    @objc func exportBoardSelected(){guard let id=boardItems.selectedItem?.representedObject as? String else{return};exportBoard([id])}
-    @objc func exportBoardAll(){exportBoard(boardItems.itemArray.compactMap{$0.representedObject as? String})}
+    @objc func exportBoardSelected(){shareWorkflow?.setExpanded(true);guard let id=boardItems.selectedItem?.representedObject as? String else{return};exportBoard([id])}
+    @objc func exportBoardAll(){shareWorkflow?.setExpanded(true);exportBoard(boardItems.itemArray.compactMap{$0.representedObject as? String})}
     @objc func stageCanvasLayout(){
         let panel=NSOpenPanel();panel.title="Select a portable layout file";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         guard panel.runModal() == .OK,let url=panel.url else{return}
@@ -1372,6 +1479,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func confirmedTemplateInstall(place:Bool=true,legacyPreview:Bool=false){
         guard canvasPromotionReady(),let r=canvasReview,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
         let saveForBoard=hosted && r.candidateHasWidget==true && !legacyPreview
+        let savingLiteral=canvasSource=="literal" ? reviewedLiteral:nil
         // In the inline surface, non-legacy creation first saves the exact tool.
         // Adding it to the spatial board is its own review, never a side effect
         // of a selected-widget projection write or of keeping an installation.
@@ -1379,7 +1487,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         invalidateCanvasReview()
         request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
             self.output.string=v.text
-            if v.ok{self.canvasCandidate=false;self.exportWidget.state = .off}
+            if v.ok{self.canvasCandidate=false;self.exportWidget.state = .off;if let savingLiteral=savingLiteral{self.lastSavedLiteral=savingLiteral}}
             if let id=v.installedId{self.installedId=id}
             self.updateCanvasState(v)
             if self.hosted && !saveForBoard && v.ok{self.canvasState.stringValue="Legacy Blood preview updated. The spatial board is unchanged."}
@@ -1393,6 +1501,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 self.reviewedBoardRequest(["kind":"canvas-board-review","action":"batch","expectedRevision":revision,"actions":[["action":"add","appId":id]]],title:"Place this exact saved tool on Canvas?"){placed in
                     self.canvasState.stringValue=placed ? "Reviewed tool placed on your Canvas.":"Saved to Tools. Board placement was not completed."
                     if placed,self.hosted,self.contentSurface.window===self.window{
+                        self.createWorkflow?.setExpanded(false)
                         let added=Set(self.visibleBoard.keys).subtracting(priorIDs)
                         if added.count==1,let newID=added.first,
                            let index=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==newID}){
@@ -1483,7 +1592,37 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             (try? FileManager.default.attributesOfItem(atPath:path)[.type] as? FileAttributeType) == .typeRegular else{status.stringValue="Export file no longer available.";canvasExportPath=nil;refresh();return}
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
     }
-    @objc func openNativePreview(){if webPreview==nil{webPreview=LocalWebPreview()};webPreview?.show()}
+    @objc func openNativePreview(){
+        if webPreview==nil{
+            let preview=LocalWebPreview(hosted:hosted);webPreview=preview
+            if hosted{
+                inlineWebPreviewSlot.addArrangedSubview(preview.contentSurface)
+                preview.contentSurface.widthAnchor.constraint(equalTo:inlineWebPreviewSlot.widthAnchor).isActive=true
+                preview.onVisibilityChanged={[weak self,weak preview] in
+                    guard let self=self,let preview=preview else{return}
+                    self.inlineWebPreviewSlot.isHidden=preview.contentSurface.isHidden
+                    self.refreshHostedTabHeight()
+                }
+            }
+        }
+        webPreview?.show()
+    }
+    func hostedOfflinePreviewSelfTest()->Bool{
+        guard hosted,visibleTab==WorkspaceRoute.browser.index,!busy else{return false}
+        func wait(_ check:()->Bool)->Bool{
+            let end=Date(timeIntervalSinceNow:8)
+            while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))}
+            return false
+        }
+        openNativePreview()
+        guard let preview=webPreview,preview.window==nil,preview.contentSurface.window===window,
+              wait({preview.loaded && preview.web.title=="Paradise offline preview"}) else{return false}
+        preview.details.performClick(nil)
+        guard wait({preview.loaded && preview.web.title=="Local workspace details"}) else{return false}
+        preview.stop()
+        return inlineWebPreviewSlot.isHidden && preview.contentSurface.isHidden && !preview.loaded &&
+               !LocalWebPreview.permits(URL(string:"https://example.invalid"))
+    }
     @objc func startBrowser(){request(["kind":"browser-status"]){r in
         self.hasBrowser=false;self.output.string=r.text
         guard r.ok,r.count==1,let id=r.runtimeId,let digest=r.reviewDigest,let nonce=r.approvalNonce else{return}
@@ -1591,7 +1730,7 @@ if smoke {
     panel.nativePreview.performClick(nil)
     guard wait({panel.webPreview?.loaded==true && panel.webPreview?.web.title=="Paradise offline preview"}),!LocalWebPreview.permits(URL(string:"https://example.invalid")),!LocalWebPreview.permits(URL(fileURLWithPath:"/synthetic")) else{print("FAIL native offline WebKit preview");exit(15)}
     panel.webPreview?.details.performClick(nil);guard wait({panel.webPreview?.loaded==true && panel.webPreview?.web.title=="Local workspace details"}) else{exit(16)}
-    panel.webPreview?.stop();guard panel.webPreview?.window.isVisible==false else{exit(17)}
+    panel.webPreview?.stop();guard panel.webPreview?.window?.isVisible==false else{exit(17)}
     print("PASS: actual nonpersistent native WebKit local preview, typed details and close; external URL policy denies.")
     panel.tabs.selectTabViewItem(at:3)
     panel.appearances.selectItem(at:1);panel.applyTheme.performClick(nil);guard wait({!panel.busy}),panel.last?.appearance=="light",panel.output.string.contains("Canvas refresh") else{exit(18)}

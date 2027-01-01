@@ -49,11 +49,111 @@ private final class ParadiseCard:NSStackView {
         guard rect.width>0,rect.height>0 else{return}
         let path=NSBezierPath(roundedRect:rect,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
         ParadiseTheme.surface.setFill();path.fill()
-        (emphasized ? ParadiseTheme.accent : ParadiseTheme.border).setStroke()
+        (emphasized ? ParadiseTheme.accent : ParadiseTheme.border.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1:0.30)).setStroke()
         path.lineWidth=1;path.stroke()
         super.draw(dirtyRect)
     }
     override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+}
+// Native source-list rows preserve NSButton accessibility and keyboard
+// activation rather than inventing a second selection model.
+private final class ParadiseSourceButton:NSButton {
+    private var selectedSource=false
+    func configure(symbol:String){
+        isBordered=false;alignment = .left
+        image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+        imagePosition = .imageLeading
+        imageScaling = .scaleProportionallyDown
+        imageHugsTitle=true
+        font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium)
+    }
+    func updateSelection(_ active:Bool){
+        selectedSource=active;state=active ? .on:.off
+        let color=active ? ParadiseTheme.heading:ParadiseTheme.text
+        contentTintColor=color
+        let label=NSAttributedString(string:title,attributes:[.font:NSFont.systemFont(ofSize:ParadiseTheme.labelSize,weight:active ? .semibold:.medium),.foregroundColor:color])
+        attributedTitle=label;attributedAlternateTitle=label;needsDisplay=true
+    }
+    override func draw(_ dirtyRect:NSRect){
+        if selectedSource || isHighlighted{
+            let rect=bounds.insetBy(dx:1,dy:4)
+            let shape=NSBezierPath(roundedRect:rect,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+            let strong=NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            ParadiseTheme.accent.withAlphaComponent(strong ? 0.24:0.12).setFill();shape.fill()
+            if selectedSource{
+                ParadiseTheme.heading.setFill()
+                NSBezierPath(roundedRect:NSRect(x:rect.maxX-4,y:rect.minY+5,width:3,height:max(0,rect.height-10)),xRadius:1.5,yRadius:1.5).fill()
+            }
+        }
+        super.draw(dirtyRect)
+        if window?.firstResponder===self{
+            let focus=NSBezierPath(roundedRect:bounds.insetBy(dx:2,dy:3),xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+            NSColor.keyboardFocusIndicatorColor.setStroke();focus.lineWidth=2;focus.stroke()
+        }
+    }
+    override func becomeFirstResponder()->Bool{let accepted=super.becomeFirstResponder();if accepted{needsDisplay=true};return accepted}
+    override func resignFirstResponder()->Bool{let accepted=super.resignFirstResponder();if accepted{needsDisplay=true};return accepted}
+    override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+}
+private final class ParadiseSidebarSurface:NSView{
+    override func draw(_ dirtyRect:NSRect){
+        let rect=bounds.insetBy(dx:0.5,dy:0.5)
+        let shape=NSBezierPath(roundedRect:rect,xRadius:ParadiseTheme.radius,yRadius:ParadiseTheme.radius)
+        ParadiseTheme.surface.setFill();shape.fill()
+        ParadiseTheme.border.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1:0.35).setStroke()
+        shape.lineWidth=1;shape.stroke()
+    }
+    override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
+}
+// Glass belongs to a small navigation control, never the content board.
+// On earlier macOS or reduced transparency/contrast use the opaque surface.
+private final class ParadiseGlassControl:NSView{
+    private let control:NSButton
+    private var chrome:NSView?
+    private var observer:NSObjectProtocol?
+    private var usingGlass:Bool?
+    init(_ control:NSButton){
+        self.control=control
+        super.init(frame:.zero)
+        rebuild()
+        observer=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil,queue:.main){[weak self] _ in self?.rebuild()}
+    }
+    required init?(coder:NSCoder){return nil}
+    deinit{if let observer=observer{NSWorkspace.shared.notificationCenter.removeObserver(observer)}}
+    private func rebuild(){
+        let preferences=NSWorkspace.shared
+        var shouldGlass=false
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *){
+            shouldGlass = !preferences.accessibilityDisplayShouldReduceTransparency && !preferences.accessibilityDisplayShouldIncreaseContrast && !preferences.accessibilityDisplayShouldReduceMotion
+        }
+#endif
+        guard usingGlass != shouldGlass else{return}
+        usingGlass=shouldGlass
+        let restoreFocus=window?.firstResponder===control
+        control.removeFromSuperview();chrome?.removeFromSuperview()
+        control.frame=bounds.insetBy(dx:8,dy:3);control.autoresizingMask=[.width,.height]
+        let surface:NSView
+#if compiler(>=6.2)
+        if #available(macOS 26.0,*),shouldGlass{
+            let glass=NSGlassEffectView(frame:bounds);glass.cornerRadius=ParadiseTheme.radius;glass.style = .regular
+            glass.contentView=control;surface=glass
+        }else{
+            let solid=ParadiseSidebarSurface(frame:bounds);solid.addSubview(control);surface=solid
+        }
+#else
+        let solid=ParadiseSidebarSurface(frame:bounds);solid.addSubview(control);surface=solid
+#endif
+        surface.autoresizingMask=[.width,.height];addSubview(surface);chrome=surface
+        if restoreFocus{_=window?.makeFirstResponder(control)}
+    }
+    override func layout(){
+        super.layout()
+        if let chrome=chrome{
+            chrome.frame=bounds
+            control.frame=chrome.bounds.insetBy(dx:8,dy:3)
+        }
+    }
 }
 private final class ParadiseScrollDocument:NSView {override var isFlipped:Bool{true}}
 // AppKit changes the field editor on Tab but does not always reveal the
@@ -92,10 +192,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let node=NSButton(title:"Local node settings",target:nil,action:nil)
     let code=NSButton(title:"Coding preview",target:nil,action:nil)
     let cleanup=NSButton(title:"Cleanup preview",target:nil,action:nil)
-    let workspaceNav=NSButton(title:"Canvas",target:nil,action:nil)
-    let agentNav=NSButton(title:"Agent",target:nil,action:nil)
-    let communityNav=NSButton(title:"Community",target:nil,action:nil)
-    let settingsDisclosure=NSButton(title:"Settings & help",target:nil,action:nil)
+    fileprivate let workspaceNav=ParadiseSourceButton(title:"Canvas",target:nil,action:nil)
+    fileprivate let agentNav=ParadiseSourceButton(title:"Agent",target:nil,action:nil)
+    fileprivate let communityNav=ParadiseSourceButton(title:"Community",target:nil,action:nil)
+    fileprivate let settingsDisclosure=ParadiseSourceButton(title:"Settings & help",target:nil,action:nil)
     let developerDisclosure=NSButton(title:"Developer tools",target:nil,action:nil)
     let pageHost=NSStackView()
     let routeScroll=NSScrollView()
@@ -108,10 +208,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private var canvasHome:NSView?
     private var inlinePanel:ToolPanel?
     private var inlineSurface:NSView?
-    private let canvasBack=NSButton(title:"Canvas home",target:nil,action:nil)
-    private let bloodPreview=NSButton(title:"Open Blood view",target:nil,action:nil)
+    private let canvasBack=NSButton(title:"Workspace library",target:nil,action:nil)
+    private let bloodPreview=NSButton(title:"Blood view ↗",target:nil,action:nil)
     var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.busy==false && inlinePanel?.contentSurface.window===window}
     var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
+    func hostedOfflinePreviewSelfTest()->Bool{inlinePanel?.hostedOfflinePreviewSelfTest()==true}
 #endif
 #if PARADISE_HOSTED_COMMUNITY
     private var communityHome:NSView?,communitySurface:NSView?
@@ -132,7 +233,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     func hostedAgentSelfTest()->Bool{inlineAgent?.hostedPresentationSelfTest()==true}
 #endif
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
-    fileprivate let searchButton=NSButton(title:"Search Paradise",target:nil,action:nil)
+    fileprivate let searchButton=ParadiseSourceButton(title:"Search Paradise",target:nil,action:nil)
     private var pendingSearchOpen:UUID?
 #endif
     var settingsPage:NSView?,developerPage:NSView?
@@ -235,9 +336,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // Three fixed primary routes. Switching route changes presentation
         // only; the supervised renderer/host starts on its explicit action.
         // No cross-process view embedding or new mutation/permission pathway.
-        let primaryNavigation:[(NSButton,LauncherArea,String)]=[(workspaceNav,.workspace,"1"),(communityNav,.community,"2"),(agentNav,.agent,"3")]
+        let primaryNavigation:[(ParadiseSourceButton,LauncherArea,String)]=[(workspaceNav,.workspace,"1"),(communityNav,.community,"2"),(agentNav,.agent,"3")]
         for (button,route,key) in primaryNavigation{
-            button.tag=route.rawValue;button.setButtonType(.toggle);button.bezelStyle = .rounded
+            button.tag=route.rawValue;button.setButtonType(.toggle)
+            button.configure(symbol:route == .workspace ? "square.grid.2x2":route == .community ? "person.2":"sparkles")
             button.target=self;button.action=#selector(selectArea(_:));button.setAccessibilityLabel(button.title)
             button.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium)
             button.keyEquivalent=key;button.keyEquivalentModifierMask = .command
@@ -248,6 +350,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             button.setAccessibilityLabel(button.title)
             if button===settingsDisclosure{button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true}
         }
+        settingsDisclosure.configure(symbol:"gearshape");settingsDisclosure.updateSelection(false)
         terminal.toolTip="Open Terminal. No shell starts until you choose Start Shell."
         func description(_ text:String)->NSTextField{
             let field=NSTextField(wrappingLabelWithString:text)
@@ -263,7 +366,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let card=ParadiseCard([button,caption],emphasized:primary)
             let inset=ParadiseTheme.spaceLG*2
             caption.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-inset).isActive=true
-            button.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-inset).isActive=true
+            button.widthAnchor.constraint(lessThanOrEqualTo:card.widthAnchor,constant:-inset).isActive=true
             button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
             return card
         }
@@ -307,14 +410,20 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             secondary:[(node,"Manage your local node explicitly."),(manual,"Read the bundled Blood guide offline."),(developerDisclosure,"Show optional local development tools.")])
         developerPage=page("Developer tools","Nothing runs until you open or approve it.",
             secondary:[(sample,"Install the bundled sample only when you choose."),(companion,"Preview the optional companion."),(code,"Open the local coding preview."),(cleanup,"Review the local cleanup preview.")])
-        let rail=NSStackView(views:[brand,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure])
-        rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=ParadiseTheme.spaceSM
+        let sectionLabel=NSTextField(labelWithString:"WORKSPACE")
+        sectionLabel.font = .systemFont(ofSize:ParadiseTheme.metadataSize,weight:.semibold);sectionLabel.textColor=ParadiseTheme.secondary
+        let rail=NSStackView(views:[brand,sectionLabel,workspaceNav,communityNav,agentNav,NSBox(),settingsDisclosure])
+        rail.orientation = .vertical;rail.alignment = .leading;rail.spacing=ParadiseTheme.spaceXS
         rail.widthAnchor.constraint(equalToConstant:180).isActive=true
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
         searchButton.target=self;searchButton.action=#selector(openSearch)
         searchButton.keyEquivalent="k";searchButton.keyEquivalentModifierMask = .command
         searchButton.setAccessibilityLabel("Search Paradise");searchButton.toolTip="Find visible local items and actions (Command-K)"
-        rail.insertArrangedSubview(searchButton,at:4)
+        searchButton.configure(symbol:"magnifyingglass");searchButton.updateSelection(false)
+        let searchChrome=ParadiseGlassControl(searchButton)
+        searchChrome.heightAnchor.constraint(equalToConstant:ParadiseTheme.minControl).isActive=true
+        rail.insertArrangedSubview(searchChrome,at:1)
+        rail.setCustomSpacing(ParadiseTheme.spaceLG,after:searchChrome)
 #endif
         for view in rail.arrangedSubviews{view.widthAnchor.constraint(equalTo:rail.widthAnchor).isActive=true}
         if let separator=rail.arrangedSubviews.first(where:{$0 is NSBox}) as? NSBox{separator.boxType = .separator}
@@ -327,11 +436,14 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // the current route scrolls. No second launcher or modal setup maze.
         let shell=NSView()
         let footer=NSBox();footer.boxType = .separator
-        for view in [rail,scroll,footer,status] as [NSView]{shell.addSubview(view);view.translatesAutoresizingMaskIntoConstraints=false}
+        let sidebarSurface=ParadiseSidebarSurface()
+        for view in [sidebarSurface,rail,scroll,footer,status] as [NSView]{shell.addSubview(view);view.translatesAutoresizingMaskIntoConstraints=false}
         let margin=ParadiseTheme.spaceXL
         status.font = .systemFont(ofSize:ParadiseTheme.metadataSize);status.textColor=ParadiseTheme.secondary
         NSLayoutConstraint.activate([
             rail.leadingAnchor.constraint(equalTo:shell.leadingAnchor,constant:margin),rail.topAnchor.constraint(equalTo:shell.topAnchor,constant:margin),
+            sidebarSurface.leadingAnchor.constraint(equalTo:rail.leadingAnchor,constant:-12),sidebarSurface.trailingAnchor.constraint(equalTo:rail.trailingAnchor,constant:12),
+            sidebarSurface.topAnchor.constraint(equalTo:rail.topAnchor,constant:-12),sidebarSurface.bottomAnchor.constraint(equalTo:footer.topAnchor,constant:-12),
             scroll.leadingAnchor.constraint(equalTo:rail.trailingAnchor,constant:margin),scroll.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),
             scroll.topAnchor.constraint(equalTo:shell.topAnchor,constant:margin),scroll.bottomAnchor.constraint(equalTo:footer.topAnchor,constant:-ParadiseTheme.spaceMD),
             footer.leadingAnchor.constraint(equalTo:shell.leadingAnchor,constant:margin),footer.trailingAnchor.constraint(equalTo:shell.trailingAnchor,constant:-margin),footer.heightAnchor.constraint(equalToConstant:1),
@@ -344,7 +456,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_INLINE_CANVAS
         canvasHome=pages[.workspace]
         canvasBack.target=self;canvasBack.action=#selector(showCanvasHome)
-        bloodPreview.target=self;bloodPreview.action=#selector(openBloodWorkspace)
+        bloodPreview.target=self;bloodPreview.action=#selector(openBloodWorkspace);bloodPreview.toolTip="Optional separate native Blood window"
         window.minSize=NSSize(width:1000,height:640)
 #else
         window.minSize=NSSize(width:760,height:520)
@@ -474,10 +586,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
         for button in [workspaceNav,agentNav,communityNav]{
             let active=button.tag==area.rawValue
-            button.state=active ? .on:.off
-            ParadiseTheme.styleButton(button,emphasized:active)
+            button.updateSelection(active)
         }
-        settingsDisclosure.state=settingsOpen ? .on:.off;developerDisclosure.state=developerOpen ? .on:.off
+        settingsDisclosure.updateSelection(settingsOpen);developerDisclosure.state=developerOpen ? .on:.off
         window.recalculateKeyViewLoop()
     }
     func privateDir(_ url:URL)throws{
@@ -1104,6 +1215,8 @@ struct LauncherEntry {
             l.startCanvas.performClick(nil)
 #if PARADISE_INLINE_CANVAS
             guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(53)}
+            l.openBrowser();guard l.hostedOfflinePreviewSelfTest(),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(66)}
+            l.openWorkspace();guard wait({l.hasInlineBoard}),l.window.contentView===shell else{failSmoke(53)}
             l.communityNav.performClick(nil);guard l.area == .community,l.window.contentView===shell else{failSmoke(54)}
             l.workspaceNav.performClick(nil);guard wait({l.hasInlineBoard}),l.window.contentView===shell else{failSmoke(55)}
             l.openBloodWorkspace()

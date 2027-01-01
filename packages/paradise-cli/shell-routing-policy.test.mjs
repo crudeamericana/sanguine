@@ -12,7 +12,7 @@ const section=(begin,end)=>{
 // AppKit window has rendered or that keyboard/scroll behavior works on Mac.
 test('primary shell has one stable host and exactly three primary routes',()=>{
  assert.match(launcher,/var area:LauncherArea = \.workspace/);
- assert.match(launcher,/let primaryNavigation:\[\(NSButton,LauncherArea,String\)\]=\[\(workspaceNav,\.workspace,"1"\),\(communityNav,\.community,"2"\),\(agentNav,\.agent,"3"\)\]/);
+ assert.match(launcher,/let primaryNavigation:\[\(ParadiseSourceButton,LauncherArea,String\)\]=\[\(workspaceNav,\.workspace,"1"\),\(communityNav,\.community,"2"\),\(agentNav,\.agent,"3"\)\]/);
  assert.match(launcher,/button\.keyEquivalent=key;button\.keyEquivalentModifierMask = \.command/);
  assert.equal([...launcher.matchAll(/window\.contentView=(?!=)/g)].length,1);
  assert.match(launcher,/window\.contentView=shell/);
@@ -36,7 +36,7 @@ test('route/disclosure changes are presentation-only and do not start any proces
 });
 
 test('developer actions remain nested under explicit Settings disclosure',()=>{
- assert.match(launcher,/let rail=NSStackView\(views:\[brand,workspaceNav,communityNav,agentNav,NSBox\(\),settingsDisclosure\]\)/);
+ assert.match(launcher,/let rail=NSStackView\(views:\[brand,sectionLabel,workspaceNav,communityNav,agentNav,NSBox\(\),settingsDisclosure\]\)/);
  assert.match(launcher,/settingsPage=page\([\s\S]*?\(developerDisclosure,"Show optional local development tools\."\)\]\)/);
  assert.match(launcher,/developerPage=page\([\s\S]*?\(sample,/);
  assert.match(launcher,/func toggleDeveloper\(\)\{\s*guard settingsOpen else\{return\}/);

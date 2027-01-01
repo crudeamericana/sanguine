@@ -20,7 +20,8 @@ test('canonical Sanguine button styling uses explicit native attributed foregrou
  assert.match(theme,/button\.bezelColor\s*=\s*emphasized \? accent : nil/);
  assert.match(theme,/NSAttributedString\(string:\s*button\.title, attributes: \[\.font: [^]*?\.foregroundColor: emphasized \? onAccent : text\]\)/);
  assert.match(theme,/\.foregroundColor:\s*emphasized \? onAccent : text/);
- assert.match(shell,/ParadiseTheme\.styleButton\(button,emphasized:active\)/);
+ assert.match(shell,/button\.updateSelection\(active\)/);
+ assert.match(shell,/let color=active \? ParadiseTheme\.heading:ParadiseTheme\.text[^]*?\.foregroundColor:color/);
  assert.match(search,/ParadiseTheme\.styleButton\(openButton,emphasized:true\)/);
  assert.match(agent,/connectionMode\.selectedSegmentBezelColor=ParadiseTheme\.accent/);
 });
