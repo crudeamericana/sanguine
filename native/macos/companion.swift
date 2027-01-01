@@ -22,7 +22,10 @@ final class DemoBridge {
         child.environment = ["PATH":"/usr/bin:/bin"]
         child.standardInput = input; child.standardOutput = output; child.standardError = FileHandle.nullDevice
         try child.run()
-        guard fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else{
+        let readFD=output.fileHandleForReading.fileDescriptor
+        let flags=fcntl(readFD,F_GETFL)
+        guard fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1,
+              flags != -1,fcntl(readFD,F_SETFL,flags | O_NONBLOCK) != -1 else{
             try? input.fileHandleForWriting.close()
             if child.isRunning{child.terminate()}
             throw NSError(domain:"Sanguine",code:5)
@@ -47,19 +50,34 @@ final class DemoBridge {
             do{
                 let data=try JSONSerialization.data(withJSONObject:request)
                 guard !self.failed,!self.isClosing,data.count<=12000,self.child.isRunning else{throw NSError(domain:"Sanguine",code:1)}
+                let fd=self.output.fileHandleForReading.fileDescriptor
+                var before=pollfd(fd:fd,events:Int16(POLLIN),revents:0)
+                guard Darwin.poll(&before,1,0)==0 else{throw NSError(domain:"Sanguine",code:4)}
                 try self.input.fileHandleForWriting.write(contentsOf:data+Data([10]))
-                // Chunked reads eliminate a FileHandle call for every byte.
-                // Bound each frame independently and retain only an unread suffix.
+                // Foundation read(upToCount:) can wait for all requested bytes on
+                // a live macOS pipe. Read available bytes with bounded poll instead.
+                // The serial queue owns the sole reader. Cancellation is observed
+                // within one poll interval; long approved host operations have a cap.
+                let deadline=DispatchTime.now().uptimeNanoseconds+180_000_000_000
+                var bytes=[UInt8](repeating:0,count:4096)
                 while !self.pending.contains(10){
-                    guard let chunk=try self.output.fileHandleForReading.read(upToCount:4096),!chunk.isEmpty,
-                        self.pending.count+chunk.count<=24096 else{throw NSError(domain:"Sanguine",code:2)}
-                    self.pending.append(chunk)
+                    guard !self.isClosing,DispatchTime.now().uptimeNanoseconds<deadline else{throw NSError(domain:"Sanguine",code:2)}
+                    var p=pollfd(fd:fd,events:Int16(POLLIN),revents:0)
+                    let ready=Darwin.poll(&p,1,100)
+                    if ready==0 || (ready<0 && errno==EINTR){continue}
+                    guard ready>0,(p.revents & Int16(POLLIN|POLLHUP)) != 0 else{throw NSError(domain:"Sanguine",code:2)}
+                    let n=bytes.withUnsafeMutableBytes{Darwin.read(fd,$0.baseAddress!,4096)}
+                    if n<0 && (errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK){continue}
+                    guard n>0,self.pending.count+n<=24096 else{throw NSError(domain:"Sanguine",code:2)}
+                    self.pending.append(contentsOf:bytes.prefix(n))
                 }
                 guard let end=self.pending.firstIndex(of:10),end-self.pending.startIndex<20000 else{throw NSError(domain:"Sanguine",code:3)}
                 let frame=Data(self.pending[..<end]);self.pending.removeSubrange(...end)
                 // One request yields exactly one response; reject unsolicited
                 // data rather than risk desynchronizing future user commands.
-                guard self.pending.isEmpty else{throw NSError(domain:"Sanguine",code:4)}
+                var after=pollfd(fd:fd,events:Int16(POLLIN),revents:0)
+                let extraReady=Darwin.poll(&after,1,0)
+                guard self.pending.isEmpty,extraReady>=0,(after.revents & Int16(POLLIN))==0 else{throw NSError(domain:"Sanguine",code:4)}
                 guard !self.isClosing else{throw NSError(domain:"Sanguine",code:6)}
                 response=try JSONDecoder().decode(DemoReply.self,from:frame)
             }catch{
@@ -1087,6 +1105,34 @@ app.setActivationPolicy(.regular)
 let rawArgs=Array(CommandLine.arguments.dropFirst())
 let appearancePipe=rawArgs.first=="--local-agent" && rawArgs.last=="--appearance-pipe"
 let args=appearancePipe ? Array(rawArgs.dropLast()):rawArgs
+#if PARADISE_BRIDGE_TRANSPORT_FIXTURE
+if args.count==3 && args[0]=="--bridge-transport-fixture"{
+    func wait(_ check:()->Bool)->Bool{
+        let end=DispatchTime.now().uptimeNanoseconds+3_000_000_000
+        while DispatchTime.now().uptimeNanoseconds<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.01))};return false
+    }
+    func run(_ kind:String,_ bridge:DemoBridge,_ expected:String?)->Bool{
+        var finished=false;var result:DemoReply?=nil
+        bridge.call(["kind":kind]){result=$0;finished=true}
+        return wait({finished}) && (expected==nil ? result==nil : result?.text==expected)
+    }
+    do{
+        let live=try DemoBridge(executable:args[1],script:args[2]);defer{live.close();live.child.waitUntilExit()}
+        guard run("short",live,"short reply"),run("split",live,"split 🌊"),run("short",live,"short reply") else{exit(91)}
+        for kind in ["duplicate","oversized","malformed"]{
+            let b=try DemoBridge(executable:args[1],script:args[2]);defer{b.close();b.child.waitUntilExit()}
+            guard run(kind,b,nil),run("short",b,nil) else{exit(92)}
+        }
+        let held=try DemoBridge(executable:args[1],script:args[2]);defer{held.close();held.child.waitUntilExit()}
+        var finished=false;var result:DemoReply?=nil
+        held.call(["kind":"stall"]){result=$0;finished=true}
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.1));held.close()
+        guard wait({finished}),result==nil else{exit(93)}
+        live.close();live.child.waitUntilExit();held.child.waitUntilExit()
+        print("PASS: native persistent one-response pipe, short and split UTF-8 frames, surplus/oversized/malformed rejection, cancellation and closed generation.");exit(0)
+    }catch{exit(94)}
+}
+#endif
 #if PARADISE_AGENT_STREAM_FIXTURE
 if args.count==3 && args[0]=="--agent-stream-fixture-smoke"{
     guard AgentStreamNativeReceiver.selfTest() else{exit(80)}

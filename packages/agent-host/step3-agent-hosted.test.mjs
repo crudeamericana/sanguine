@@ -80,3 +80,18 @@ test('temporary conversation clears on connection/session change, transport loss
   assert.match(panel,/@objc func disconnect\(\)\{[\s\S]*?clearDisplayTranscript\(\)/);
   assert.doesNotMatch(section('func setHostedVisible(', 'func refresh()'),/clearDisplayTranscript\(/);
 });
+
+test('native ordinary one-response bridge uses bounded nonblocking pipe reads and keeps QA unshipped',()=>{
+ const bridge=source.slice(source.indexOf('final class DemoBridge'),source.indexOf('final class RecallPanel'));
+ assert.match(bridge,/F_SETFL,flags \| O_NONBLOCK/);
+ assert.match(bridge,/Darwin\.poll\(&p,1,100\)/);
+ assert.match(bridge,/Darwin\.read\(fd,\$0\.baseAddress!,4096\)/);
+ assert.match(bridge,/uptimeNanoseconds<deadline/);
+ assert.match(bridge,/pending\.count\+n<=24096/);
+ assert.match(bridge,/end-self\.pending\.startIndex<20000/);
+ assert.match(bridge,/guard self\.pending\.isEmpty,extraReady>=0/);
+ assert.doesNotMatch(bridge,/\.read\(upToCount:/);
+ assert.match(source,/#if PARADISE_BRIDGE_TRANSPORT_FIXTURE\nif args\.count/);
+ const packageScript=readFileSync(new URL('../../native/macos/prove-beta.sh',import.meta.url),'utf8');
+ assert.doesNotMatch(packageScript,/PARADISE_BRIDGE_TRANSPORT_FIXTURE|bridge-transport-fixture\.mjs/);
+});
