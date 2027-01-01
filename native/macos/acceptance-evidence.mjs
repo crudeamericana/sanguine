@@ -63,7 +63,7 @@ export async function writeAutomaticReceipt(dir,record){
     !Number.isSafeInteger(record.payload?.entries)||record.payload.entries<1||!Number.isSafeInteger(record.payload?.bytes)||record.payload.bytes<1)throw Error('Invalid native receipt metadata');
  const result={format:'paradise.macos.automatic-acceptance.v1',status:'automated-proof-passed-manual-pending',source:record.source,image:record.image,hardware:record.hardware,
   gatekeeperAssessment:record.gatekeeperExit===0?'accepted':'not-accepted',gatekeeperExit:record.gatekeeperExit,payload:record.payload,
-  checks:['image-digest','read-only-mount-layout','exact-source-provenance','signed-app-inventory','native-arm64-load-audit','relocated-js-closure','network-denied-package-smoke','separate-copy-reopen-persistence','unchanged-image-and-signed-relocated-bytes'],
+  checks:['image-digest','read-only-mount-layout','exact-source-provenance','signed-app-inventory','native-arm64-load-audit','relocated-js-closure','network-denied-package-smoke','clean-launch-no-layout-write','operator-seeded-synthetic-layout-and-approved-widget-reopen','unchanged-image-and-signed-relocated-bytes'],
   manualAcceptance:false};
  await writeFile(join(dir,'automatic.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});
  await writeFile(join(dir,'manual-template.json'),JSON.stringify(manualTemplate(result),null,2)+'\n',{mode:0o600,flag:'wx'});

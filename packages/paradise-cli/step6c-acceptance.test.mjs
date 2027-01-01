@@ -58,3 +58,12 @@ test('native script mounts only digest-verified private scratch copy, runs isola
  assert.match(script,/compare "\$SECOND" "\$INVENTORY"/);assert.match(script,/spctl --assess/);
  assert.doesNotMatch(script,/spctl\s+--(?:master-disable|disable)|xattr\s+-d|sudo|ditto[^\n]*\/Applications|Library\/Application Support/);
 });
+
+test('native receipt separates clean no-op launch from explicitly seeded synthetic reopen, never claims GUI edit',async()=>{
+ const script=await readFile(join(root,'native/macos/accept-private-dmg.sh'),'utf8');
+ assert.match(script,/test ! -e "\$LAYOUT" && test ! -L "\$LAYOUT"/);
+ assert.match(script,/set -o noclobber; umask 077; cat "\$TMP\/expected-layout.txt" > "\$LAYOUT"/);
+ assert.equal((script.match(/cmp "\$TMP\/expected-layout.txt" "\$LAYOUT"/g)??[]).length,2);
+ const evidence=await readFile(join(root,'native/macos/acceptance-evidence.mjs'),'utf8');
+ assert.match(evidence,/clean-launch-no-layout-write/);assert.match(evidence,/operator-seeded-synthetic-layout-and-approved-widget-reopen/);
+});

@@ -46,14 +46,21 @@ R="$INST/Contents/Resources"
 "${OFFLINE[@]}" "$R/bin/node" --experimental-vm-modules "$ROOT/native/macos/verify-package.mjs" "$R"
 STATE="$TMP/isolated-synthetic-owner";mkdir -m 700 "$STATE"
 "${OFFLINE[@]}" "$INST/Contents/MacOS/Paradise" --package-smoke "$STATE"
-test "$(cat "$STATE/workspace/layout.txt")" = "sanguine-layout-v1:11"
+# Clean launcher smoke has no approved layout edit. Verify its no-op invariant.
+LAYOUT="$STATE/workspace/layout.txt"
+test ! -e "$LAYOUT" && test ! -L "$LAYOUT"
 test "$(cat "$STATE/workspace/approved-widget.txt")" = "Sample checklist: 3/4 ready"
+# Operator-created synthetic persisted layout; NOT a physical GUI gesture.
+# The canonical build already tests real accessible layout edits separately.
+printf 'sanguine-layout-v1:11\n' > "$TMP/expected-layout.txt"
+(set -o noclobber; umask 077; cat "$TMP/expected-layout.txt" > "$LAYOUT")
+cmp "$TMP/expected-layout.txt" "$LAYOUT"
 node "$ROOT/native/macos/bundle-inventory.mjs" compare "$INST" "$INVENTORY"
 SECOND="$TMP/Second copy/Paradise.app";ditto "$INST" "$SECOND"
 codesign --verify --deep --strict "$SECOND"
 node "$ROOT/native/macos/bundle-inventory.mjs" compare "$SECOND" "$INVENTORY"
 "${OFFLINE[@]}" "$SECOND/Contents/MacOS/Paradise" --package-smoke "$STATE"
-test "$(cat "$STATE/workspace/layout.txt")" = "sanguine-layout-v1:11"
+cmp "$TMP/expected-layout.txt" "$LAYOUT"
 test "$(cat "$STATE/workspace/approved-widget.txt")" = "Sample checklist: 3/4 ready"
 node "$ROOT/native/macos/bundle-inventory.mjs" compare "$SECOND" "$INVENTORY"
 codesign --verify --deep --strict "$SECOND"
