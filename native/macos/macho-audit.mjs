@@ -2,7 +2,7 @@
 // never execute them. Real relocated offline smoke remains the loader proof.
 import {open,readFile,realpath} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
-import {dirname,isAbsolute,join,resolve,relative,sep} from 'node:path';
+import {basename,dirname,isAbsolute,join,resolve,relative,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const magics=new Set(['feedface','cefaedfe','feedfacf','cffaedfe','cafebabe','bebafeca','cafebabf','bfbafeca']);
 const system=p=>p.startsWith('/System/Library/')||p.startsWith('/usr/lib/')||p==='/usr/lib';
@@ -44,6 +44,10 @@ export function verifyLoadCommands(text,file,root,{target='15.0',executable=fals
    const key=cmd==='LC_RPATH'?'path':'name';
    const name=chunk.match(new RegExp('^\\s*'+key+'\\s+(.+?)\\s+\\(offset \\d+\\)\\s*$','mu'))?.[1];
    if(!name)throw Error('Missing Mach-O load path');
+   // LC_ID_DYLIB names the dylib itself, not a dyld dependency. The pinned
+   // Python Tcl extension uses a bare identity; accept only its own exact
+   // safe basename. All actual load commands retain strict path validation.
+   if(cmd==='LC_ID_DYLIB'&&name===basename(file)&&/^[A-Za-z0-9][A-Za-z0-9_.-]*\.dylib$/u.test(name))continue;
    assertInstallName(name,file,root,{executable,rpath:cmd==='LC_RPATH'});
   }
  }

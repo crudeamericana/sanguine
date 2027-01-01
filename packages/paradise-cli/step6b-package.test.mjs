@@ -102,3 +102,11 @@ test('private build preflight refuses aliases and existing output before work',a
  await symlink(out,join(d,'alias'));await assert.rejects(preflightHandoff(join(d,'alias')),/Canonical/);
  await writeFile(join(out,'Paradise.dmg'),'existing');await assert.rejects(preflightHandoff(out),/already exists/);
 });
+
+test('Mach-O bare self-identity is not permission to load a bare dependency',()=>{
+ const dylib=join(a,'Contents/Resources/python/lib/libitcl4.3.9.dylib');
+ const id=load('15.0','libitcl4.3.9.dylib').replace('LC_LOAD_DYLIB','LC_ID_DYLIB');
+ assert.equal(verifyLoadCommands(id,dylib,a),'15.0');
+ assert.throws(()=>verifyLoadCommands(load('15.0','libitcl4.3.9.dylib'),dylib,a),/unsupported/);
+ assert.throws(()=>verifyLoadCommands(id.replace('libitcl4.3.9.dylib','other.dylib'),dylib,a),/unsupported/);
+});
