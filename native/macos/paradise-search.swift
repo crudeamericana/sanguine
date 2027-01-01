@@ -186,7 +186,13 @@ final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSo
     }
 
     private init(owner:NSWindow,snapshot:@escaping ()->ParadiseSearchSnapshot,onNavigate:@escaping (ParadiseSearchEntry)->Void){
-        self.owner=owner;self.previousFocus=owner.firstResponder;self.snapshot=snapshot;self.onNavigate=onNavigate
+        self.owner=owner
+        // A shared field editor can be reassigned by the sheet. Restore the
+        // original control, never a stale editor or a detached private field.
+        if let editor=owner.firstResponder as? NSTextView,editor.isFieldEditor{
+            self.previousFocus=editor.delegate as? NSView
+        }else{self.previousFocus=owner.firstResponder}
+        self.snapshot=snapshot;self.onNavigate=onNavigate
         super.init()
         sheet.title="Paradise Search";sheet.backgroundColor=ParadiseTheme.background;sheet.isReleasedWhenClosed=false
         field.placeholderString="Find visible local items and actions";field.delegate=self
@@ -315,7 +321,7 @@ final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSo
             let id=ObjectIdentifier(owner)
             guard Self.sessions[id]===self else{return}
             Self.sessions.removeValue(forKey:id)
-            if let focus=previousFocus as? NSView,focus.window===owner{owner.makeFirstResponder(focus)}
+            if let focus=previousFocus as? NSView,focus.window===owner,!focus.isHiddenOrHasHiddenAncestor{owner.makeFirstResponder(focus)}
             else{owner.recalculateKeyViewLoop()}
             navigation?()
         }
@@ -338,6 +344,10 @@ final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSo
         guard show(in:window,snapshot:{.init(entries:[entry])},onNavigate:{ item in
             if item==entry{called+=1;detached=window.attachedSheet==nil}
         }),let session=sessions[id],window.attachedSheet != nil else{return false}
+        guard let editor=session.field.currentEditor() else{return false}
+        session.field.stringValue="Canvas";editor.string="Canvas";editor.selectedRange=NSRange(location:6,length:0)
+        guard NSApp.sendAction(#selector(NSText.selectAll(_:)),to:nil,from:nil),
+              editor.selectedRange==NSRange(location:0,length:6) else{return false}
         session.selectHit()
         guard wait({called==1 && window.attachedSheet==nil && sessions[id]==nil}),detached else{return false}
         guard show(in:window,snapshot:{.init(entries:[entry])},onNavigate:{_ in called+=1}),

@@ -86,8 +86,8 @@ test('Step 4 advances the previously held search packaging gate explicitly',()=>
 
 test('package smoke requires each actual hosted local surface and shutdown of each exact process',()=>{
   assert.match(shell,/var hasInlineCommunity:Bool\{inlineCommunity\?\.contentSurface\.window===window && inlineCommunity\?\.hasHostedSurface==true\}/);
-  assert.match(shell,/l\.hasInlineCommunity\}\),l\.window\.contentView===shell,l\.children\["local social workspace"\]==nil,l\.hostedCommunitySelfTest\(\)/);
-  assert.match(shell,/l\.hasInlineAgent\}\),l\.agentSessionIdle,l\.window\.contentView===shell,l\.children\["local agent"\]==nil,l\.hostedAgentSelfTest\(\)/);
+  assert.match(shell,/l\.hasInlineCommunity\}\),l\.window\.contentView===shell,l\.children\["local social workspace"\]==nil,l\.window\.firstResponder===l\.communityBack,l\.hostedCommunitySelfTest\(\)/);
+  assert.match(shell,/l\.hasInlineAgent\}\),l\.agentSessionIdle,l\.window\.contentView===shell,l\.children\["local agent"\]==nil,l\.window\.firstResponder===l\.agentBack,l\.hostedAgentSelfTest\(\)/);
   assert.match(shell,/l\.communityHostStopped else\{failSmoke\(64\)\}/);
   assert.match(shell,/l\.agentHostStopped else\{failSmoke\(65\)\}/);
   assert.match(shell,/if let panel=inlineCommunity\{\s+panel\.closeResources\(\)[\s\S]*?while panel\.bridge\.isRunning && Date\(\)<deadline[\s\S]*?running\.append\(panel\.bridge\.child\)/);

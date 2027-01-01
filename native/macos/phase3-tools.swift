@@ -93,7 +93,7 @@ final class SpatialBoardView:NSView {
     var onCamera:((CGFloat)->Void)?
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{true}
-    override init(frame:NSRect){super.init(frame:frame);setAccessibilityElement(true);updateAccessibility()}
+    override init(frame:NSRect){super.init(frame:frame);setAccessibilityElement(true);setAccessibilityRole(.group);updateAccessibility()}
     required init?(coder:NSCoder){return nil}
     func update(_ rows:[BoardItem],revision:String?,active:Bool=true,legacyText:String?=nil,legacyHeld:Bool=false){
         let validRows=rows.filter{$0.rect?.valid==true}
@@ -115,7 +115,9 @@ final class SpatialBoardView:NSView {
     }
     private func updateAccessibility(){
         let title=items.first(where:{$0.id==selected})?.title ?? (!boardActive && legacyHeld ? "Original Canvas preview unavailable":(!boardActive && legacyText != nil ? "Original Canvas, read-only":"No tool selected"))
-        setAccessibilityLabel("Canvas spatial arrangement. "+title+". Arrow keys move, Shift-arrows resize, Option-arrows pan; plus and minus zoom, zero fits the board, Escape cancels.")
+        let position=items.firstIndex(where:{$0.id==selected}).map{" Tool \($0+1) of \(items.count)."} ?? ""
+        setAccessibilityLabel("Canvas spatial arrangement. "+title+"."+position+" Brackets choose a tool; arrow keys move, Shift-arrows resize, Option-arrows pan; plus and minus zoom, zero fits the board, Escape cancels.")
+        if window?.firstResponder===self{NSAccessibility.post(element:self,notification:.valueChanged)}
     }
     private var viewport:NSRect{bounds.insetBy(dx:ParadiseTheme.spaceSM,dy:ParadiseTheme.spaceSM)}
     private func frame(_ r:BoardRect)->NSRect{camera.frame(r,in:viewport)}
@@ -245,7 +247,36 @@ final class SpatialBoardView:NSView {
         let next=base.adjusted(dx:sx,dy:sy,resize:resize)
         if next != base {onGeometry?(id,next,revision)}
     }
+    // Selection is presentation-only and follows the existing authoritative
+    // item order, not the lifted drawing order. No geometry or review changes.
+    private func chooseAdjacent(_ direction:Int){
+        guard enabled,boardActive,revision != nil,drag==nil,panGesture==nil,!items.isEmpty else{return}
+        let next:Int
+        if let current=items.firstIndex(where:{$0.id==selected}){
+            next=(current+direction+items.count)%items.count
+        }else{next=direction>0 ? 0:items.count-1}
+        let id=items[next].id
+        guard id != selected else{return}
+        interactionLatency.begin();selected=id;onSelect?(id)
+    }
+    static func selectionAccessibilitySelfTest()->Bool{
+        let board=SpatialBoardView(frame:NSRect(x:0,y:0,width:440,height:240))
+        let rows=(0..<3).map{BoardItem(id:"tool-\($0)",digest:"fixture",size:"fixture",title:"Tool \($0)",text:"fixture",rect:BoardRect(x:$0*100,y:0,w:100,h:100))}
+        board.update(rows,revision:"fixture")
+        var selected:[String]=[],geometry=0
+        board.onSelect={selected.append($0)};board.onGeometry={_,_,_ in geometry+=1}
+        guard board.accessibilityRole() == .group,board.selected=="tool-2" else{return false}
+        board.chooseAdjacent(1);board.chooseAdjacent(-1)
+        guard board.selected=="tool-2",selected==["tool-0","tool-2"],board.items==rows,board.revision=="fixture" else{return false}
+        board.enabled=false;board.chooseAdjacent(1)
+        board.enabled=true;board.update(rows,revision:nil);board.chooseAdjacent(1)
+        return selected.count==2 && geometry==0 && board.accessibilityLabel()?.contains("Tool 3 of 3")==true
+    }
     override func keyDown(with event:NSEvent){
+        if event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty{
+            if event.charactersIgnoringModifiers=="["{chooseAdjacent(-1);return}
+            if event.charactersIgnoringModifiers=="]"{chooseAdjacent(1);return}
+        }
         if event.keyCode==53 {cancelGesture();return}
         if event.keyCode==49 {spaceHeld=true;return}
         if event.charactersIgnoringModifiers=="+" || event.charactersIgnoringModifiers=="=" {zoom(by:1.25);return}
@@ -817,7 +848,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             arrangeWorkflow=arrange;createWorkflow=create;shareWorkflow=share
             for section in [arrange,create,share]{section.onChange={[weak self] in self?.refreshHostedTabHeight();self?.window.recalculateKeyViewLoop()}}
             editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
-                note("Drag to arrange. Use the corner to resize, or arrow keys and Shift-arrows. Every edit is reviewed."),
+                note("Drag to arrange. Brackets choose a tool, arrows move it, Shift-arrows resize. Every edit is reviewed."),
                 line([promoteBoardDraft,cancelBoardDraft]),arrange,create,share]
         }else{
             editorViews=[note("Make it yours. Your objects stay private until you share them."),line([addCreate]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,

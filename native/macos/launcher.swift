@@ -217,7 +217,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private var canvasHome:NSView?
     private var inlinePanel:ToolPanel?
     private var inlineSurface:NSView?
-    private let canvasBack=NSButton(title:"Workspace library",target:nil,action:nil)
+    fileprivate let canvasBack=NSButton(title:"Workspace library",target:nil,action:nil)
     private let bloodPreview=NSButton(title:"Blood view ↗",target:nil,action:nil)
     var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.busy==false && inlinePanel?.contentSurface.window===window}
     var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
@@ -227,7 +227,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private var communityHome:NSView?,communitySurface:NSView?
     private var inlineCommunity:LocalSocialPanel?
     private var communityGeneration:UUID?
-    private let communityBack=NSButton(title:"Community home",target:nil,action:nil)
+    fileprivate let communityBack=NSButton(title:"Community home",target:nil,action:nil)
     var hasInlineCommunity:Bool{inlineCommunity?.contentSurface.window===window && inlineCommunity?.hasHostedSurface==true}
     var communityHostStopped:Bool{inlineCommunity?.bridge.isRunning != true}
     var communityRouteReady:Bool{inlineCommunity?.hasHostedSurface==true && inlineCommunity?.canLeaveHostedRoute==true}
@@ -236,7 +236,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_HOSTED_AGENT
     private var agentHome:NSView?,agentSurface:NSView?
     private var inlineAgent:LocalAgentPanel?
-    private let agentBack=NSButton(title:"Agent home",target:nil,action:nil)
+    fileprivate let agentBack=NSButton(title:"Agent home",target:nil,action:nil)
     private var inlineRecall:RecallPanel?,recallSurface:NSView?,recallReturnPage:NSView?
     private weak var recallReturnFocus:NSButton?
     private var recallReturnOffset:NSPoint?
@@ -770,7 +770,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
         pendingSearchOpen=nil;inlinePanel?.setHostedSearchVisible(false);ParadiseSearchPanel.invalidate(in:window)
 #endif
-        pages[.workspace]=home;showArea(.workspace);scrollCanvasToTop()
+        pages[.workspace]=home;showArea(.workspace);scrollCanvasToTop();_=window.makeFirstResponder(startCanvas)
     }
 #else
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
@@ -963,7 +963,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let changed=pages[.agent] !== surface
             pages[.agent]=surface
             guard showArea(.agent) else{return}
-            if changed{scrollRouteToTop()}
+            if changed{scrollRouteToTop();_=window.makeFirstResponder(agentBack)}
             status.stringValue="Agent · optional local connection"
 #else
             child("local agent",bin("companion"),["--local-agent",bin("node").path,resource("packages/agent-host/local-bridge.mjs"),bin("chatgpt-credential").path,d.resolvingSymlinksInPath().path],cwd:root)
@@ -974,7 +974,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     @objc private func showAgentHome(){
         guard !shuttingDown,inlineAgent?.busy != true,inlineRecall==nil,let home=agentHome else{return}
         inlineAgent?.setHostedVisible(false)
-        pages[.agent]=home;_ = showArea(.agent);scrollRouteToTop()
+        pages[.agent]=home;_ = showArea(.agent);scrollRouteToTop();_=window.makeFirstResponder(startAgent)
     }
 #endif
     @objc func openPhase3(){openTools("catalog")}
@@ -1017,7 +1017,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             pages[.workspace]=surface;showArea(.workspace)
             guard area == .workspace else{return false}
             refreshCanvasViewport()
-            if changed{scrollCanvasToTop()}
+            if changed{scrollCanvasToTop();_=window.makeFirstResponder(canvasBack)}
             if selected == .remix{
                 guard panel.receiveRemixRoute() else{status.stringValue="Your private draft is retained; open it when Canvas is ready.";return false}
             }else{panel.startRoute(selected)}
@@ -1071,7 +1071,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let changed=pages[.community] !== surface
             pages[.community]=surface
             guard showArea(.community) else{return}
-            if changed{scrollRouteToTop()}
+            if changed{scrollRouteToTop();_=window.makeFirstResponder(communityBack)}
             status.stringValue="Community · local workspace"
 #else
             child("local social workspace",bin("social-local"),[bin("node").path,resource("packages/social-network/native-local-bridge.mjs"),owner+"/local-social",route,owner+"/app-store"],cwd:root)
@@ -1082,7 +1082,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     @objc private func showCommunityHome(){
         guard !shuttingDown,inlineCommunity?.canLeaveHostedRoute != false,let home=communityHome else{return}
         inlineCommunity?.setHostedVisible(false)
-        pages[.community]=home;_ = showArea(.community);scrollRouteToTop()
+        pages[.community]=home;_ = showArea(.community);scrollRouteToTop();_=window.makeFirstResponder(socialLocal)
     }
     private func openHostedRemix(_ generation:UUID)->Bool{
         guard !shuttingDown,!settingsOpen,communityGeneration==generation,area == .community,
@@ -1379,8 +1379,24 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 }
 @main
 struct LauncherEntry {
+    // Standard edit commands travel only through AppKit's current responder.
+    // No custom clipboard handler, background read or route/approval action.
+    static func installApplicationMenu(_ app:NSApplication){
+        let main=NSMenu()
+        let applicationItem=NSMenuItem();main.addItem(applicationItem)
+        let application=NSMenu(title:"Paradise")
+        application.addItem(withTitle:"Quit Paradise",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        applicationItem.submenu=application
+        let editItem=NSMenuItem();main.addItem(editItem)
+        let edit=NSMenu(title:"Edit")
+        for (title,action,key) in [("Cut",#selector(NSText.cut(_:)),"x"),("Copy",#selector(NSText.copy(_:)),"c"),("Paste",#selector(NSText.paste(_:)),"v"),("Select All",#selector(NSText.selectAll(_:)),"a")]{
+            let item=edit.addItem(withTitle:title,action:action,keyEquivalent:key);item.target=nil
+        }
+        editItem.submenu=edit;app.mainMenu=main
+    }
     static func main(){
         let app=NSApplication.shared;app.setActivationPolicy(.regular)
+        installApplicationMenu(app)
         let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
 #if PARADISE_UI_POLISH_FIXTURE
         // Separate operator QA binary refuses normal startup (never owner data).
@@ -1461,7 +1477,7 @@ struct LauncherEntry {
             guard (try? String(contentsOf:projection,encoding:.utf8))=="Sample checklist: 3/4 ready" else{failSmoke(6)}
             l.startCanvas.performClick(nil)
 #if PARADISE_INLINE_CANVAS
-            guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil else{failSmoke(53)}
+            guard wait({l.hasInlineBoard}),l.window.contentView===shell,l.children["workspace tools"]==nil,l.window.firstResponder===l.canvasBack,SpatialBoardView.selectionAccessibilitySelfTest() else{failSmoke(53)}
             l.settingsDisclosure.performClick(nil)
             guard l.settingsOpen,!l.hasInlineBoard,l.pageHost.arrangedSubviews.first===l.settingsPage,l.children["workspace tools"]==nil else{failSmoke(74)}
             l.settingsBack.performClick(nil)
@@ -1475,7 +1491,7 @@ struct LauncherEntry {
 #endif
 #if PARADISE_HOSTED_COMMUNITY
             l.openSocialLocal()
-            guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.hostedCommunitySelfTest() else{failSmoke(58)}
+            guard wait({l.hasInlineCommunity}),l.window.contentView===shell,l.children["local social workspace"]==nil,l.window.firstResponder===l.communityBack,l.hostedCommunitySelfTest() else{failSmoke(58)}
             guard wait({l.communityRouteReady}) else{failSmoke(76)}
             l.settingsDisclosure.performClick(nil);guard l.settingsOpen,!l.hasInlineCommunity,l.children["local social workspace"]==nil else{failSmoke(76)}
             l.settingsBack.performClick(nil);guard wait({l.hasInlineCommunity}),l.communityRouteReady,!l.settingsOpen else{failSmoke(77)}
@@ -1489,7 +1505,7 @@ struct LauncherEntry {
 #endif
 #if PARADISE_HOSTED_AGENT
             l.openLocalAgent()
-            guard wait({l.hasInlineAgent}),l.agentSessionIdle,l.window.contentView===shell,l.children["local agent"]==nil,l.hostedAgentSelfTest() else{failSmoke(61)}
+            guard wait({l.hasInlineAgent}),l.agentSessionIdle,l.window.contentView===shell,l.children["local agent"]==nil,l.window.firstResponder===l.agentBack,l.hostedAgentSelfTest() else{failSmoke(61)}
             l.workspaceNav.performClick(nil);guard l.area == .workspace,l.window.contentView===shell else{failSmoke(62)}
 #if PARADISE_INLINE_CANVAS
             guard wait({l.hasInlineBoard}) else{failSmoke(62)}
