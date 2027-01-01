@@ -293,7 +293,7 @@ private enum AdvancedPanelUI{
         scroll.widthAnchor.constraint(equalTo:panel.widthAnchor).isActive=true
         return panel
     }
-    static func install(_ window:NSWindow,_ views:[NSView],flexible:NSView){
+    @discardableResult static func install(_ window:NSWindow,_ views:[NSView],flexible:NSView)->NSStackView{
         let stack=NSStackView(views:views);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD
         let inset=ParadiseTheme.spaceXL
         stack.edgeInsets=NSEdgeInsets(top:inset,left:inset,bottom:inset,right:inset)
@@ -302,7 +302,7 @@ private enum AdvancedPanelUI{
         for view in views where view is NSTextField || view===flexible{
             view.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-2*inset).isActive=true
         }
-        window.backgroundColor=ParadiseTheme.background;window.contentView=container;window.center()
+        window.backgroundColor=ParadiseTheme.background;window.contentView=container;window.center();return stack
     }
     static func controls(_ buttons:[NSButton]){
         for b in buttons{b.setAccessibilityLabel(b.title);b.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true}
@@ -1310,7 +1310,8 @@ final class Companion: NSObject {
     let connect = NSButton(title: "Connect selected local demo", target: nil, action: nil)
     let providers = NSPopUpButton()
     let grant = NSButton(checkboxWithTitle:"Allow synthetic workspace summary", target:nil, action:nil)
-    let response = NSTextField(wrappingLabelWithString:"")
+    let response = NSTextView()
+    let petPreview=CompanionPetView(frame:.zero)
     var lastReply: DemoReply?
     var busy = false
     var connected = false
@@ -1318,10 +1319,10 @@ final class Companion: NSObject {
 
     init(bridge: DemoBridge? = nil) {
         self.bridge = bridge
-        window = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 230,height: 180),
+        window = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 260,height: 260),
                          styleMask: [.titled,.closable,.utilityWindow], backing: .buffered,defer: false)
-        chat = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 420,height: 350),
-                       styleMask: [.titled,.closable], backing: .buffered,defer: false)
+        chat = NSPanel(contentRect: NSRect(x: 0,y: 0,width: 560,height: 570),
+                       styleMask: [.titled,.closable,.resizable], backing: .buffered,defer: false)
         super.init()
         window.title = "Paradise companion"
         window.isReleasedWhenClosed = false
@@ -1329,73 +1330,70 @@ final class Companion: NSObject {
         window.isFloatingPanel = false
         window.level = .normal
         window.hidesOnDeactivate = false
-        let symbol = NSImage(systemSymbolName: "drop.fill", accessibilityDescription: "Sanguine companion")
-        symbol?.isTemplate = true
-        open.image = symbol
-        open.imagePosition = .imageAbove
-        open.contentTintColor = NSColor(srgbRed:140.0/255,green:29.0/255,blue:44.0/255,alpha:1)
+        petPreview.widthAnchor.constraint(equalToConstant:148).isActive=true;petPreview.heightAnchor.constraint(equalToConstant:102).isActive=true
+        _=petPreview.setDecorativeAppearance(cosmetics:CompanionPetView.freeRecipe(color:0,accessory:0,animation:0))
         open.bezelStyle = .rounded
-        open.target = self; open.action = #selector(showChat)
+        open.target = self;open.action = #selector(showChat)
         open.setAccessibilityLabel("Talk to your agent")
-        pin.target = self; pin.action = #selector(togglePin)
-        pin.setAccessibilityLabel("Keep companion on top")
-        hide.target = self; hide.action = #selector(hideCompanion)
-        let stack = NSStackView(views: [open,pin,hide])
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 14,left: 16,bottom: 14,right: 16)
-        window.contentView = stack
+        pin.target = self;pin.action = #selector(togglePin);pin.setAccessibilityLabel("Keep companion on top")
+        hide.target = self;hide.action = #selector(hideCompanion);hide.setAccessibilityLabel("Hide companion")
+        AdvancedPanelUI.controls([open,hide])
+        let stack=NSStackView(views:[petPreview,open,AdvancedPanelUI.row([pin,hide])]);stack.orientation = .vertical;stack.alignment = .centerX;stack.spacing=ParadiseTheme.spaceSM
+        let inset=ParadiseTheme.spaceLG;stack.edgeInsets=NSEdgeInsets(top:inset,left:inset,bottom:inset,right:inset)
+        window.backgroundColor=ParadiseTheme.background;window.contentView=stack
 
-        chat.title = "Paradise · Agent"
-        chat.isReleasedWhenClosed = false
-        chat.hidesOnDeactivate = false
-        status.font = .systemFont(ofSize: 15, weight: .semibold)
-        let explanation = NSTextField(wrappingLabelWithString: "A local deterministic demo is available only in this proof. No model or network is used by it.")
-        composer.placeholderString = "Connect an agent first"
-        composer.isEnabled = false
-        send.isEnabled = false
-        providers.addItems(withTitles:["Demo 1 (fixture)","Demo 2 (fixture)"])
-        providers.isEnabled = bridge != nil
-        connect.isEnabled = bridge != nil
-        connect.target = self; connect.action = #selector(connectDemo)
-        send.target = self; send.action = #selector(sendPrompt)
-        grant.isEnabled = false
-        let chatStack = NSStackView(views: [status,explanation,providers,connect,grant,composer,send,response])
-        chatStack.orientation = .vertical
-        chatStack.alignment = .leading
-        chatStack.spacing = 10
-        chatStack.edgeInsets = NSEdgeInsets(top: 18,left: 18,bottom: 18,right: 18)
-        chat.contentView = chatStack
+        chat.title = "Paradise · Companion demo";chat.isReleasedWhenClosed=false;chat.hidesOnDeactivate=false;chat.contentMinSize=NSSize(width:500,height:540)
+        status.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Demo connection status")
+        let explanation=AdvancedPanelUI.label(bridge==nil ? "No local demo bridge is available. No AI or network is connected.":"A deterministic local fixture. No model or network is used.",secondary:true)
+        composer.placeholderString="Connect a local demo first";composer.isEnabled=false;composer.setAccessibilityLabel("Local demo prompt")
+        send.isEnabled=false;send.setAccessibilityLabel("Send local demo prompt")
+        providers.addItems(withTitles:["Demo 1 (fixture)","Demo 2 (fixture)"]);providers.setAccessibilityLabel("Local demo fixture")
+        providers.target=self;providers.action=#selector(demoSelectionChanged);providers.isEnabled=bridge != nil
+        connect.isEnabled=bridge != nil;connect.target=self;connect.action=#selector(connectDemo)
+        send.target=self;send.action=#selector(sendPrompt)
+        grant.isEnabled=false;grant.setAccessibilityLabel("Allow synthetic workspace summary for this prompt only")
+        AdvancedPanelUI.controls([connect,send])
+        let promptRow=AdvancedPanelUI.row([composer,send]);composer.widthAnchor.constraint(greaterThanOrEqualToConstant:240).isActive=true;promptRow.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        response.string="No demo response yet."
+        let pane=AdvancedPanelUI.pane("Last local demo response",response)
+        let chatStack=AdvancedPanelUI.install(chat,[AdvancedPanelUI.heading("Companion demo"),explanation,status,AdvancedPanelUI.row([providers,connect]),grant,promptRow,pane],flexible:pane)
+        promptRow.widthAnchor.constraint(equalTo:chatStack.widthAnchor,constant:-2*ParadiseTheme.spaceXL).isActive=true
+        if bridge==nil{providers.isHidden=true;connect.isHidden=true}
         window.center()
         chat.center()
     }
     private func setBusy(_ value: Bool) {
         busy=value; connect.isEnabled = !value && bridge != nil; providers.isEnabled = !value && bridge != nil
         send.isEnabled = !value && connected; composer.isEnabled = !value && connected; grant.isEnabled = !value && connected
+        composer.placeholderString=connected ? "Type a local demo prompt":"Connect a local demo first"
+    }
+    @objc fileprivate func demoSelectionChanged(){
+        guard !busy else{return}
+        connected=false;grant.state = .off;status.stringValue="Connect the selected local demo.";setBusy(false);if chat.isVisible{_=chat.makeFirstResponder(connect)}
     }
     @objc func connectDemo() {
-        guard let bridge=bridge, !busy else { return }
-        lastReply=nil; setBusy(true)
+        guard let bridge=bridge, !busy,connect.isEnabled else { return }
+        connected=false;grant.state = .off;lastReply=nil;setBusy(true)
         let id = providers.indexOfSelectedItem == 0 ? "demo-one" : "demo-two"
         bridge.call(["kind":"select","id":id,"approved":true]) { reply in
             self.lastReply=reply; self.connected=reply?.ok == true
             self.status.stringValue=self.connected ? "Connected: deterministic local demo" : "Demo unavailable"
-            self.setBusy(false)
+            self.setBusy(false);if self.chat.isVisible{_=self.chat.makeFirstResponder(self.connected ? self.composer:self.connect)}
         }
     }
     @objc func sendPrompt() {
-        guard let bridge=bridge, !busy, connected, !composer.stringValue.isEmpty,
+        guard let bridge=bridge, !busy, connected,send.isEnabled,!composer.stringValue.isEmpty,
               composer.stringValue.utf8.count <= 8192 else { return }
         lastReply=nil; setBusy(true)
         let grants = grant.state == .on ? ["workspace.summary"] : []
         grant.state = .off
         bridge.call(["kind":"prompt","text":composer.stringValue,"approved":true,"grants":grants]) { reply in
-            self.lastReply=reply; self.response.stringValue=reply?.text ?? "Demo unavailable"
+            self.lastReply=reply; self.response.string=reply?.text ?? "Demo unavailable"
             self.setBusy(false)
         }
     }
     @objc func showCompanion() { window.makeKeyAndOrderFront(nil) }
-    @objc func showChat() { chat.makeKeyAndOrderFront(nil) }
+    @objc func showChat() { chat.makeKeyAndOrderFront(nil);if connected{_=chat.makeFirstResponder(composer)}else if connect.isEnabled{_=chat.makeFirstResponder(connect)} }
     @objc func hideCompanion() { chat.orderOut(nil); window.orderOut(nil) }
     @objc func togglePin() {
         let enabled = pin.state == .on
@@ -1608,7 +1606,7 @@ if agentSmoke {
     guard companion.window.frame.origin != original else { exit(4) }
     companion.open.performClick(nil)
     guard companion.chat.isVisible, companion.status.stringValue == "No agent connected",
-          !companion.composer.isEnabled, !companion.send.isEnabled else { exit(5) }
+          !companion.composer.isEnabled, !companion.send.isEnabled,!companion.response.isEditable,companion.response.isSelectable else { exit(5) }
     companion.pin.performClick(nil)
     guard companion.window.level == .floating else { exit(6) }
     companion.pin.performClick(nil)
@@ -1633,7 +1631,8 @@ if agentSmoke {
         companion.grant.state = .on
         companion.send.performClick(nil)
         guard wait({companion.lastReply?.text == "Demo 1: Sample checklist: 3/4 ready" && !companion.busy}) else {exit(12)}
-        companion.providers.selectItem(at:1)
+        companion.grant.state = .on;companion.providers.selectItem(at:1);companion.demoSelectionChanged()
+        guard !companion.connected,!companion.send.isEnabled,companion.grant.state == .off else{exit(15)}
         companion.connect.performClick(nil)
         guard wait({companion.lastReply?.ok == true && companion.lastReply?.count == 1 && !companion.busy}) else {exit(13)}
         companion.composer.stringValue="hello"

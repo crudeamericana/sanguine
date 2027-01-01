@@ -12,7 +12,7 @@ check() {
   swiftc -swift-version 5 -target arm64-apple-macos15.0 -typecheck "$@" "$ROOT/native/macos/$file" || status=1
 }
 check launcher.swift -D PARADISE_INLINE_CANVAS -D PARADISE_HOSTED_COMMUNITY -D PARADISE_HOSTED_AGENT -D PARADISE_LOCAL_SEARCH -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit -framework CryptoKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift" "$ROOT/native/macos/phase3-tools.swift" "$ROOT/native/macos/social-local.swift" "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-search.swift"
-check terminal.swift -framework AppKit
+check terminal.swift -framework AppKit "$ROOT/native/macos/paradise-theme.swift"
 check phase3-tools.swift -framework AppKit -framework AVKit -framework AVFoundation -framework WebKit "$ROOT/native/macos/paradise-theme.swift" "$ROOT/native/macos/paradise-responsiveness.swift"
 check node-control.swift -framework AppKit "$ROOT/native/macos/paradise-theme.swift"
 check social-local.swift -framework AppKit -framework AVFoundation -framework CryptoKit "$ROOT/native/macos/living-profile-view.swift" "$ROOT/native/macos/companion-pet-view.swift" "$ROOT/native/macos/paradise-theme.swift"

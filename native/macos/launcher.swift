@@ -199,6 +199,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     fileprivate let settingsDisclosure=ParadiseSourceButton(title:"Settings & help",target:nil,action:nil)
     let developerDisclosure=NSButton(title:"Developer tools",target:nil,action:nil)
     let settingsBack=NSButton(title:"Back to workspace",target:nil,action:nil),developerBack=NSButton(title:"Back to Settings & help",target:nil,action:nil)
+    let guideBack=NSButton(title:"Back to Settings & help",target:nil,action:nil)
+    let guideTopic=NSPopUpButton(),guideText=NSTextView()
+    let guideRaw=NSButton(checkboxWithTitle:"Show source text",target:nil,action:nil)
+    private var guideScroll:NSScrollView?
+    private var guideHeight:NSLayoutConstraint?
+    private let guideTopics:[(String,String)] = [("Overview","docs/guide/README.md"),("Language","docs/guide/language.md"),("Ownership and memory","docs/guide/ownership.md"),("Effects and errors","docs/guide/effects.md"),("Bytes and text","docs/guide/bytes.md"),("Packages and libraries","docs/guide/packages.md"),("First-party library reference","pkg/README.md"),("Concurrency","docs/guide/concurrency.md"),("Testing","docs/guide/testing.md"),("Native and terminal UI","docs/guide/ui.md"),("Performance","docs/guide/perf.md"),("FFI and WebAssembly","docs/guide/ffi.md"),("Style","docs/guide/style.md"),("Naming","docs/guide/naming.md"),("Traps and gaps","docs/guide/traps.md"),("Examples (source)","docs/guide/examples.blood")]
     private weak var settingsReturnFocus:NSView?
     let pageHost=NSStackView()
     let routeScroll=NSScrollView()
@@ -247,10 +253,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     fileprivate let searchButton=ParadiseSourceButton(title:"Search Paradise",target:nil,action:nil)
     private var pendingSearchOpen:UUID?
 #endif
-    var settingsPage:NSView?,developerPage:NSView?
+    var settingsPage:NSView?,developerPage:NSView?,guidePage:NSView?
     var pageWidths:[ObjectIdentifier:NSLayoutConstraint]=[:]
     var area:LauncherArea = .workspace
-    var settingsOpen=false,developerOpen=false
+    var settingsOpen=false,developerOpen=false,guideOpen=false
     let root:URL, resources:URL
     var children:[String:Process]=[:]
     var busy=false,lastOK=false
@@ -568,7 +574,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             routeOffsets[area]=previousOffset
         }
         if changed || leavingSettings{
-            area=next;routeGeneration &+= 1;settingsOpen=false;developerOpen=false
+            area=next;routeGeneration &+= 1;settingsOpen=false;developerOpen=false;guideOpen=false
             settingsReturnFocus=nil
             status.stringValue=routeStatus(next)
         }
@@ -623,7 +629,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         if let focus=window.firstResponder as? NSView,focus.isDescendant(of:pageHost){settingsReturnFocus=focus}
 #endif
         hideCurrentHostedRoute()
-        settingsOpen=true;developerOpen=false;routeGeneration &+= 1
+        settingsOpen=true;developerOpen=false;guideOpen=false;routeGeneration &+= 1
         let label=area == .workspace ? "Canvas":area == .community ? "Community":"Agent"
         settingsBack.title="Back to "+label;settingsBack.setAccessibilityLabel(settingsBack.title)
         status.stringValue="Settings & help · local controls"
@@ -631,7 +637,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         _=window.makeFirstResponder(settingsBack)
     }
     @objc func toggleDeveloper(){
-        guard settingsOpen,!shuttingDown,window.attachedSheet==nil,NSApp.modalWindow==nil else{renderNavigation();return}
+        guard settingsOpen,!shuttingDown,window.attachedSheet==nil,NSApp.modalWindow==nil,!guideOpen else{renderNavigation();return}
         developerOpen.toggle();routeGeneration &+= 1
         status.stringValue=developerOpen ? "Developer tools · optional local controls":"Settings & help · local controls"
         renderNavigation();scrollRouteToTop()
@@ -642,7 +648,8 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         // Detach absent views and their exact constraints, never duplicate a
         // route or create child processes from navigation.
         var visible:[NSView]=[]
-        if settingsOpen,developerOpen,let developer=developerPage{visible.append(developer)}
+        if settingsOpen,guideOpen,let guide=guidePage{visible.append(guide)}
+        else if settingsOpen,developerOpen,let developer=developerPage{visible.append(developer)}
         else if settingsOpen,let settings=settingsPage{visible.append(settings)}
         else if let selected=pages[area]{visible.append(selected)}
         for view in pageHost.arrangedSubviews where !visible.contains(where:{$0===view}){
@@ -794,7 +801,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         panel.updateHostedViewport(height:routeScroll.contentView.bounds.height)
 #endif
     }
-    func windowDidResize(_ notification:Notification){refreshCanvasViewport()}
+    func windowDidResize(_ notification:Notification){refreshCanvasViewport();refreshGuideViewport()}
+    private func refreshGuideViewport(){
+        guard guideOpen,let height=guideHeight else{return}
+        let next=max(220,min(780,routeScroll.contentView.bounds.height-180))
+        if abs(height.constant-next)>0.5{height.constant=next}
+    }
     private func scrollRouteToTop(){
         routeScroll.layoutSubtreeIfNeeded()
         routeScroll.contentView.scroll(to:.zero)
@@ -831,14 +843,94 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         do{try p.run();operation=p;DispatchQueue.global().async{p.waitUntilExit();DispatchQueue.main.async{self.operation=nil;self.busy=false;guard !self.shuttingDown else{return};self.lastOK=p.terminationStatus==0;if self.routeGeneration==generation{self.status.stringValue=self.lastOK ? "Sample approved and installed" : "Sample installation refused"};self.sample.isEnabled = !self.lastOK}}}
         catch{busy=false;sample.isEnabled=true;status.stringValue="Sample installation refused"}
     }
+    // The guide reader only reads fixed signed bundle documents. Markdown,
+    // include markers, links and examples are inert selectable text; no web,
+    // arbitrary file paths, external app or compiler invocation.
+    private func buildGuidePage()->NSView{
+        guideBack.target=self;guideBack.action=#selector(closeManual);guideBack.keyEquivalent="[";guideBack.keyEquivalentModifierMask = .command;guideBack.toolTip="Back to Settings & help (Command-[)";guideBack.setAccessibilityLabel(guideBack.title)
+        let heading=NSTextField(labelWithString:"Blood guide");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading
+        let hint=NSTextField(wrappingLabelWithString:"Bundled Blood 0.0.23 reference · offline, read-only. Examples and links are text, not commands.");hint.font = .systemFont(ofSize:ParadiseTheme.bodySize);hint.textColor=ParadiseTheme.secondary
+        let fieldLabel=NSTextField(labelWithString:"Topic");fieldLabel.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.medium);fieldLabel.textColor=ParadiseTheme.text
+        guideTopic.addItems(withTitles:guideTopics.map{$0.0});guideTopic.target=self;guideTopic.action=#selector(selectGuideTopic);guideTopic.setAccessibilityLabel("Blood guide topic")
+        guideRaw.target=self;guideRaw.action=#selector(selectGuideTopic);guideRaw.keyEquivalent="s";guideRaw.keyEquivalentModifierMask=[.command,.shift];guideRaw.toolTip="Show exact guide source text (Command-Shift-S)";guideRaw.setAccessibilityLabel("Show exact guide source text")
+        let selector=NSStackView(views:[fieldLabel,guideTopic,guideRaw]);selector.orientation = .horizontal;selector.spacing=ParadiseTheme.spaceMD
+        guideText.isEditable=false;guideText.isSelectable=true;guideText.isRichText=false;guideText.isAutomaticLinkDetectionEnabled=false;guideText.isAutomaticQuoteSubstitutionEnabled=false
+        guideText.isHorizontallyResizable=false;guideText.isVerticallyResizable=true;guideText.autoresizingMask=[.width]
+        guideText.textContainer?.widthTracksTextView=true;guideText.textContainer?.lineBreakMode = .byWordWrapping;guideText.font = .systemFont(ofSize:ParadiseTheme.bodySize);guideText.textColor=ParadiseTheme.text
+        guideText.backgroundColor=ParadiseTheme.surface;guideText.textContainerInset=NSSize(width:ParadiseTheme.spaceLG,height:ParadiseTheme.spaceMD);guideText.setAccessibilityLabel("Blood guide document")
+        let scroll=NSScrollView();scroll.documentView=guideText;scroll.hasVerticalScroller=true;scroll.borderType = .bezelBorder
+        let height=scroll.heightAnchor.constraint(equalToConstant:380);height.isActive=true;guideHeight=height
+        guideScroll=scroll
+        let page=NSStackView(views:[guideBack,heading,hint,selector,scroll]);page.orientation = .vertical;page.alignment = .leading;page.spacing=ParadiseTheme.spaceMD
+        for view in [hint as NSView,scroll]{view.widthAnchor.constraint(equalTo:page.widthAnchor).isActive=true}
+        return page
+    }
+    private func readGuide(_ index:Int)->String?{
+        guard guideTopics.indices.contains(index),let root=canonicalPath(resources.path) else{return nil}
+        let path=root+"/vendor/blood/0.0.23/"+guideTopics[index].1
+        guard canonicalPath(path)==path else{return nil}
+        var info=stat()
+        guard lstat(path,&info)==0,(info.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG),info.st_size>0,info.st_size<=65536,
+              let handle=FileHandle(forReadingAtPath:path) else{return nil}
+        defer{try? handle.close()}
+        guard let data=try? handle.read(upToCount:65537),data.count==Int(info.st_size),data.count<=65536 else{return nil}
+        return String(data:data,encoding:.utf8)
+    }
+    @objc func selectGuideTopic(){
+        guard settingsOpen,guideOpen,!shuttingDown,let source=readGuide(guideTopic.indexOfSelectedItem) else{
+            guideText.string="Bundled reference unavailable.";return
+        }
+        let result=NSMutableAttributedString(string:""),lines=source.components(separatedBy:"\n")
+        let raw=guideRaw.state == .on
+        var code=guideTopics[guideTopic.indexOfSelectedItem].1.hasSuffix(".blood")
+        let inline=try? NSRegularExpression(pattern:"(\\*\\*[^*]+\\*\\*|`[^`]+`)")
+        for (index,line) in lines.enumerated(){
+            let newline=index==lines.count-1 ? "":"\n"
+            let fence=line.hasPrefix("```")
+            if fence && !raw{code.toggle();continue}
+            var display=line
+            let heading = !code && line.hasPrefix("#")
+            if !raw && heading{display=String(line.drop(while:{$0=="#" || $0==" "}))}
+            if !raw && !code && display.hasPrefix("- "){display="• "+display.dropFirst(2)}
+            if !raw && !code,display.hasPrefix("|"),display.hasSuffix("|"){
+                let cells=display.dropFirst().dropLast().split(separator:"|",omittingEmptySubsequences:false).map{$0.trimmingCharacters(in:.whitespaces)}
+                if cells.allSatisfy({$0.allSatisfy{"-: ".contains($0)}}){continue}
+                if cells.count>=2{display=cells.joined(separator:"  ·  ")}
+            }
+            let font:NSFont=code || raw ? .monospacedSystemFont(ofSize:13,weight:.regular):heading ? .systemFont(ofSize:18,weight:.semibold):.systemFont(ofSize:ParadiseTheme.bodySize)
+            let style:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:heading ? ParadiseTheme.heading:ParadiseTheme.text]
+            if !raw && !code && !heading,let inline=inline{
+                let ns=display as NSString
+                var position=0
+                for match in inline.matches(in:display,range:NSRange(location:0,length:ns.length)){
+                    result.append(NSAttributedString(string:ns.substring(with:NSRange(location:position,length:match.range.location-position)),attributes:style))
+                    let literal=ns.substring(with:match.range),isBold=literal.hasPrefix("**")
+                    let trim=isBold ? 2:1
+                    result.append(NSAttributedString(string:String(literal.dropFirst(trim).dropLast(trim)),attributes:[.font:isBold ? NSFont.systemFont(ofSize:ParadiseTheme.bodySize,weight:.semibold):NSFont.monospacedSystemFont(ofSize:13,weight:.regular),.foregroundColor:ParadiseTheme.text]))
+                    position=NSMaxRange(match.range)
+                }
+                result.append(NSAttributedString(string:ns.substring(from:position)+newline,attributes:style))
+            }else{result.append(NSAttributedString(string:display+newline,attributes:style))}
+            if raw && fence{code.toggle()}
+        }
+        guideText.textStorage?.setAttributedString(result)
+        guideText.scrollToBeginningOfDocument(nil)
+        status.stringValue="Blood guide · "+guideTopics[guideTopic.indexOfSelectedItem].0
+    }
+    func guideSourceMatchesSelected()->Bool{
+        guard guideRaw.state == .on,let source=readGuide(guideTopic.indexOfSelectedItem) else{return false}
+        return guideText.string==source
+    }
     @objc func openManual(){
-        let p=resources.appendingPathComponent("vendor/blood/0.0.23/docs/guide/README.md")
-        do{
-            let text=try String(contentsOf:p,encoding:.utf8)
-            let alert=NSAlert();alert.messageText="Blood guide";alert.informativeText=String(text.prefix(1600))+"\n\nComplete manual: bundled vendor/blood/0.0.23."
-            alert.addButton(withTitle:"Open guide folder");alert.addButton(withTitle:"Close")
-            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(resources.appendingPathComponent("vendor/blood/0.0.23")) }
-        }catch{status.stringValue="Couldn't open the Blood guide."}
+        guard settingsOpen,!developerOpen,!shuttingDown,window.attachedSheet==nil,NSApp.modalWindow==nil else{return}
+        if guidePage==nil{guidePage=buildGuidePage()}
+        guideOpen=true;routeGeneration &+= 1;renderNavigation();refreshGuideViewport();selectGuideTopic();scrollRouteToTop()
+        _=window.makeFirstResponder(guideTopic)
+    }
+    @objc func closeManual(){
+        guard settingsOpen,guideOpen else{return}
+        guideOpen=false;routeGeneration &+= 1;renderNavigation();scrollRouteToTop()
+        status.stringValue="Settings & help · local controls";_=window.makeFirstResponder(manual)
     }
     @objc func openCompanion(){child("companion",bin("companion"),["--local-demo",bin("node").path,resource("packages/agent-host/demo-bridge.mjs")],cwd:root)}
     @objc func openLocalAgent(){
@@ -1339,6 +1431,14 @@ struct LauncherEntry {
                   l.pageHost.arrangedSubviews.first===l.settingsPage,l.pageWidths.count==1,
                   originalPage?.window==nil,l.workspaceNav.state == .off,l.settingsDisclosure.state == .on,
                   l.status.stringValue=="Settings & help · local controls",l.window.firstResponder===l.settingsBack else{failSmoke(43)}
+            l.manual.performClick(nil);guard l.settingsOpen,l.guideOpen,l.pageHost.arrangedSubviews.first===l.guidePage,l.children.isEmpty,
+                  l.guideText.string.contains("traps"),l.guideTopic.numberOfItems==16,!l.guideText.isEditable,l.guideText.isSelectable else{failSmoke(80)}
+            l.guideRaw.performClick(nil);guard l.guideText.string.contains("| Topic | Covers |"),l.guideText.string.contains("Changing a card") else{failSmoke(81)}
+            for index in 0..<l.guideTopic.numberOfItems{l.guideTopic.selectItem(at:index);l.selectGuideTopic();guard l.guideSourceMatchesSelected() else{failSmoke(81)}}
+            l.guideRaw.performClick(nil)
+            for index in 0..<l.guideTopic.numberOfItems{l.guideTopic.selectItem(at:index);l.selectGuideTopic();guard !l.guideText.string.isEmpty,l.guideText.string != "Bundled reference unavailable." else{failSmoke(81)}}
+            l.guideBack.performClick(nil);guard !l.guideOpen,l.settingsOpen,l.window.firstResponder===l.manual else{failSmoke(82)}
+            print("PASS: all 16 bundled Blood guide documents rendered in one Settings context, exact source preserved; Back focus restored.")
             l.developerDisclosure.performClick(nil);guard l.settingsOpen,l.developerOpen,l.pageHost.arrangedSubviews.count==1,
                   l.pageHost.arrangedSubviews.first===l.developerPage,l.pageWidths.count==1,l.children.isEmpty,
                   l.settingsPage?.window==nil,l.status.stringValue=="Developer tools · optional local controls",l.window.firstResponder===l.developerBack else{failSmoke(45)}

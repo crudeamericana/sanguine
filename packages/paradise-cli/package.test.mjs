@@ -70,6 +70,6 @@ test('native entry preserves explicit consent and provides single-action termina
  assert.match(launcher,/self\.children\[id\] === finished/);
  assert.match(launcher,/finished\.terminationStatus != 0/);
  assert.match(terminal,/if pid>0\{terminateGracefully\(\);status\.stringValue="Stopping shell and closing…";return false\}/);
- assert.match(terminal,/guard a\.runModal\(\) == \.alertFirstButtonReturn,!terminateWhenStopped/);
+ assert.match(terminal,/guard a\.runModal\(\) == \.alertSecondButtonReturn,!terminateWhenStopped/);
  assert.doesNotMatch(terminal,/Close again when stopped/);
 });

@@ -112,12 +112,13 @@ private func spawnTerminal(cwd:URL,root:URL,cli:URL,master:inout Int32)->pid_t? 
     return child
 }
 final class TerminalPanel:NSObject,NSWindowDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:620),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:650),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let root:URL,cli:URL
     private var cwd:URL
     private var pid:pid_t=0,master:Int32 = -1
     var shellStopped:Bool { pid==0 && master<0 }
     var idleWithoutPolling:Bool { shellStopped && timer==nil }
+    var stoppedPresentationReady:Bool{sessionState.stringValue=="Stopped · no shell running" && !input.isEnabled && !sendButton.isEnabled && startButton.isEnabled && output.isSelectable && !output.isEditable}
     private var timer:Timer?
     private var outputFilter=EscapeFilter()
     private var terminationSignal:DispatchSourceSignal?
@@ -125,7 +126,8 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     private var stopAt:Date?,drainUntil:Date?,dirty=false
     private var buffer=Data()
     private let output=NSTextView(),input=NSTextField()
-    private let status=NSTextField(wrappingLabelWithString:"Ready when you are.")
+    private let status=NSTextField(wrappingLabelWithString:"Shell stopped · no process is running.")
+    private let sessionState=NSTextField(labelWithString:"Stopped")
     private let directory=NSTextField(wrappingLabelWithString:"")
     private let startButton=NSButton(title:"Start Shell",target:nil,action:nil)
     private let stopButton=NSButton(title:"Stop Shell",target:nil,action:nil)
@@ -134,27 +136,31 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     private let interruptButton=NSButton(title:"Interrupt (Ctrl-C)",target:nil,action:nil)
     init(root:URL,cli:URL){
         self.root=root;self.cli=cli;self.cwd=root;super.init()
-        window.title="Sanguine Terminal";window.delegate=self;window.minSize=NSSize(width:680,height:440)
-        let heading=NSTextField(labelWithString:"Terminal");heading.font = .systemFont(ofSize:22,weight:.semibold)
+        window.title="Sanguine Terminal";window.delegate=self;window.contentMinSize=NSSize(width:680,height:620);window.backgroundColor=ParadiseTheme.background
+        let heading=NSTextField(labelWithString:"Terminal");heading.font = .systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);heading.textColor=ParadiseTheme.heading
         let info=NSTextField(wrappingLabelWithString:"This is your local shell. Network access is blocked, but commands can change files you can access or start detached processes. No transcript is saved. Full-screen apps and password entry aren't supported.")
-        info.textColor = .secondaryLabelColor
+        info.font = .systemFont(ofSize:ParadiseTheme.bodySize);info.textColor=ParadiseTheme.secondary
+        sessionState.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);sessionState.textColor=ParadiseTheme.text;sessionState.setAccessibilityLabel("Shell session state")
+        directory.font = .systemFont(ofSize:ParadiseTheme.bodySize);directory.textColor=ParadiseTheme.secondary;directory.isSelectable=true;directory.cell?.lineBreakMode = .byCharWrapping;directory.setAccessibilityLabel("Selected working folder")
+        status.font = .systemFont(ofSize:ParadiseTheme.bodySize);status.textColor=ParadiseTheme.text;status.setAccessibilityLabel("Terminal action status")
         let clear=NSButton(title:"Clear output",target:self,action:#selector(clearOutput))
         for (button,action) in [(startButton,#selector(start)),(stopButton,#selector(stop)),(folderButton,#selector(chooseFolder)),(sendButton,#selector(sendLine)),(interruptButton,#selector(interrupt)),(clear,#selector(clearOutput))]{
-            button.target=self;button.action=action;button.setAccessibilityLabel(button.title)
+            button.target=self;button.action=action;button.setAccessibilityLabel(button.title);button.heightAnchor.constraint(greaterThanOrEqualToConstant:ParadiseTheme.minControl).isActive=true
         }
         input.placeholderString="Type a command, then press Return";input.target=self;input.action=#selector(sendLine);input.setAccessibilityLabel("Terminal command")
         output.isEditable=false;output.isSelectable=true;output.font = .monospacedSystemFont(ofSize:13,weight:.regular)
-        output.textColor=NSColor(srgbRed:0.94,green:0.92,blue:0.93,alpha:1)
-        output.backgroundColor=NSColor(srgbRed:0.083,green:0.071,blue:0.083,alpha:1)
+        output.textColor=ParadiseTheme.text
+        output.backgroundColor=ParadiseTheme.surface
         output.textContainerInset=NSSize(width:14,height:12);output.isVerticallyResizable=true;output.isHorizontallyResizable=false
         output.autoresizingMask=[.width];output.textContainer?.widthTracksTextView=true;output.setAccessibilityLabel("Terminal output")
         let scroll=NSScrollView();scroll.hasVerticalScroller=true;scroll.documentView=output;scroll.borderType = .bezelBorder
-        let actions=NSStackView(views:[startButton,stopButton,folderButton,interruptButton,clear]);actions.orientation = .horizontal;actions.spacing=8
+        let actions=NSStackView(views:[startButton,stopButton,folderButton]);actions.orientation = .horizontal;actions.spacing=ParadiseTheme.spaceSM
+        let outputActions=NSStackView(views:[NSTextField(labelWithString:"Session output · not saved"),interruptButton,clear]);outputActions.orientation = .horizontal;outputActions.spacing=ParadiseTheme.spaceSM;outputActions.alignment = .centerY
         let commands=NSStackView(views:[input,sendButton]);commands.orientation = .horizontal;commands.spacing=8
-        let stack=NSStackView(views:[heading,info,directory,actions,scroll,commands,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=12;stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
+        let stack=NSStackView(views:[heading,info,sessionState,directory,actions,outputActions,scroll,commands,status]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=ParadiseTheme.spaceMD;stack.edgeInsets=NSEdgeInsets(top:20,left:20,bottom:20,right:20)
         let view=NSView();stack.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:view.leadingAnchor),stack.trailingAnchor.constraint(equalTo:view.trailingAnchor),stack.topAnchor.constraint(equalTo:view.topAnchor),stack.bottomAnchor.constraint(equalTo:view.bottomAnchor),scroll.widthAnchor.constraint(equalTo:stack.widthAnchor,constant:-40),scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:160),commands.widthAnchor.constraint(equalTo:scroll.widthAnchor),info.widthAnchor.constraint(equalTo:scroll.widthAnchor),directory.widthAnchor.constraint(equalTo:scroll.widthAnchor),status.widthAnchor.constraint(equalTo:scroll.widthAnchor)])
-        window.contentView=view;window.center();refreshControls()
+        window.contentView=view;window.initialFirstResponder=startButton;window.center();refreshControls()
         _=signal(SIGTERM,SIG_IGN)
         let sig=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main)
         sig.setEventHandler{[weak self] in self?.terminateGracefully()}
@@ -174,6 +180,8 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         stopButton.isEnabled=pid>0 && stopAt==nil
         sendButton.isEnabled=running;input.isEnabled=running;interruptButton.isEnabled=running
         directory.stringValue="Folder: "+cwd.path
+        sessionState.stringValue=running ? "Running · network blocked":pid>0 ? "Stopping shell":master>=0 ? "Finishing output":"Stopped · no shell running"
+        input.placeholderString=running ? "Type a command, then press Return":"Start the shell before entering a command"
     }
     @objc private func chooseFolder(){
         guard pid==0,master<0 else{return}
@@ -184,8 +192,8 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
     }
     @objc private func start(){
         guard pid==0,master<0,!terminateWhenStopped else{return}
-        let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Your commands run in the selected folder with your file permissions. Only run commands you trust.";a.addButton(withTitle:"Start");a.addButton(withTitle:"Cancel")
-        guard a.runModal() == .alertFirstButtonReturn,!terminateWhenStopped else{return}
+        let a=NSAlert();a.messageText="Start a local shell?";a.informativeText="Your commands run in the selected folder with your file permissions. Only run commands you trust.";let cancel=a.addButton(withTitle:"Cancel");cancel.keyEquivalent="\r";let confirm=a.addButton(withTitle:"Start");confirm.keyEquivalent=""
+        guard a.runModal() == .alertSecondButtonReturn,!terminateWhenStopped else{if !terminateWhenStopped{_=window.makeFirstResponder(startButton)};return}
         guard let child=spawnTerminal(cwd:cwd,root:root,cli:cli,master:&master) else{status.stringValue="Couldn't start the offline shell. No shell was opened.";return}
         pid=child;stopAt=nil;drainUntil=nil;buffer.removeAll();outputFilter=EscapeFilter();dirty=true
         status.stringValue="Shell running. Network access is off."
@@ -220,6 +228,7 @@ final class TerminalPanel:NSObject,NSWindowDelegate {
         }
     }
     @objc private func sendLine(){
+        guard sendButton.isEnabled,pid>0,master>=0,stopAt==nil else{return}
         let line=input.stringValue
         guard !line.isEmpty,line.utf8.count<=inputLimit,!line.unicodeScalars.contains(where:{$0.properties.generalCategory == .control || $0.properties.generalCategory == .format}) else{status.stringValue="Enter one command, at most 1024 UTF-8 bytes, without control characters.";return}
         input.stringValue="";writeBytes(Data((line+"\n").utf8))
@@ -311,6 +320,8 @@ private func ptySmoke(root:URL,cli:URL)->Bool {
     }
     return false
 }
+@main struct TerminalEntry{
+static func main(){
 var args=Array(CommandLine.arguments.dropFirst())
 if args==["--self-test"]{
     let raw=Data("hello\u{1b}[31mworld\u{1b}[0m\u{1b}]52;c;secret\u{7}\r\nnext".utf8)
@@ -346,8 +357,11 @@ if smoke{
 let app=NSApplication.shared;app.setActivationPolicy(.regular)
 let panel=TerminalPanel(root:root,cli:cli);panel.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
 if windowSmoke{
-    guard panel.window.isVisible,panel.shellStopped,panel.idleWithoutPolling else{exit(5)}
+    guard panel.window.isVisible,panel.shellStopped,panel.idleWithoutPolling,panel.stoppedPresentationReady else{exit(5)}
     print("PASS: actual installed terminal window opened stopped with zero periodic polling; no shell started.")
     exit(0)
 }
 app.run()
+
+}
+}

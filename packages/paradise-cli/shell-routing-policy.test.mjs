@@ -39,10 +39,10 @@ test('developer actions remain nested under explicit Settings disclosure',()=>{
  assert.match(launcher,/let rail=NSStackView\(views:\[brand,sectionLabel,workspaceNav,communityNav,agentNav,NSBox\(\),settingsDisclosure\]\)/);
  assert.match(launcher,/settingsPage=page\([\s\S]*?\(developerDisclosure,"Explore optional local development tools\."\)\],contextual:true,contextLabel:"Local controls",back:settingsBack\)/);
  assert.match(launcher,/developerPage=page\([\s\S]*?\(sample,/);
- assert.match(launcher,/func toggleDeveloper\(\)\{\s*guard settingsOpen,!shuttingDown,window\.attachedSheet==nil,NSApp\.modalWindow==nil else\{renderNavigation\(\);return\}/);
+ assert.match(launcher,/func toggleDeveloper\(\)\{\s*guard settingsOpen,!shuttingDown,window\.attachedSheet==nil,NSApp\.modalWindow==nil,!guideOpen else\{renderNavigation\(\);return\}/);
  assert.match(launcher,/if settingsOpen,developerOpen,let developer=developerPage/);
  assert.match(launcher,/guard canSuspendCurrentArea\(\) else\{renderNavigation\(\);status\.stringValue="Finish the current local action first\.";return\}/);
- assert.match(launcher,/hideCurrentHostedRoute\(\)\s*settingsOpen=true;developerOpen=false;routeGeneration &\+= 1/);
+ assert.match(launcher,/hideCurrentHostedRoute\(\)\s*settingsOpen=true;developerOpen=false;guideOpen=false;routeGeneration &\+= 1/);
  assert.match(launcher,/if settingsOpen,developerOpen,let developer=developerPage\{visible\.append\(developer\)\}\s*else if settingsOpen,let settings=settingsPage\{visible\.append\(settings\)\}\s*else if let selected=pages\[area\]\{visible\.append\(selected\)\}/);
  assert.match(launcher,/guard !settingsOpen else\{return ParadiseSearchSnapshot\(entries:entries,scopes:scopes\)\}/);
  assert.match(launcher,/if entry\.action == \.openItem\{\s*guard !settingsOpen else\{return\}/);
