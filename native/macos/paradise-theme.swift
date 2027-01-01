@@ -58,6 +58,15 @@ enum ParadiseTheme {
     static let titleSize: CGFloat = 20
     static let headingSize: CGFloat = 28
     static let metadataSize: CGFloat = 12
+    // AppKit contentTintColor does not tint bordered text buttons. Use explicit
+    // attributed labels with the same canonical accent/on-accent contrast.
+    static func styleButton(_ button: NSButton, emphasized: Bool) {
+        button.bezelColor = emphasized ? accent : nil
+        button.contentTintColor = nil
+        let label = NSAttributedString(string: button.title, attributes: [.font: button.font ?? NSFont.systemFont(ofSize: labelSize), .foregroundColor: emphasized ? onAccent : text])
+        button.attributedTitle = label
+        button.attributedAlternateTitle = label
+    }
     static let radius: CGFloat = 12
     static let minControl: CGFloat = 44
     // No animation until a trusted host has an explicit motion preference.

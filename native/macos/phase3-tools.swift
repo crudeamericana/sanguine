@@ -393,6 +393,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let window:NSWindow
     private let hosted:Bool
     private(set) var contentSurface:NSView=NSView()
+    // Hosted tools use the shell's one vertical scroll; standalone tools
+    // preserve their bounded tab scroll. The selected tab determines height.
+    var onHostedTabChanged:(()->Void)?
+    private var hostedTabContents:[NSStackView]=[]
+    private var hostedTabHeight:NSLayoutConstraint?
     private let titleLabel=NSTextField(labelWithString:"Tools")
     let player=AVPlayerView()
     let tabs=NSTabView()
@@ -696,7 +701,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
             content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
             if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
-            if scrollable{let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc}else{item.view=content};tabs.addTabViewItem(item)
+            if scrollable && !hosted{
+                let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc
+            }else{item.view=content}
+            if hosted{hostedTabContents.append(content)}
+            tabs.addTabViewItem(item)
         }
         func heading(_ title:String)->NSTextField{
             let label=NSTextField(labelWithString:title);label.font=NSFont.systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);label.textColor=ParadiseTheme.text;return label
@@ -735,7 +744,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tab("Rooms",[heading("Optional local rooms"),note("The reviewed gateway is loopback-only and read-only. Nothing starts unless you approve it."),
             line([reviewRoom,startRoom]),line([roomHealth,openRoom,stopRoom])])
         tabs.widthAnchor.constraint(greaterThanOrEqualToConstant:700).isActive=true
-        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:280).isActive=true
+        if hosted{
+            let height=tabs.heightAnchor.constraint(equalToConstant:280);height.isActive=true;hostedTabHeight=height
+        }else{tabs.heightAnchor.constraint(greaterThanOrEqualToConstant:280).isActive=true}
         tabs.setContentHuggingPriority(.defaultLow,for:.vertical)
         scroll.setContentHuggingPriority(.defaultHigh,for:.vertical)
         titleLabel.font=NSFont.systemFont(ofSize:ParadiseTheme.headingSize,weight:.semibold);titleLabel.textColor=ParadiseTheme.heading
@@ -751,6 +762,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self;updateRouteTitle()
         refresh()
     }
+    private func refreshHostedTabHeight(){
+        guard hosted,let constraint=hostedTabHeight,hostedTabContents.indices.contains(visibleTab) else{return}
+        let selected=hostedTabContents[visibleTab]
+        let contentHeight=selected.fittingSize.height
+        guard contentHeight.isFinite,contentHeight>=0 else{return}
+        // Allow the platform tab chrome plus padding around the full intrinsic
+        // content. The shell owns scrolling, not an inner clipped viewport.
+        let chrome=max(36,tabs.bounds.height-tabs.contentRect.height)
+        let height=max(280,ceil(contentHeight+chrome))
+        if abs(constraint.constant-height)>0.5{constraint.constant=height}
+    }
     func tabView(_ tabView:NSTabView,shouldSelect tabViewItem:NSTabViewItem?)->Bool{!busy && !closing}
     func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
         guard let item=tabViewItem else{return}
@@ -762,6 +784,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         output.string=tabOutput[next] ?? ""
         status.stringValue=tabStatus[next] ?? "Ready · no automatic downloads or public sharing"
         refresh()
+        onHostedTabChanged?()
         if hosted,next==WorkspaceRoute.canvas.index || next==WorkspaceRoute.media.index {
             // A parent route request might already be initializing this tab.
             // Coalesce via the busy/ready guards when the UI turn completes.
@@ -854,6 +877,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let editor:[NSControl]=[canvasID,canvasVersion,canvasTitle,canvasText,canvasLicense,exportTitle,exportDescription,exportAuthor,exportTheme,exportSwap,exportExpand]
         for control in editor{control.isEnabled = !busy}
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
+        refreshHostedTabHeight()
     }
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
         guard !busy && !closing && !reviewModalActive else{return};invalidateCanvasSearch();busy=true;last=nil;status.stringValue="Working locally…";refresh()

@@ -29,7 +29,7 @@ test('route/disclosure changes are presentation-only and do not start any proces
  assert.doesNotMatch(nav,/\b(?:Process|child|openWorkspace|openLocalAgent|openSocial|openTools|installSample|openNode|openTerminal|FileHandle|URLSession)\s*\(/);
  assert.match(nav,/guard \[workspaceNav,communityNav,agentNav\]\.contains\(where:\{\$0===sender\}\)/);
  assert.match(nav,/routeOffsets\[area\]=routeScroll\.contentView\.bounds\.minY/);
- assert.match(nav,/area=next;settingsOpen=false;developerOpen=false/);
+ assert.match(nav,/area=next;routeGeneration &\+= 1;settingsOpen=false;developerOpen=false/);
  assert.match(nav,/pageWidths\.removeValue\(forKey:key\)\?\.isActive=false/);
  assert.match(nav,/if pageWidths\[key\] != nil\{continue\}/);
  assert.match(nav,/window\.recalculateKeyViewLoop\(\)/);
@@ -60,7 +60,7 @@ test('cards use semantic dynamic theme and native accessible controls',()=>{
  assert.match(launcher,/ParadiseTheme\.surface\.setFill\(\)/);
  assert.match(launcher,/NSBezierPath\(roundedRect:rect,xRadius:ParadiseTheme\.radius,yRadius:ParadiseTheme\.radius\)/);
  assert.match(launcher,/viewDidChangeEffectiveAppearance\(\)\{super\.viewDidChangeEffectiveAppearance\(\);needsDisplay=true\}/);
- assert.match(launcher,/button\.bezelColor=ParadiseTheme\.accent;button\.contentTintColor=ParadiseTheme\.onAccent/);
+ assert.match(launcher,/ParadiseTheme\.styleButton\(button,emphasized:primary\)/);
  assert.match(launcher,/button\.setAccessibilityLabel\(button\.title\)/);
  assert.match(launcher,/button\.heightAnchor\.constraint\(greaterThanOrEqualToConstant:ParadiseTheme\.minControl\)/);
  assert.doesNotMatch(section('private final class ParadiseCard','final class Launcher:'),/\b(?:Process|JSONSerialization|FileHandle|URLSession|child)\s*\(/);

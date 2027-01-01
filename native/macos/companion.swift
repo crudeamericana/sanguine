@@ -443,6 +443,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     fileprivate let advancedConnections=NSStackView()
     private let connectionDisclosure=NSButton(title:"AI connections",target:nil,action:nil)
     private let connectionDetails=NSStackView()
+    private var responseConnectionMode:Int?
     fileprivate let connectionMode=NSSegmentedControl(labels:["Local","ChatGPT","API key"],trackingMode:.selectOne,target:nil,action:nil)
     fileprivate let localConnections=NSStackView(),planConnections=NSStackView(),apiConnections=NSStackView()
     let bridge:DemoBridge
@@ -478,7 +479,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         for view in [section("Local models"),discover,models,connect,scanSpecs,recommendations,reviewDownload,downloadStatus,cancelDownload] as [NSView]{localConnections.addArrangedSubview(view)}
         for view in [section("ChatGPT Plus or Pro"),planStatus,planAccounts,planSignIn,planCancel,planLoad,planModels,planUse,planSignOut,planUsage] as [NSView]{planConnections.addArrangedSubview(view)}
         for view in [section("Use an API key"),provider,providerInfo,cloudModel,cloud] as [NSView]{apiConnections.addArrangedSubview(view)}
-        connectionMode.setAccessibilityLabel("AI connection type");connectionMode.selectedSegment=0
+        connectionMode.setAccessibilityLabel("AI connection type");connectionMode.selectedSegmentBezelColor=ParadiseTheme.accent;connectionMode.selectedSegment=0
         connectionMode.target=self;connectionMode.action=#selector(selectConnectionMode)
         selectConnectionMode()
         routeHeartbeat.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:.semibold)
@@ -498,6 +499,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         connectionDisclosure.bezelStyle = .rounded;connectionDisclosure.target=self
         connectionDisclosure.action=#selector(toggleConnectionDetails);connectionDisclosure.state = .on
         connectionDisclosure.setAccessibilityLabel("Show AI connections")
+        ParadiseTheme.styleButton(connectionDisclosure,emphasized:true)
         connectionDetails.orientation = .vertical;connectionDetails.alignment = .leading;connectionDetails.spacing=ParadiseTheme.spaceSM
         for view in [connectionMode,localConnections,planConnections,apiConnections,advancedToggle,advancedConnections] as [NSView]{connectionDetails.addArrangedSubview(view)}
         let stack=NSStackView(views:[heading,routeHeartbeat,hint,conversationTitle,conversation,prompt,draftStatus,grant,cloudKey,chatActions,response,divider,connectionDisclosure,connectionDetails])
@@ -548,10 +550,17 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         localConnections.isHidden=connectionMode.selectedSegment != 0
         planConnections.isHidden=connectionMode.selectedSegment != 1
         apiConnections.isHidden=connectionMode.selectedSegment != 2
+        // Diagnostics describe the selected setup panel, not chat history.
+        // Switching panels never changes the selected provider or a grant.
+        if let mode=responseConnectionMode,mode != connectionMode.selectedSegment{
+            responseConnectionMode=nil
+            response.stringValue=connected ? "Connection settings. Your agent remains selected." : "Choose an AI to start chatting. You can use Paradise without one."
+        }
     }
     @objc private func toggleAdvancedConnections(){advancedConnections.isHidden = advancedToggle.state != .on}
     @objc private func toggleConnectionDetails(){
         connectionDetails.isHidden = connectionDisclosure.state != .on
+        ParadiseTheme.styleButton(connectionDisclosure,emphasized:connectionDisclosure.state == .on)
         if !hosted || hostedVisible{window.recalculateKeyViewLoop()}
     }
     #if PARADISE_AGENT_STREAM_FIXTURE
@@ -681,6 +690,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         }
     }
     func refresh(){
+        connectionMode.isEnabled = !busy && !closed
         cloudKey.isHidden = !cloudMode || !connected
         cloudKey.toolTip = "Required for the next message only; never saved."
         discover.isEnabled = !busy && !closed;models.isEnabled = !busy && !closed
@@ -745,7 +755,7 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
     }
     private func clearDisplayTranscript(){
         displayTranscript.clear();renderDisplayTranscript()
-        response.stringValue="";response.isHidden=false;last=nil
+        responseConnectionMode=nil;response.stringValue="";response.isHidden=false;last=nil
     }
     private func agentTransportLost(){
         guard !closed else{return}
@@ -784,6 +794,8 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
         discardDraftPreparation()
         invalidateConversationSearch()
         let kind=m["kind"] as? String ?? ""
+        let setupKinds:Set<String>=["hardware","list","model-review","model-pull-start","model-pull-status","model-pull-cancel","provider-options","provider-agent-options","plan-status","plan-models"]
+        let setupMode=setupKinds.contains(kind) ? connectionMode.selectedSegment:nil
         let dispatched=(kind=="prompt" || kind=="mcp-call") && m["approved"] as? Bool==true
         if dispatched && kind=="prompt"{routeHeartbeat.acceptedSendLatency.begin()}
         if ["select","compatible","acp","cloud","plan-start","plan-select","plan-model-select","plan-signout","disconnect"].contains(kind){
@@ -811,7 +823,10 @@ final class LocalAgentPanel:NSObject,NSWindowDelegate,NSTextFieldDelegate {
             if !self.closed {
                 self.heartbeatTransient=nil
                 guard let r=r else{self.agentTransportLost();return}
-                self.last=r;self.response.stringValue=r.text
+                self.last=r
+                if setupMode==nil || setupMode==self.connectionMode.selectedSegment{
+                    self.responseConnectionMode=setupMode;self.response.stringValue=r.text
+                }
                 if displayTurn{
                     let displayed=self.displayTranscript.finish(r.text,ok:r.ok)
                     self.renderDisplayTranscript();self.response.isHidden=displayed
@@ -1194,9 +1209,10 @@ if agentSmoke {
     guard !p.localConnections.isHidden,p.planConnections.isHidden,p.apiConnections.isHidden,!p.busy,!p.connected else{exit(72)}
     p.advancedToggle.performClick(nil);guard !p.advancedConnections.isHidden else{exit(65)}
     p.advancedToggle.performClick(nil);guard p.advancedConnections.isHidden else{exit(66)}
-    p.scanSpecs.performClick(nil);guard p.petLifecycleState != "working",wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true else{exit(62)}
+    p.scanSpecs.performClick(nil);guard p.petLifecycleState != "working",wait({!p.busy}),p.last?.ok==true,p.last?.text.contains("RAM")==true,p.response.stringValue.contains("RAM") else{exit(62)}
     p.connectionMode.selectedSegment=2;p.selectConnectionMode()
-    guard p.localConnections.isHidden,p.planConnections.isHidden,!p.apiConnections.isHidden,!p.busy,!p.connected else{exit(73)}
+    guard p.localConnections.isHidden,p.planConnections.isHidden,!p.apiConnections.isHidden,!p.busy,!p.connected,p.last?.text.contains("RAM")==true,
+          p.response.stringValue=="Choose an AI to start chatting. You can use Paradise without one." else{exit(73)}
     p.providerInfo.performClick(nil);guard wait({!p.busy}),p.last?.text.contains("ChatGPT plan sign-in")==true else{exit(63)}
     p.showPet.performClick(nil);guard p.pet.isVisible,p.petStatus.stringValue=="No agent connected" else{exit(58)}
     p.petChat.performClick(nil);guard p.window.isVisible else{exit(59)}

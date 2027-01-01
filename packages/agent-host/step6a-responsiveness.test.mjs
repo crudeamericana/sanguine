@@ -59,6 +59,7 @@ test('all relevant native compilation routes include the shared dependency-free 
 
 test('primary Mac entry accepts precisely the explicit diagnostics flag; not ordinary launch',()=>{
  const launcher=load('launcher.swift');
- assert.match(launcher,/guard args\.isEmpty \|\| smoke \|\| args == \["--measure-responsiveness"\],let resources/);
+ assert.match(launcher,/guard args\.isEmpty \|\| smoke \|\| fixture \|\| args == \["--measure-responsiveness"\],let resources/);
+ assert.match(launcher,/#if PARADISE_UI_POLISH_FIXTURE[^]*?guard fixture else\{exit\(2\)\}\s*#else\s*let fixture=false/);
  assert.match(agent,/if state != "working"\{routeHeartbeat\.acceptedSendLatency\.cancel\(\)\}/);
 });

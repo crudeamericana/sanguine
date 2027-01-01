@@ -90,6 +90,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     let pageHost=NSStackView()
     let routeScroll=NSScrollView()
     private var routeOffsets:[LauncherArea:CGFloat]=[:]
+    private var routeGeneration:UInt64=0
     var pages:[LauncherArea:NSView]=[:]
 #if PARADISE_INLINE_CANVAS
     // The shell owns presentation only. ToolBridge still supervises the same
@@ -247,7 +248,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         func tile(_ button:NSButton,_ detail:String,primary:Bool)->ParadiseCard{
             button.bezelStyle = .rounded;button.setAccessibilityLabel(button.title)
             button.font = .systemFont(ofSize:ParadiseTheme.labelSize,weight:primary ? .semibold : .medium)
-            if primary{button.bezelColor=ParadiseTheme.accent;button.contentTintColor=ParadiseTheme.onAccent}
+            ParadiseTheme.styleButton(button,emphasized:primary)
             let caption=description(detail)
             let card=ParadiseCard([button,caption],emphasized:primary)
             let inset=ParadiseTheme.spaceLG*2
@@ -397,7 +398,8 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         if changed{
             hideCurrentHostedRoute()
             routeOffsets[area]=routeScroll.contentView.bounds.minY
-            area=next;settingsOpen=false;developerOpen=false
+            area=next;routeGeneration &+= 1;settingsOpen=false;developerOpen=false
+            status.stringValue=routeStatus(next)
         }
         renderNavigation()
         synchronizeHostedVisibility()
@@ -407,8 +409,16 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let limit=max(0,(routeScroll.documentView?.bounds.height ?? 0)-clip.bounds.height)
             clip.scroll(to:NSPoint(x:0,y:min(max(0,routeOffsets[next] ?? 0),limit)))
             routeScroll.reflectScrolledClipView(clip)
+            focusCurrentRoute()
         }
         return true
+    }
+    private func routeStatus(_ route:LauncherArea)->String{
+        switch route{case .workspace:return "Canvas · local workspace";case .community:return "Community · local workspace";case .agent:return "Agent · optional local connection"}
+    }
+    private func focusCurrentRoute(){
+        let control=area == .workspace ? workspaceNav:area == .community ? communityNav:agentNav
+        if control.window===window{_=window.makeFirstResponder(control)}
     }
     @objc func selectArea(_ sender:NSButton){
         guard [workspaceNav,communityNav,agentNav].contains(where:{$0===sender}),let next=LauncherArea(rawValue:sender.tag) else{return}
@@ -420,7 +430,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         guard showArea(next) else{return}
         // If full keyboard access permits this button to take focus, restore
         // it to the still-mounted navigation rather than a detached page.
-        _=window.makeFirstResponder(sender)
+        focusCurrentRoute()
     }
     @objc func toggleSettings(){
         settingsOpen.toggle();if !settingsOpen{developerOpen=false};renderNavigation()
@@ -453,8 +463,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         for button in [workspaceNav,agentNav,communityNav]{
             let active=button.tag==area.rawValue
             button.state=active ? .on:.off
-            button.bezelColor=active ? ParadiseTheme.accent : nil
-            button.contentTintColor=active ? ParadiseTheme.onAccent : ParadiseTheme.text
+            ParadiseTheme.styleButton(button,emphasized:active)
         }
         settingsDisclosure.state=settingsOpen ? .on:.off;developerDisclosure.state=developerOpen ? .on:.off
         window.recalculateKeyViewLoop()
@@ -595,8 +604,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     }
     @objc func installSample(){
         guard !shuttingDown,!busy,sample.isEnabled else{return};busy=true;lastOK=false;sample.isEnabled=false
+        let generation=routeGeneration
         let p=process(bin("node"),[resource("native/macos/prepare-projection.mjs"),root.appendingPathComponent("app-store").path,resource("sample-package"),root.appendingPathComponent("workspace").path],cwd:root)
-        do{try p.run();operation=p;DispatchQueue.global().async{p.waitUntilExit();DispatchQueue.main.async{self.operation=nil;self.busy=false;guard !self.shuttingDown else{return};self.lastOK=p.terminationStatus==0;self.status.stringValue=self.lastOK ? "Sample approved and installed" : "Sample installation refused";self.sample.isEnabled = !self.lastOK}}}
+        do{try p.run();operation=p;DispatchQueue.global().async{p.waitUntilExit();DispatchQueue.main.async{self.operation=nil;self.busy=false;guard !self.shuttingDown else{return};self.lastOK=p.terminationStatus==0;if self.routeGeneration==generation{self.status.stringValue=self.lastOK ? "Sample approved and installed" : "Sample installation refused"};self.sample.isEnabled = !self.lastOK}}}
         catch{busy=false;sample.isEnabled=true;status.stringValue="Sample installation refused"}
     }
     @objc func openManual(){
@@ -673,6 +683,10 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             }else{
                 let bridge=try ToolBridge(node:bin("node").path,script:resource("packages/phase3-host/native-bridge.mjs"),root:d.path,appStore:root.appendingPathComponent("app-store").path,workspace:root.appendingPathComponent("workspace").path)
                 panel=ToolPanel(bridge:bridge,root:d,route:selected,hostedIn:window)
+                panel.onHostedTabChanged={[weak self,weak panel] in
+                    guard let self=self,self.area == .workspace,self.inlinePanel===panel else{return}
+                    self.scrollRouteToTop()
+                }
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
                 panel.onSearchInvalidated={[weak self] in if let window=self?.window{ParadiseSearchPanel.invalidate(in:window)}}
 #endif
@@ -862,9 +876,9 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         guard entry.action == .openRoute,entry.scope==nil,entry.actor==nil,entry.revision==nil,
               fixedSearchEntries().contains(entry) else{return}
         switch entry.id{
-        case "canvas":_ = showArea(.workspace)
-        case "community":_ = showArea(.community)
-        case "agent":_ = showArea(.agent)
+        case "canvas":if showArea(.workspace){focusCurrentRoute()}
+        case "community":if showArea(.community){focusCurrentRoute()}
+        case "agent":if showArea(.agent){focusCurrentRoute()}
         case "tools":openPhase3()
         case "templates":openTemplates()
         case "feed":openSocialLocal()
@@ -984,9 +998,16 @@ struct LauncherEntry {
     static func main(){
         let app=NSApplication.shared;app.setActivationPolicy(.regular)
         let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
-        guard args.isEmpty || smoke || args == ["--measure-responsiveness"],let resources=Bundle.main.resourceURL else{exit(2)}
+#if PARADISE_UI_POLISH_FIXTURE
+        // Separate operator QA binary refuses normal startup (never owner data).
+        let fixture=args.count==2 && args[0]=="--ui-polish-fixture"
+        guard fixture else{exit(2)}
+#else
+        let fixture=false
+#endif
+        guard args.isEmpty || smoke || fixture || args == ["--measure-responsiveness"],let resources=Bundle.main.resourceURL else{exit(2)}
         let root:URL
-        if smoke{root=URL(fileURLWithPath:args[1],isDirectory:true)}
+        if smoke || fixture{root=URL(fileURLWithPath:args[1],isDirectory:true)}
         else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}
         let l:Launcher
         do{l=try Launcher(root:root,resources:resources)}catch{exit(3)}
@@ -1005,10 +1026,13 @@ struct LauncherEntry {
             guard l.workspaceNav.keyEquivalent=="1",l.communityNav.keyEquivalent=="2",l.agentNav.keyEquivalent=="3",
                   [l.workspaceNav,l.communityNav,l.agentNav].allSatisfy({$0.keyEquivalentModifierMask == .command}) else{failSmoke(50)}
             l.agentNav.performClick(nil);guard l.area == .agent,l.agentNav.state == .on,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===l.pages[.agent],l.window.contentView===shell else{failSmoke(40)}
+                  l.pageHost.arrangedSubviews.first===l.pages[.agent],l.window.contentView===shell,
+                  l.status.stringValue=="Agent · optional local connection",l.window.firstResponder===l.agentNav else{failSmoke(40)}
             l.communityNav.performClick(nil);guard l.area == .community,l.communityNav.state == .on,l.children.isEmpty,
-                  l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1 else{failSmoke(41)}
-            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell else{failSmoke(42)}
+                  l.pageHost.arrangedSubviews.first===l.pages[.community],l.pageWidths.count==1,
+                  l.status.stringValue=="Community · local workspace",l.window.firstResponder===l.communityNav else{failSmoke(41)}
+            l.workspaceNav.performClick(nil);guard l.area == .workspace,l.children.isEmpty,l.window.contentView===shell,
+                  l.status.stringValue=="Canvas · local workspace",l.window.firstResponder===l.workspaceNav else{failSmoke(42)}
 #if PARADISE_LOCAL_SEARCH && PARADISE_HOSTED_COMMUNITY && PARADISE_HOSTED_AGENT
             guard ParadiseSearchPanel.selfTest(),l.searchButton.keyEquivalent=="k",
                   l.searchButton.keyEquivalentModifierMask == .command else{failSmoke(57)}

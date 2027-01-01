@@ -201,7 +201,7 @@ final class ParadiseSearchPanel:NSObject,NSSearchFieldDelegate,NSTableViewDataSo
         summary.textColor=ParadiseTheme.secondary;summary.font = .systemFont(ofSize:ParadiseTheme.metadataSize)
         summary.setAccessibilityLabel("Search result count")
         openButton.target=self;openButton.action=#selector(selectHit);openButton.keyEquivalent="\r"
-        openButton.bezelStyle = .rounded
+        openButton.bezelStyle = .rounded;ParadiseTheme.styleButton(openButton,emphasized:true)
         let cancel=NSButton(title:"Cancel",target:self,action:#selector(cancelSearch));cancel.keyEquivalent="\u{1b}";cancel.bezelStyle = .rounded
         let help=NSTextField(labelWithString:"↑ ↓ select · Return open · Esc close")
         help.font = .systemFont(ofSize:ParadiseTheme.metadataSize);help.textColor=ParadiseTheme.secondary

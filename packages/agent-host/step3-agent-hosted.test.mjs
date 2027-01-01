@@ -69,7 +69,7 @@ test('temporary conversation is byte-and-turn bounded exact presentation, never 
   assert.match(request,/self\.displayTranscript\.finish\(r\.text,ok:r\.ok\)/);
   assert.match(request,/bridge\.call\(m\)/);
   assert.doesNotMatch(request,/displayTranscript\.(?:finish|begin)\([^\n]*\b(?:details|key|grants)\b/);
-  assert.match(request,/self\.last=r;self\.response\.stringValue=r\.text/);
+  assert.match(request,/self\.last=r\s*if setupMode==nil \|\| setupMode==self\.connectionMode\.selectedSegment\{\s*self\.responseConnectionMode=setupMode;self\.response\.stringValue=r\.text/);
   assert.match(request,/self\.response\.isHidden=displayed/);
   assert.match(panel,/LocalAgentDisplayTranscript\.selfTest\(\)/);
 });
