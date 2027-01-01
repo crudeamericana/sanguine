@@ -40,7 +40,7 @@ candidate, not a new feature release or an activation of unshipped 7A/7B work.
 
 ## Next, in order
 
-- Fresh recipient Finder install/reopen and a guest usability pass across
+- See [native compact-window and keyboard QA](paradise-native-viewport-qa.md) for the next implemented repair slice. Fresh recipient Finder install/reopen and a guest usability pass across
   dark/light appearance, keyboard/VoiceOver, smaller viewport and Reduce
   Motion. Record actual p50/p95 route/Canvas input-to-paint and memory,
   rather than reporting visual perception as a measured latency result.

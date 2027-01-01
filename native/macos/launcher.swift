@@ -56,9 +56,19 @@ private final class ParadiseCard:NSStackView {
     override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();needsDisplay=true}
 }
 private final class ParadiseScrollDocument:NSView {override var isFlipped:Bool{true}}
+// AppKit changes the field editor on Tab but does not always reveal the
+// focused child in a flipped hosted route document. Observe only the actual
+// native Tab event after dispatch; do not intercept or remap the key.
+private final class ParadiseLauncherWindow:NSWindow {
+    var afterKeyboardTraversal:(()->Void)?
+    override func sendEvent(_ event:NSEvent){
+        super.sendEvent(event)
+        if event.type == .keyDown,event.keyCode == 48{afterKeyboardTraversal?()}
+    }
+}
 
 final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
-    let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+    fileprivate let window=ParadiseLauncherWindow(contentRect:NSRect(x:0,y:0,width:1040,height:720),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let wordmark=NSTextField(labelWithString:"PARADISE")
     let tagline=NSTextField(labelWithString:"written in blood.")
     let status=NSTextField(wrappingLabelWithString:"You're working locally. The network is off.")
@@ -330,6 +340,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             rail.bottomAnchor.constraint(lessThanOrEqualTo:footer.topAnchor,constant:-ParadiseTheme.spaceSM)
         ])
         window.contentView=shell
+        window.afterKeyboardTraversal={[weak self] in self?.revealFocusedRouteControl()}
 #if PARADISE_INLINE_CANVAS
         canvasHome=pages[.workspace]
         canvasBack.target=self;canvasBack.action=#selector(showCanvasHome)
@@ -403,6 +414,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         }
         renderNavigation()
         synchronizeHostedVisibility()
+        refreshCanvasViewport()
         if changed{
             routeScroll.layoutSubtreeIfNeeded()
             let clip=routeScroll.contentView
@@ -573,6 +585,33 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
 #else
     @objc func openWorkspace(){child("workspace",bin("blood-canvas"),[],cwd:root.appendingPathComponent("workspace"))}
 #endif
+    private func revealFocusedRouteControl(){
+        guard window.attachedSheet==nil,let document=routeScroll.documentView else{return}
+        let target:NSView?
+        if let editor=window.firstResponder as? NSTextView,editor.isFieldEditor{
+            target=editor.delegate as? NSView
+        }else{target=window.firstResponder as? NSView}
+        guard let view=target,view.window===window,view.isDescendant(of:document),
+              !view.isHiddenOrHasHiddenAncestor else{return}
+        routeScroll.layoutSubtreeIfNeeded()
+        // For a deliberately bounded inner detail/tab scroll, reveal its
+        // focused child first and then its outer viewport, not hidden content.
+        _=view.scrollToVisible(view.bounds)
+        let outer=(view.enclosingScrollView.flatMap{$0===routeScroll ? nil:$0}) ?? view
+        let rect=document.convert(outer.bounds,from:outer).insetBy(dx:0,dy:-8)
+        if !routeScroll.contentView.bounds.contains(rect){
+            _=document.scrollToVisible(rect)
+            routeScroll.reflectScrolledClipView(routeScroll.contentView)
+        }
+    }
+    private func refreshCanvasViewport(){
+#if PARADISE_INLINE_CANVAS
+        guard area == .workspace,let panel=inlinePanel,let surface=inlineSurface,pages[.workspace]===surface else{return}
+        routeScroll.layoutSubtreeIfNeeded()
+        panel.updateHostedViewport(height:routeScroll.contentView.bounds.height)
+#endif
+    }
+    func windowDidResize(_ notification:Notification){refreshCanvasViewport()}
     private func scrollRouteToTop(){
         routeScroll.layoutSubtreeIfNeeded()
         routeScroll.contentView.scroll(to:.zero)
@@ -700,6 +739,7 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             let changed=pages[.workspace] !== surface
             pages[.workspace]=surface;showArea(.workspace)
             guard area == .workspace else{return false}
+            refreshCanvasViewport()
             if changed{scrollCanvasToTop()}
             if selected == .remix{
                 guard panel.receiveRemixRoute() else{status.stringValue="Your private draft is retained; open it when Canvas is ready.";return false}

@@ -398,6 +398,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var onHostedTabChanged:(()->Void)?
     private var hostedTabContents:[NSStackView]=[]
     private var hostedTabHeight:NSLayoutConstraint?
+    private var hostedBoardHeight:NSLayoutConstraint?
     private let titleLabel=NSTextField(labelWithString:"Tools")
     let player=AVPlayerView()
     let tabs=NSTabView()
@@ -661,7 +662,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             field.setAccessibilityLabel(field.placeholderString ?? "Canvas editor field")
         }
         for control in [exportTheme,exportSwap,exportExpand,exportWidget]{control.target=self;control.action=#selector(canvasExportEdited)}
-        spatialBoard.heightAnchor.constraint(greaterThanOrEqualToConstant:340).isActive=true
+        if hosted{
+            let height=spatialBoard.heightAnchor.constraint(equalToConstant:340);height.isActive=true;hostedBoardHeight=height
+        }else{spatialBoard.heightAnchor.constraint(greaterThanOrEqualToConstant:340).isActive=true}
         spatialBoard.widthAnchor.constraint(greaterThanOrEqualToConstant:440).isActive=true
         spatialBoard.onSelect={[weak self] id in
             guard let self=self else{return}
@@ -761,6 +764,15 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if !hosted{window.contentView=contentSurface;window.center()}
         tabs.selectTabViewItem(at:route.index);visibleTab=route.index;tabs.delegate=self;updateRouteTitle()
         refresh()
+    }
+    // Fit the interactive board inside the available small shell viewport;
+    // its normalized world geometry and camera rules remain unchanged.
+    func updateHostedViewport(height:CGFloat){
+        guard hosted,let constraint=hostedBoardHeight,height.isFinite,height>0 else{return}
+        let next=max(240,min(340,floor(height-250)))
+        guard abs(constraint.constant-next)>0.5 else{return}
+        constraint.constant=next
+        refreshHostedTabHeight()
     }
     private func refreshHostedTabHeight(){
         guard hosted,let constraint=hostedTabHeight,hostedTabContents.indices.contains(visibleTab) else{return}
@@ -1377,8 +1389,19 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 guard place,ready,!self.boardDraftMode,let revision=self.boardRevision,self.visibleBoard.count<4 else{
                     if place{self.canvasState.stringValue="Saved to Tools. Board not changed; refresh or make room before placing it."};return
                 }
+                let priorIDs=Set(self.visibleBoard.keys)
                 self.reviewedBoardRequest(["kind":"canvas-board-review","action":"batch","expectedRevision":revision,"actions":[["action":"add","appId":id]]],title:"Place this exact saved tool on Canvas?"){placed in
                     self.canvasState.stringValue=placed ? "Reviewed tool placed on your Canvas.":"Saved to Tools. Board placement was not completed."
+                    if placed,self.hosted,self.contentSurface.window===self.window{
+                        let added=Set(self.visibleBoard.keys).subtracting(priorIDs)
+                        if added.count==1,let newID=added.first,
+                           let index=self.boardItems.itemArray.firstIndex(where:{$0.representedObject as? String==newID}){
+                            self.boardItems.selectItem(at:index);self.selectSpatialBoard()
+                        }
+                        self.contentSurface.layoutSubtreeIfNeeded()
+                        _=self.spatialBoard.scrollToVisible(self.spatialBoard.bounds)
+                        _=self.window.makeFirstResponder(self.spatialBoard)
+                    }
                 }
             }
         }
