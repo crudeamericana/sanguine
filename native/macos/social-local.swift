@@ -254,6 +254,44 @@ private final class CommunityPostCard:NSStackView {
 // A new tab begins at its visible heading, not the bottom of the document.
 // Feed selection/return scroll origins remain in the same local clip space.
 private final class CommunityScrollDocument:NSView{override var isFlipped:Bool{true}}
+// Measure the actual editable text, not its placeholder. Bound layout work to
+// the review protocol's maximum notice size; this never truncates submitted text.
+private final class CommunityReviewField:NSTextField{
+    private var heightRule:NSLayoutConstraint?
+    var onHeightChange:(()->Void)?
+    func enableWrappedReview(){
+        cell?.wraps=true;cell?.isScrollable=false
+        let rule=heightAnchor.constraint(equalToConstant:60);rule.isActive=true;heightRule=rule
+    }
+    override func textDidChange(_ notification:Notification){
+        super.textDidChange(notification);updateReviewHeight()
+    }
+    override func textDidEndEditing(_ notification:Notification){
+        super.textDidEndEditing(notification);updateReviewHeight()
+    }
+    override func layout(){super.layout();updateReviewHeight()}
+    private func updateReviewHeight(){
+        guard let rule=heightRule,bounds.width>40 else{return}
+        let exact=(currentEditor() as? NSTextView)?.string ?? stringValue
+        let sample=String(exact.prefix(8192))
+        let style=NSMutableParagraphStyle();style.lineBreakMode = .byWordWrapping
+        let size=(sample as NSString).boundingRect(with:NSSize(width:max(24,bounds.width-20),height:16000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font ?? NSFont.systemFont(ofSize:ParadiseTheme.bodySize),.paragraphStyle:style]).height
+        let next=max(60,min(16000,ceil(size)+24))
+        guard abs(rule.constant-next)>0.5 else{return}
+        rule.constant=next;onHeightChange?()
+    }
+    static func selfTest()->Bool{
+        let field=CommunityReviewField(frame:NSRect(x:0,y:0,width:280,height:60))
+        field.enableWrappedReview()
+        let exact=String(repeating:"Exact notice without truncation LongUnbrokenIdentifier0123456789 ",count:18)
+        field.stringValue=exact;field.updateReviewHeight()
+        guard field.stringValue==exact,let tall=field.heightRule?.constant,tall>60,tall<16000 else{return false}
+        field.setFrameSize(NSSize(width:720,height:60));field.updateReviewHeight()
+        guard let wide=field.heightRule?.constant,wide<tall,field.stringValue==exact else{return false}
+        field.stringValue="";field.updateReviewHeight()
+        return field.heightRule?.constant==60
+    }
+}
 final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudioPlayerDelegate{
     static let routes=["account","feed","profile","repositories","rooms","appearance","review"]
     let tabs=NSTabView()
@@ -264,7 +302,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private let repositorySummary=NSTextField(wrappingLabelWithString:""),repositoryHistory=NSTextField(wrappingLabelWithString:"")
     private let roomSummary=NSTextField(wrappingLabelWithString:"")
     private let reviewContext=NSTextField(wrappingLabelWithString:"Select a repository before preparing a draft.")
-    private let reviewDescription=NSTextField()
+    private let reviewDescription=CommunityReviewField()
     private let libraryExactPanel=NSStackView()
     private let libraryExactDisclosure=NSButton(title:"Reviewed releases & exact controls",target:nil,action:nil)
     private var repositoryContextName:String?
@@ -334,6 +372,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var livingPrevious:String?,livingOrigin:[String:Any]?,livingPublic:[String:Any]?,livingAttachedLicense:String?
     private var livingStrokes:[[String:Any]]=[]
     private var livingActions:[NSButton]=[]
+    private var profileDisclosures:[(NSButton,NSStackView)]=[]
+    private var displayedPreviewCaption:NSTextField?,draftPreviewCaption:NSTextField?
     private var livingRemix:NSButton?,livingSeed:NSButton?,livingUnseed:NSButton?
     let output=NSTextView()
     let pass=NSSecureTextField()
@@ -362,7 +402,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var communityPortfolioCursor:[String:Any]?,communityPortfolioActor:String?
     private var communityAvailable:Bool?,communityExportPath:String?,communityRemixSource:String?
     let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSComboBox(),draftID=NSComboBox(),reviewID=NSTextField(),approvalDigest=NSTextField()
-    let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewNotice=NSTextField(),reviewAttribution=NSTextField(),reviewDigest=NSTextField()
+    let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewDigest=NSTextField()
+    private let reviewNotice=CommunityReviewField(),reviewAttribution=CommunityReviewField()
     private var outgoingReviewDigest:String?,encryptedReviewDigest:String?
     let roomName=NSTextField(),roomID=NSComboBox(),roomText=NSTextField(),releaseID=NSComboBox(),widgetID=NSTextField(),widgetTitle=NSTextField(),widgetText=NSTextField()
     let companionPreview=CompanionPetView(frame:.zero)
@@ -396,7 +437,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         for combo in [repositoryID,draftID,roomID,releaseID,postID]{combo.completes=false}
         feedMode.addItems(withTitles:["All","Following","Discover"]);feedQuery.placeholderString="Search local posts";feedQuery.target=self;feedQuery.action=#selector(feed);feedMode.target=self;feedMode.action=#selector(feed);postID.placeholderString="Selected post ID";replyText.placeholderString="Write a reply"
         for preview in [companionPreview,livingCompanionPreview]{
-            preview.widthAnchor.constraint(equalToConstant:104).isActive=true;preview.heightAnchor.constraint(equalToConstant:80).isActive=true
+            preview.widthAnchor.constraint(equalToConstant:148).isActive=true;preview.heightAnchor.constraint(equalToConstant:102).isActive=true
             preview.setAccessibilityLabel("Local cosmetic companion appearance preview");preview.isHidden=true
         }
         livingCompanionDetails.isHidden=true;livingAchievementDetails.isHidden=true
@@ -482,7 +523,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         livingStrokeColor.color=livingAccent.color;livingReduced.state = .on
         livingPreview.widthAnchor.constraint(equalToConstant:420).isActive=true
         livingPreview.heightAnchor.constraint(equalToConstant:190).isActive=true
-        livingPreview.setAccessibilityLabel("Living profile preview")
+        livingPreview.setAccessibilityLabel("Living profile preview");if hosted{livingPreview.isHidden=true}
         livingDraftPreview.widthAnchor.constraint(equalToConstant:420).isActive=true
         livingDraftPreview.heightAnchor.constraint(equalToConstant:190).isActive=true
         livingDraftPreview.setAccessibilityLabel("Private drawing surface")
@@ -503,7 +544,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard let self=self,self.unlocked,self.livingLoaded,!self.busy,self.selectedActor != nil else{return}
             self.undoLivingStroke()
         })
-        livingIdentity.font = .systemFont(ofSize:ParadiseTheme.metadataSize);livingIdentity.textColor=ParadiseTheme.secondary
+        livingIdentity.cell?.lineBreakMode = .byCharWrapping;livingIdentity.font = .systemFont(ofSize:ParadiseTheme.metadataSize);livingIdentity.textColor=ParadiseTheme.secondary
         let previewDraft=button("Preview draft",#selector(previewLiving))
         let savePrivate=button("Save privately…",#selector(saveLivingPrivate))
         let publishPublic=button("Publish profile…",#selector(publishLivingPublic))
@@ -525,17 +566,18 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let stopAudio=button("Stop",#selector(stopProfileAudio))
         profileAudioPlay=playAudio;profileAudioStop=stopAudio
         profileClearButtons=[clearAvatar,clearBanner,clearAudio]
-        var profileViews:[NSView]=[section("Living profile"),label("Make your profile your own. Drafts stay private until you publish; design never changes your identity or permissions."),livingIdentity,section("Profile images"),profileMediaStatus,profileBanner,profileAvatar,
-            button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio]),
-            livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails]
-        profileViews.append(rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))]))
-        let editViews:[NSView]=[section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),row("Animation",livingAnimation),row("Duration (ms)",livingDuration),button("Replay draft",#selector(replayLivingDraft)),livingReduced]
-        profileViews.append(contentsOf:editViews)
-        let strokeViews:[NSView]=[section("Draw a signature"),livingDraftPreview,livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Drag to draw. Undo removes one stroke. You can also add a flourish or type coordinates from 0–1000."),rowButtons([addStroke,flourish,undoStroke])]
-        profileViews.append(contentsOf:strokeViews)
-        let reviewViews:[NSView]=[importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),section("Explore a public design"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])]
-        profileViews.append(contentsOf:reviewViews)
-        let profile=stack(profileViews)
+        let savedActions=rowButtons([button("Load my saved profile…",#selector(reloadLiving)),button("Replay preview",#selector(replayLiving))])
+        let replayDraft=button("Replay draft",#selector(replayLivingDraft))
+        let profile:NSView
+        if hosted{
+            let media=profileDisclosure("Saved design & local media",[savedActions,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails,section("Local images and sound"),profileMediaStatus,profileBanner,profileAvatar,button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio])])
+            let explore=profileDisclosure("Explore and remix a public design",[fieldLabel("Public profile key fingerprint"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])])
+            ParadiseTheme.styleButton(savePrivate,emphasized:true)
+            let displayed=fieldLabel("Displayed design · saved, public or exact review"),editable=fieldLabel("Your editable private draft");displayedPreviewCaption=displayed;draftPreviewCaption=editable;displayed.isHidden=true
+            profile=stack([section("Design your profile"),label("Your editable artwork stays private until you explicitly publish. Profile styles never change app chrome, identity or permissions."),livingIdentity,displayed,livingPreview,editable,livingDraftPreview,livingStrokeCount,fieldLabel("Title"),livingTitle,fieldLabel("Signature"),livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),row("Animation",livingAnimation),row("Duration (ms)",livingDuration),livingReduced,rowButtons([replayDraft,flourish,undoStroke]),section("Drawing tools"),row("Stroke color",livingStrokeColor),fieldLabel("Stroke width (1–24)"),livingWidth,fieldLabel("Coordinates (optional)"),livingPoints,label("Drag on the preview to draw. Undo removes one stroke. Coordinates range from 0 to 1000."),addStroke,section("Save and publish"),label("Saving privately does not publish. The public license and exact preview are reviewed before publication."),importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),media,explore],immersive:true)
+        }else{
+            profile=stack([section("Living profile"),label("Make your profile your own. Drafts stay private until you publish; design never changes your identity or permissions."),livingIdentity,section("Profile images"),profileMediaStatus,profileBanner,profileAvatar,button("Show local profile media",#selector(loadProfileMedia)),rowButtons([clearAvatar,clearBanner,clearAudio]),profileAudioTitle,rowButtons([playAudio,stopAudio]),livingPreview,livingCompanionPreview,livingCompanionDetails,livingAchievementDetails,savedActions,section("Edit your design"),livingTitle,livingSignature,row("Accent",livingAccent),row("Background",livingBackground),row("Layout",livingLayout),row("Animation",livingAnimation),row("Duration (ms)",livingDuration),replayDraft,livingReduced,section("Draw a signature"),livingDraftPreview,livingStrokeCount,row("Stroke color",livingStrokeColor),livingWidth,livingPoints,label("Drag to draw. Undo removes one stroke. You can also add a flourish or type coordinates from 0–1000."),rowButtons([addStroke,flourish,undoStroke]),importDraft,previewDraft,row("Public license",livingLicense),rowButtons([savePrivate,publishPublic]),section("Explore a public design"),livingOtherActor,button("View public profile",#selector(viewLivingPublic)),rowButtons([remix,seedProfile,stopProfile])])
+        }
         let work:NSView,review:NSView,rooms:NSView
         if hosted{
             let createRepo=button("Create repository…",#selector(repoCreate)),createRoom=button("Create room…",#selector(roomCreate)),sendRoom=button("Send private message…",#selector(roomSend))
@@ -550,6 +592,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             roomSummary.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);roomSummary.textColor=ParadiseTheme.heading
             let draftPanel=NSStackView(),publishPanel=NSStackView(),releasePanel=NSStackView()
             reviewDescription.placeholderString="Description for the reviewed creation";reviewDescription.setAccessibilityLabel("Description for the reviewed creation")
+            for field in [reviewDescription,reviewNotice,reviewAttribution]{
+                field.enableWrappedReview();field.onHeightChange={[weak self] in self?.refreshHostedTabHeight()}
+            }
             configureGroup(draftPanel,[section("Create a private tool"),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),button("Continue to independent review",#selector(openLibraryReview))])
             configureGroup(publishPanel,[section("Publish a reviewed release"),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish))])
             configureGroup(releasePanel,[section("Inspect and use an exact release"),releaseID,rowButtons([button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease))]),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
@@ -567,10 +612,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             work=stack([repositoryList,repositoryDetail],immersive:true)
             rooms=stack([roomList,roomDetail],immersive:true)
             review=stack([section("Independent review"),label("The reviewed draft remains private until its author explicitly publishes. A separately controlled vault is required; a key is not proof of a person."),
-                section("1. Verify the independent reviewer"),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),
-                section("2. Prepare the exact draft"),reviewContext,label("Choose a repository and create the tool in Repositories. Check the original rights and actual license before signing."),reviewDescription,reviewLicense,reviewNotice,reviewAttribution,rowButtons([button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest))]),
+                section("1. Verify the independent reviewer"),fieldLabel("Reviewer key fingerprint"),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),
+                section("2. Prepare the exact draft"),reviewContext,label("Choose a repository and create the tool in Repositories. Check the original rights and actual license before signing."),fieldLabel("Description"),reviewDescription,fieldLabel("License identifier"),reviewLicense,fieldLabel("Exact license notice"),reviewNotice,fieldLabel("Author attribution"),reviewAttribution,rowButtons([button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest))]),
                 section("3. Exchange encrypted packets"),label("Create or select the short-lived receive session with the intended independent key."),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),rowButtons([button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket))]),
-                section("4. Inspect and approve"),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,rowButtons([button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse))]),button("Clear temporary review session",#selector(clearReviewSession))],immersive:true)
+                section("4. Inspect and approve"),button("Inspect received review request",#selector(inspectReviewRequest)),fieldLabel("Exact reviewed composer digest"),reviewDigest,rowButtons([button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse))]),button("Clear temporary review session",#selector(clearReviewSession))],immersive:true)
         }else{
         work=stack([label("Repository work stays local until deliberate, independently reviewed Publish."),repository,descriptionField,button("Create repository…",#selector(repoCreate)),button("List repositories",#selector(reposRead)),widgetID,widgetTitle,widgetText,button("Create private local tool…",#selector(createTool)),repositoryID,button("Inspect repository",#selector(repoView)),draftID,reviewID,approvalDigest,button("Publish reviewed release…",#selector(publish)),releaseID,button("Inspect release",#selector(inspectRelease)),button("Approve install…",#selector(installRelease)),label("Retain approved bytes locally; no network seeding starts here."),rowButtons([button("Keep local copy for 1 hour…",#selector(seed)),button("Stop retention…",#selector(unseed))])])
         review=stack([label("Independent local review. Exchange signed public contacts and short-lived encrypted files with a separately controlled vault. No proof of unique humans."),reviewerKey,rowButtons([button("Export signed contact…",#selector(exportContact)),button("Import pinned contact…",#selector(importContact))]),label("Use Repositories for the selected repository, tool ID, title and literal text."),reviewLicense,reviewNotice,reviewAttribution,button("Sign exact review draft…",#selector(stageReviewDraft)),button("Prepare review request…",#selector(prepareReviewRequest)),button("Create receive session file…",#selector(createReviewSession)),button("Seal outgoing packet to session…",#selector(sealReviewPacket)),button("Save encrypted packet…",#selector(saveReviewPacket)),button("Open selected encrypted packet…",#selector(openReviewPacket)),button("Inspect received review request",#selector(inspectReviewRequest)),reviewDigest,button("Approve exact review…",#selector(approveReviewRequest)),button("Import received approval…",#selector(importReviewResponse)),button("Clear temporary review session",#selector(clearReviewSession))])
@@ -580,7 +625,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         reduced.state = .on
         let saveCosmetics=button("Save cosmetic preferences…",#selector(saveAppearance)),saveEvidence=button("Save achievement visibility…",#selector(saveAchievementVisibility))
         appearanceSave=saveCosmetics;achievementSave=saveEvidence
-        let companion=stack([section("Companion appearance"),label("Your choices are optional and cosmetic. They do not change identity, AI access or permissions."),button("My achievements & companion",#selector(recognition)),button("Preview earned appearance",#selector(previewEarnedAppearance)),button("Wear in Agent",#selector(wearEarnedAppearance)),companionPreview,companionDetails,row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,saveCosmetics,section("Contribution evidence"),achievementDetails,achievementPublic,saveEvidence,label("No points, streaks or required activity. Evidence scope is labeled; badges do not establish human identity or trust.")])
+        let companion=stack([section("Companion appearance"),label("Your choices are optional and cosmetic. They do not change identity, AI access or permissions."),companionPreview,companionDetails,rowButtons([button("Refresh appearance",#selector(recognition)),button("Preview earned appearance",#selector(previewEarnedAppearance)),button("Wear in Agent",#selector(wearEarnedAppearance))]),row("Palette",palette),row("Banner",banner),row("Badge",badge),row("Pet color",pet),row("Accessory",accessory),row("Animation",animation),reduced,hide,hideCosmetics,publicProfile,saveCosmetics,section("Contribution evidence"),achievementDetails,achievementPublic,saveEvidence,label("No points, streaks or required activity. Evidence scope is labeled; badges do not establish human identity or trust.")],immersive:hosted)
         let create=button("Create vault…",#selector(createVault),false),open=button("Unlock…",#selector(unlock),false),close=button("Lock",#selector(lock),false),restore=button("Restore empty vault…",#selector(recover),false)
         let createIdentity=button("Create local identity…",#selector(register),false),registerKey=button("Register existing local key…",#selector(registerExisting),false),select=button("Select identity…",#selector(selectActor),false),recoverKey=button("Export encrypted recovery…",#selector(backup),false)
         lockedButtons=[create,open,restore];vaultButtons=[close,createIdentity,registerKey,select,recoverKey]
@@ -693,7 +738,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         }
         identityRoutePending=false
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
-        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route));refreshHostedTabHeight()
+        setTechnicalDetails(false);refreshHostedTabHeight()
         if presentationActive{
             output.string=""
             if route=="account"{accountStatus()}else{refreshRoute(route)}
@@ -757,6 +802,27 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if cancel && unlocked{call(["command":"cancel"]){_ in readStatus()}}
         else{readStatus()}
     }
+    private func fieldLabel(_ title:String)->NSTextField{
+        let field=NSTextField(wrappingLabelWithString:title);field.font = .systemFont(ofSize:ParadiseTheme.metadataSize,weight:.medium);field.textColor=ParadiseTheme.secondary;return field
+    }
+    private func profileDisclosure(_ title:String,_ views:[NSView])->NSStackView{
+        let control=NSButton(title:title,target:self,action:#selector(toggleProfileDisclosure(_:)))
+        control.setButtonType(.toggle);control.setAccessibilityLabel(title)
+        let group=NSStackView();configureGroup(group,views);group.isHidden=true
+        for view in views where view is NSTextField || view is NSStackView{
+            view.widthAnchor.constraint(equalTo:group.widthAnchor).isActive=true
+            if let field=view as? NSTextField,let hint=field.placeholderString,!hint.isEmpty{field.setAccessibilityLabel(hint)}
+        }
+        let stack=NSStackView();configureGroup(stack,[control,group]);group.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true
+        profileDisclosures.append((control,group));return stack
+    }
+    @objc private func toggleProfileDisclosure(_ sender:NSButton){
+        guard presentationReady,unlocked,selectedActor != nil,routeName()=="profile",!busy,
+            let (_,panel)=profileDisclosures.first(where:{$0.0===sender}) else{sender.state = .off;return}
+        panel.isHidden=sender.state != .on
+        if panel.isHidden{stopProfileAudio()}
+        refreshHostedTabHeight();window.recalculateKeyViewLoop()
+    }
     func label(_ s:String)->NSTextField{let field=NSTextField(wrappingLabelWithString:s);field.font = .systemFont(ofSize:ParadiseTheme.bodySize);field.textColor=ParadiseTheme.text;return field}
     func section(_ s:String)->NSTextField{let f=NSTextField(labelWithString:s);f.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);f.textColor=ParadiseTheme.text;return f}
     func button(_ title:String,_ sel:Selector,_ protected:Bool=true)->NSButton{let b=NSButton(title:title,target:self,action:sel);b.setAccessibilityLabel(title);if protected{mutators.append(b)};return b}
@@ -772,6 +838,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         if hosted && immersive{
             for view in views{
                 if view is NSStackView || view is NSTextField{view.widthAnchor.constraint(equalTo:s.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+                if let field=view as? NSTextField,let hint=field.placeholderString,!hint.isEmpty{field.setAccessibilityLabel(hint)}
             }
             return s
         }
@@ -789,6 +856,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     private func refreshHostedTabHeight(){
         guard hosted,let height=hostedTabHeight else{return}
+        displayedPreviewCaption?.isHidden=livingPreview.isHidden;draftPreviewCaption?.isHidden=livingDraftPreview.isHidden
         if let selected=tabs.selectedTabViewItem?.view as? NSStackView{
             let contentHeight=selected.fittingSize.height
             guard contentHeight.isFinite,contentHeight>=0,contentHeight<=60000 else{return}
@@ -818,6 +886,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         // while the hosted private snapshot is being revalidated.
         tabs.isHidden=hosted && (needsHostedRefresh || hostedValidation)
         for b in mutators{b.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
+        for (button,_) in profileDisclosures{button.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
         for b in libraryRowButtons{b.isEnabled=presentationReady && unlocked && selectedActor != nil && !busy}
         for b in vaultButtons{b.isEnabled=presentationReady && unlocked && !busy}
         for b in lockedButtons{b.isEnabled = presentationReady && !unlocked && !busy}
@@ -882,7 +951,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         invalidateHostedSearch()
         if route != "profile"{stopProfileAudio()}
         output.string=""
-        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route))
+        setTechnicalDetails(false)
         refreshHostedTabHeight()
         if route=="account"{accountStatus();return}
         desiredRoute=route
@@ -905,7 +974,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         identityRoutePending=false
         let route=desiredRoute
         tabTransition=true;tabs.selectTabViewItem(withIdentifier:route);tabTransition=false
-        setTechnicalDetails(!["account","feed","repositories","rooms","review"].contains(route));refreshHostedTabHeight()
+        setTechnicalDetails(false);refreshHostedTabHeight()
         output.string=""
         if route=="account"{accountStatus()}else{refreshRoute(route)}
     }
@@ -913,7 +982,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         appearancePipe.clear()
         invalidateHostedSearch()
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil;setTechnicalDetails(false)
-        if hosted{recoveryDisclosure.state = .off;recoveryPanel.isHidden=true}
+        if hosted{recoveryDisclosure.state = .off;recoveryPanel.isHidden=true;for (button,panel) in profileDisclosures{button.state = .off;panel.isHidden=true}}
         clearCommunity();clearLibraryViews()
         let privateFields:[NSTextField]=[profileName,profileBio,message,feedQuery,postID,replyText,repository,descriptionField,repositoryID,draftID,reviewID,approvalDigest,reviewerKey,reviewLicense,reviewNotice,reviewAttribution,reviewDigest,roomName,roomID,roomText,releaseID,widgetID,widgetTitle,widgetText]
         for f in privateFields{f.stringValue=""};feedMode.selectItem(at:0)
@@ -1016,7 +1085,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             if r["unlocked"] as? Bool==false{self.show(r);return}
             if self.hosted {
                 let command=q["command"] as? String ?? ""
-                if r["ok"] as? Bool != true || !["feed","status","unlock","lock","select","prepare","cancel"].contains(command){self.setTechnicalDetails(true)}
+                if r["ok"] as? Bool != true || !["feed","status","unlock","lock","select","prepare","cancel","living-profile","recognition","community-profile-media"].contains(command){self.setTechnicalDetails(true)}
             }
             if let then=then{then(r)}else{self.show(r)};self.refreshButtons()
         }
@@ -1962,7 +2031,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         clearLivingCompanion()
         livingPrevious=nil;livingOrigin=nil;livingPublic=nil;livingAttachedLicense=nil;livingLoaded=false
         defaultLivingEditor();livingTitle.stringValue="";livingOtherActor.stringValue=""
-        livingPreview.clear();livingDraftPreview.clear();livingDraftPreview.isHidden=true;drawingActor=nil;livingIdentity.stringValue="No local profile selected."
+        livingPreview.clear();if hosted{livingPreview.isHidden=true};livingDraftPreview.clear();livingDraftPreview.isHidden=true;drawingActor=nil;livingIdentity.stringValue="No local profile selected."
     }
     private func loadLivingEditor(_ design:[String:Any])->Bool{
         let legacy=Set(["title","signature","accent","background","layout","strokes","reducedMotion"])
@@ -2016,12 +2085,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         call(["command":"living-profile"]){r in
             guard r["ok"] as? Bool == true,self.selectedActor==owner else{self.show(r);return}
             self.livingPublic=nil;self.livingPrevious=nil;self.livingOrigin=nil;self.livingAttachedLicense=nil;self.livingLoaded=false
-            self.livingPreview.clear();self.clearLivingCompanion();self.defaultLivingEditor()
+            self.livingPreview.clear();if self.hosted{self.livingPreview.isHidden=true};self.clearLivingCompanion();self.defaultLivingEditor()
             if let record=self.profileRecord(r){
                 guard record["actor"] as? String==owner,let id=record["id"] as? String,
                     let design=record["design"] as? [String:Any],self.loadLivingEditor(design),
                     self.livingPreview.setDesign(design) else{self.clearLivingState();self.status.stringValue="Invalid stored profile; editor held.";return}
-                self.livingPrevious=id;self.livingOrigin=record["origin"] as? [String:Any]
+                self.livingPreview.isHidden=false;self.livingPrevious=id;self.livingOrigin=record["origin"] as? [String:Any]
                 if let license=record["license"] as? String,license != "private"{self.livingAttachedLicense=license;self.livingLicense.selectItem(withTitle:license)}
                 let visibility=record["visibility"] as? String ?? "private"
                 self.livingIdentity.stringValue="Your local key: \(owner) · Saved \(visibility) design"
@@ -2060,7 +2129,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     @objc func undoLivingStroke(){if !livingStrokes.isEmpty{livingStrokes.removeLast();strokeCount();refreshLivingDraft();status.stringValue="Last private editor stroke removed."}}
     @objc func importLivingDraft(){
         guard livingLoaded,let draft=readPublicJSON("Select a declarative design-only JSON draft"),loadLivingEditor(draft) else{status.stringValue="Draft refused: expected bounded design-only JSON. No identity or commands accepted.";return}
-        clearProfileMedia();livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Imported editable design · Not saved or published"
+        clearProfileMedia();livingPreview.clear();if hosted{livingPreview.isHidden=true};clearLivingCompanion();livingIdentity.stringValue="Imported editable design · Not saved or published"
         livingPublic=nil;refreshLivingDraft();refreshButtons();status.stringValue="Draft loaded into editor. Preview or explicitly save after review."
     }
     private func cancelLiving(_ text:String){call(["command":"cancel"]){_ in self.status.stringValue=text}}
@@ -2093,9 +2162,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 if r["token"] is String{self.cancelLiving("Invalid reviewed design; no changes applied.")}
                 return
             }
-            self.clearProfileMedia();self.livingPublic=nil;self.clearLivingCompanion();self.livingIdentity.stringValue="Your local key: \(owner) · Exact \(visibility) preview"
-            self.output.string=exact
-            if !commit{self.cancelLiving("Preview ready. Nothing saved or published.");return}
+            self.livingPreview.isHidden=false;self.clearProfileMedia();self.livingPublic=nil;self.clearLivingCompanion();self.livingIdentity.stringValue="Your local key: \(owner) · Exact \(visibility) preview"
+            self.output.string=exact;self.setTechnicalDetails(true)
+            if !commit{self.revealLivingPreview();self.cancelLiving("Preview ready. Nothing saved or published.");return}
             let heading=visibility=="public" ? "Publish this public profile?" : "Save this private profile?"
             guard self.confirmLiving(heading,exact+"\nDigest: "+digest) else{self.cancelLiving("Cancelled; no changes applied.");return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
@@ -2103,6 +2172,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 self.readLiving()
             }
         }
+    }
+    private func revealLivingPreview(){
+        guard hosted else{return}
+        refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+        if let caption=displayedPreviewCaption{caption.scrollToVisible(caption.bounds)}else{livingPreview.scrollToVisible(livingPreview.bounds)}
     }
     @objc func previewLiving(){prepareLiving(visibility:"private",commit:false)}
     @objc func saveLivingPrivate(){prepareLiving(visibility:"private",commit:true)}
@@ -2112,14 +2186,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let target=livingOtherActor.stringValue
         guard target.count==64,target.allSatisfy({$0.isHexDigit}),target==target.lowercased() else{status.stringValue="Enter the exact 64-character public key fingerprint.";return}
         call(["command":"living-profile","actor":target]){r in
-            self.livingPublic=nil;self.livingPreview.clear();self.clearLivingCompanion()
+            self.livingPublic=nil;self.livingPreview.clear();if self.hosted{self.livingPreview.isHidden=true};self.clearLivingCompanion()
             guard r["ok"] as? Bool == true else{self.show(r);return}
             guard let record=self.profileRecord(r),record["actor"] as? String==target,
                 record["visibility"] as? String=="public",let design=record["design"] as? [String:Any],
                 self.livingPreview.setDesign(design) else{self.status.stringValue="No visible public profile for that key.";self.refreshButtons();return}
-            self.livingPublic=record;self.livingDraftPreview.cancelDrawing();self.drawingActor=nil;self.livingDraftPreview.clear();self.livingDraftPreview.isHidden=true;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
+            self.livingPreview.isHidden=false;self.livingPublic=record;self.livingDraftPreview.cancelDrawing();self.drawingActor=nil;self.livingDraftPreview.clear();self.livingDraftPreview.isHidden=true;self.livingIdentity.stringValue="Public local profile · Key: \(target)"
             self.status.stringValue="Public design viewed. Your editor is unchanged.";self.output.string="Public design · "+(record["license"] as? String ?? "License unavailable")
-            self.showLivingAvailability(r);self.renderLivingCompanion(r);self.refreshButtons()
+            self.showLivingAvailability(r);self.renderLivingCompanion(r);self.setTechnicalDetails(true);self.refreshButtons();self.revealLivingPreview()
         }
     }
     @objc func remixLiving(){
@@ -2130,7 +2204,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             confirm("Start an attributed remix?","Source key: \(actor)\nExact version: \(id)\nLicense: \(license). Nothing is saved by starting this editor.") else{return}
         guard loadLivingEditor(design) else{status.stringValue="Source design cannot be edited.";return}
         livingOrigin=["actor":actor,"id":id];livingAttachedLicense=license;livingLicense.selectItem(withTitle:license)
-        clearProfileMedia();livingPublic=nil;livingPreview.clear();clearLivingCompanion();livingIdentity.stringValue="Private remix editor · Source \(actor)"
+        clearProfileMedia();livingPublic=nil;livingPreview.clear();if hosted{livingPreview.isHidden=true};clearLivingCompanion();livingIdentity.stringValue="Private remix editor · Source \(actor)"
         refreshLivingDraft();refreshButtons();status.stringValue="Remix staged, with attribution. Review before publishing."
     }
     @objc func seedLiving(){
@@ -2398,7 +2472,7 @@ private func nativeLivingSmoke(_ args:[String])->Bool{
         var a=Array(CommandLine.arguments.dropFirst())
         let appearanceEnabled=a.last=="--appearance-pipe";if appearanceEnabled{a.removeLast()}
         let app=NSApplication.shared
-        if a==["--living-profile-self-test"]{guard LivingProfileView.selfTest(),CommunityBoardSketch.selfTest(),communityRasterSelfTest(),profilePCMSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
+        if a==["--living-profile-self-test"]{guard CommunityReviewField.selfTest(),LivingProfileView.selfTest(),CommunityBoardSketch.selfTest(),communityRasterSelfTest(),profilePCMSelfTest() else{exit(3)};print("PASS: bounded living profile renderer self-test");exit(0)}
         if a.first=="--living-profile-smoke"{app.setActivationPolicy(.regular);guard nativeLivingSmoke(Array(a.dropFirst())) else{exit(4)};exit(0)}
         guard (3...5).contains(a.count) else{exit(2)}
         let route=a.count>=4 ? a[3]:"feed"
