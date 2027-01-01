@@ -75,3 +75,11 @@ export function remixPortableLayout(parentBytes,input){
  check(input&&input.license===parent.recipe.license,'remix must retain source license');
  return compose(input,[{digest:parent.digest,author:parent.recipe.provenance.author},...parent.recipe.provenance.parents]);
 }
+
+// The native shell receives this only after the exact reviewed file is saved.
+// It describes that immutable snapshot, not current Canvas state or authority
+// to publish. Community independently validates the path and bytes again.
+export function canvasExportReceipt(portable,{exportPath,reviewDigest,sourceRevision=null,previous=null}){
+ const {bytes,digest,recipe}=portable;
+ return {format:'paradise.canvas-export.v1',path:exportPath,digest,size:Buffer.byteLength(bytes),title:recipe.title,description:recipe.description,previous,reviewDigest,sourceRevision};
+}

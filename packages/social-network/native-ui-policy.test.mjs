@@ -67,7 +67,7 @@ test('earned appearance pipe is opt-in, bounded and clearable',()=>{
  const social=read('social-local.swift');
  assert.match(social,/a.last=="--appearance-pipe"/);assert.match(social,/mode_t\(S_IFIFO\)/);assert.match(social,/F_SETNOSIGPIPE/);assert.match(social,/bytes.count<2048/);
  assert.match(social,/if count != bytes.count\{live=false;Darwin.close\(STDOUT_FILENO\)/);
- assert.match(social,/func clearPrivateViews\(\)\{\s*appearancePipe.clear/);
+ assert.match(social,/func clearPrivateViews\(preserveInitialExport:Bool=false\)\{\s*if !preserveInitialExport\{clearCanvasPublication\(\)\}\s*appearancePipe.clear/);
 });
 test('launcher only relays bounded supervised UI appearance and fixed remix markers',async()=>{
  const fs=await import('node:fs/promises');

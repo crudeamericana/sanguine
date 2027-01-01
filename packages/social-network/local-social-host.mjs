@@ -1,7 +1,7 @@
 // Trusted native/in-process boundary. Never expose perform() to a widget,
 // public HTTP listener, remote agent, or untrusted IPC. The caller authenticates
 // the owner by opening the vault and presents exact consent itself.
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {inspectCreation,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
@@ -25,12 +25,33 @@ const viewRelease=r=>r?{id:r.id,actor:r.actor,repo:r.repo,title:r.title,descript
 function withoutBundle(obj){if(!obj)return null;const {bundle,...safe}=obj;return safe}
 function viewRepository(r){if(!r)return null;return {...r,drafts:r.drafts.map(withoutBundle)}}
 
-export function createLocalSocialHost({vault,privateState,appStore,creationStore=null,exportRoot=null,now=Date.now}={}){
+export function createLocalSocialHost({vault,privateState,appStore,creationStore=null,exportRoot=null,canvasExportRoot=null,now=Date.now}={}){
  check(vault&&['list','createIdentity','sign','close'].every(k=>typeof vault[k]==='function')&&privateState&&['read','replace','close'].every(k=>typeof privateState[k]==='function'),'unlocked local vault and private state required');
  check(typeof now==='function','trusted clock required');
  const graph=createSocialGraph({privateState,now});
  const releaseFiles=createArtifactDescriptor({getRelease:(id,v)=>graph.release(id,v)});
  const selectedBytes=p=>{check(typeof p==='string'&&path.isAbsolute(p)&&p.length<=4096,'explicit local selection required');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const s=fs.fstatSync(fd);check(s.isFile()&&s.size>0&&s.size<=4*1024*1024,'selected file bound');const b=Buffer.alloc(s.size);let n=0;while(n<b.length){const k=fs.readSync(fd,b,n,b.length-n,n);check(k>0,'selected file changed');n+=k}const a=fs.fstatSync(fd);check(a.size===s.size&&a.mtimeMs===s.mtimeMs&&a.ino===s.ino&&a.dev===s.dev,'selected file changed');return b}finally{fs.closeSync(fd)}};
+ // A direct receipt is a restricted immutable Canvas file selection, not a
+ // grant to open other files. Validate the owner-only sibling root, basename,
+ // exact bytes and source recipe on BOTH prepare and commit. The manual path
+ // remains the human-selected file picker contract; never fall back on error.
+ function selectedCanvasBytes(r,p){
+  exact(r,['format','path','digest','size','title','description','previous','reviewDigest','sourceRevision']);
+  check(r.format==='paradise.canvas-export.v1'&&r.path===p&&[r.digest,r.reviewDigest].every(x=>typeof x==='string'&&H.test(x))&&(r.previous===null||typeof r.previous==='string'&&H.test(r.previous))&&(r.sourceRevision===null||typeof r.sourceRevision==='string'&&H.test(r.sourceRevision))&&Number.isSafeInteger(r.size)&&r.size>0&&r.size<=128*1024,'invalid reviewed Canvas export receipt');
+  check(canvasExportRoot&&path.isAbsolute(canvasExportRoot)&&path.dirname(p)===canvasExportRoot&&fs.realpathSync(canvasExportRoot)===canvasExportRoot,'exact owner Canvas export area required');
+  const root=fs.lstatSync(canvasExportRoot);check(root.isDirectory()&&root.uid===process.getuid()&&(root.mode&0o777)===0o700,'private Canvas export directory required');
+  const name=path.basename(p);check((name.startsWith('board-')&&typeof r.sourceRevision==='string')||(name.startsWith('layout-')&&r.sourceRevision===null),'Canvas export revision mismatch');check(new RegExp('^(layout|board)-'+r.digest+'-[a-f0-9]{12}\\.json$').test(name)&&fs.realpathSync(p)===p,'exact Canvas export filename required');
+  const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  let bytes;try{
+   const s=fs.fstatSync(fd);check(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&(s.mode&0o777)===0o600&&s.size===r.size,'invalid private Canvas export file');
+   bytes=Buffer.alloc(s.size);let n=0;while(n<bytes.length){const got=fs.readSync(fd,bytes,n,bytes.length-n,n);check(got>0,'Canvas export changed');n+=got}
+   const a=fs.fstatSync(fd),at=fs.lstatSync(p);check(a.size===s.size&&a.ctimeMs===s.ctimeMs&&a.mtimeMs===s.mtimeMs&&a.dev===s.dev&&a.ino===s.ino&&a.nlink===1&&a.mode===s.mode&&a.uid===s.uid&&at.dev===s.dev&&at.ino===s.ino&&at.nlink===1,'Canvas export changed');
+  }finally{fs.closeSync(fd)}
+  check(createHash('sha256').update(bytes).digest('hex')===r.digest,'reviewed Canvas export digest mismatch');
+  const portable=name.startsWith('layout-')?inspectPortableLayout(bytes):inspectPortableBoard(bytes);
+  check(portable.digest===r.digest&&portable.recipe.title===r.title&&portable.recipe.description===r.description,'reviewed Canvas export metadata changed');
+  return bytes;
+ }
  function exportBytes(bytes,filename){check(exportRoot&&fs.realpathSync(exportRoot)===exportRoot,'private export area required');const s=fs.lstatSync(exportRoot);check(s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700,'private export area required');const names=fs.readdirSync(exportRoot);check(names.length<128,'export area cap');let used=0;for(const n of names){const f=fs.lstatSync(path.join(exportRoot,n));check(f.isFile()&&!f.isSymbolicLink()&&f.nlink===1&&f.uid===process.getuid()&&(f.mode&0o077)===0,'unsafe export item');used+=f.size}check(used+bytes.length<=64*1024*1024,'export quota');const destination=path.join(exportRoot,randomBytes(8).toString('hex')+'-'+filename);const temp=path.join(exportRoot,'.tmp-'+randomBytes(16).toString('hex'));try{const fd=fs.openSync(temp,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}fs.linkSync(temp,destination);fs.unlinkSync(temp);const dir=fs.openSync(exportRoot,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);try{fs.fsyncSync(dir)}finally{fs.closeSync(dir)}return destination}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}}
  // The fixed private handoff is inert, one-time, and bounded. It is never
  // consumed without a separate explicit action in the trusted Canvas editor.
@@ -54,7 +75,8 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   return {ready:true,parent:r.id,digest:r.descriptor.digest,expiresAt:record.expiresAt};
  }
  function creationDetails(id,a){const card=graph.creation(id,a);check(card,'public creation unavailable');let available=false,preview=card.descriptor.preview;try{if(creationStore){const b=creationStore.read({descriptor:card.descriptor});available=true;if(card.kind==='layout'){if(preview.kind==='board-layout'){const p=inspectPortableBoard(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,widgets:p.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),...(w.rect?{rect:w.rect}:{})}})}}else{const p=inspectPortableLayout(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,provenance:p.recipe.provenance,text:p.recipe.widget?inspectPackage(p.recipe.widget).widget.blocks.map(x=>x.text).join('\n'):null}}}}}catch{available=false}return {...card,available,preview,availability:graph.availability(id,a),seedEligible:card.size<=32768};}
- function creationInput(a,x){check(creationStore,'local creation store unavailable');const {command,path:p,postType,...metadata}=x;const bytes=selectedBytes(p);const descriptor=inspectCreation({...metadata,bytes});if(descriptor.kind==='layout'&&descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);const recipe=descriptor.preview.kind==='board-layout'?inspectPortableBoard(bytes).recipe:inspectPortableLayout(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}return {bytes,review:graph.previewCreation(a,{postType,descriptor})}};
+ function creationInput(a,x){check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');const descriptor=inspectCreation({...metadata,bytes});if(descriptor.kind==='layout'&&descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);const recipe=descriptor.preview.kind==='board-layout'?inspectPortableBoard(bytes).recipe:inspectPortableLayout(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}return {bytes,review:graph.previewCreation(a,{postType,descriptor})}};
+ function creationApproval(review,x){return {...review,noIndependentReviewClaim:true,localOnly:true,...(Object.hasOwn(x,'canvasExport')?{canvasExportReview:{reviewDigest:x.canvasExport.reviewDigest,sourceRevision:x.canvasExport.sourceRevision,digest:x.canvasExport.digest}}:{})};}
  const artifact=appStore?createArtifactWorkflow({getRelease:(id,v)=>graph.release(id,v),store:appStore,resolveSigner:()=>null,now}):null;
  let selected=null,pending=null,closing=false,closed=false,tail=Promise.resolve(),closePromise,queued=0;
  const owned=actor=>vault.list().some(x=>x.id===actor);
@@ -92,7 +114,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
   check(a!==null,'active local identity required');
   switch(c){
-   case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed']);const {review}=creationInput(a,action);return {...review,noIndependentReviewClaim:true,localOnly:true};}
+   case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed'],['canvasExport']);const {review}=creationInput(a,action);return creationApproval(review,action);}
    case 'creation-download':case 'creation-use':case 'creation-remix':{
     exact(action,['command','creationId','licenseReviewed']);check(action.licenseReviewed===true&&creationStore&&exportRoot,'explicit rights review required');const r=creationDetails(id(action.creationId),a);check(r.available&&(c==='creation-download'||r.kind==='layout'),'creation unavailable or unsupported operation');return {creationId:r.id,descriptor:r.descriptor,preview:r.preview.kind==='board-layout'?r.descriptor.preview:r.preview,localOnly:true,noAutomaticExecution:true,installWidget:c==='creation-use'&&r.preview.kind==='layout'&&r.preview.widgetTitle!==null,stagePrivateDraft:c==='creation-remix',seeded:false};}
    case 'creation-seed':case 'creation-unseed':{
@@ -198,7 +220,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   check(actor()===a,'local actor changed');
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
-   case 'creation-publish':{const {bytes,review}=creationInput(a,x);check(canonical({...review,noIndependentReviewClaim:true,localOnly:true})===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}
+   case 'creation-publish':{const {bytes,review}=creationInput(a,x);check(canonical(creationApproval(review,x))===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}
    case 'creation-download':case 'creation-use':case 'creation-remix':{const r=creationDetails(x.creationId,a);check(r.available,'creation unavailable');const bytes=creationStore.download({descriptor:r.descriptor,approved:true,licenseReviewed:true});const exportPath=exportBytes(bytes,r.descriptor.filename);let installed=false,installationHeld=false;if(c==='creation-use'&&r.preview.kind==='layout'){const p=inspectPortableLayout(bytes);if(p.recipe.widget){try{check(appStore,'local app store unavailable');const widget=inspectPackage(p.recipe.widget);appStore.install(widget.bytes,{digest:widget.digest,resources:[]});installed=true}catch{installationHeld=true}}}let handoff=null;if(c==='creation-remix'){try{handoff=publishRemixHandoff(r,exportPath,a)}catch{handoff={ready:false,parent:r.id,digest:r.descriptor.digest}}}return {exportPath,installed,installationHeld,seeded:false,executed:false,creationId:r.id,parent:r.id,handoff};}
    case 'creation-seed':{const r=creationDetails(x.creationId,a);return signed('seed.opt-in',{release:r.id,digest:r.digest,expiresAt:x.expiresAt,rightsConfirmed:true},{bytes:creationStore.read({descriptor:r.descriptor})});}
    case 'creation-unseed':{const r=graph.creationRetention(x.creationId,a,true);check(r,'local retention unavailable');return signed('seed.stop',{release:r.id,digest:r.digest});}

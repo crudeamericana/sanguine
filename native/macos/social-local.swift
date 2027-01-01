@@ -402,6 +402,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var communityPortfolioOpen:NSButton?,communityUse:NSButton?,communityRemix:NSButton?,communityDownload:NSButton?,communityReveal:NSButton?,communityLike:NSButton?,communityPortfolioMore:NSButton?
     private var communityPortfolioCursor:[String:Any]?,communityPortfolioActor:String?
     private var communityAvailable:Bool?,communityExportPath:String?,communityRemixSource:String?
+    private var pendingCanvasExport:CanvasExportReceipt?,pendingCanvasActor:String?
+    private let canvasPublishContext=NSStackView()
+    private let canvasPublishCaption=NSTextField(wrappingLabelWithString:"")
+    private let canvasPublishReview=NSButton(title:"Review Canvas publication…",target:nil,action:nil)
+    private let canvasPublishCancel=NSButton(title:"Cancel draft",target:nil,action:nil)
     let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSComboBox(),draftID=NSComboBox(),reviewID=NSTextField(),approvalDigest=NSTextField()
     let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewDigest=NSTextField()
     private let reviewNotice=CommunityReviewField(),reviewAttribution=CommunityReviewField()
@@ -509,7 +514,14 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             configureGroup(feedList,[section("Your feed"),filters,section("Share something"),message,rowButtons([postButton,publishButton]),label("Publish an owned CC0 file or reviewed Canvas layout. Local preview and exact approval come before publication."),section("Posts"),communityRows,communityNext])
             message.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
             communityRows.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
-            home=stack([feedList,communityContext,revealButton],immersive:true)
+            canvasPublishCaption.font = .systemFont(ofSize:ParadiseTheme.bodySize);canvasPublishCaption.textColor=ParadiseTheme.text
+            canvasPublishCaption.setAccessibilityLabel("Reviewed Canvas publication draft")
+            canvasPublishReview.target=self;canvasPublishReview.action=#selector(reviewCanvasPublication)
+            canvasPublishCancel.target=self;canvasPublishCancel.action=#selector(cancelCanvasPublication)
+            ParadiseTheme.styleButton(canvasPublishReview,emphasized:true)
+            configureGroup(canvasPublishContext,[section("From Canvas"),canvasPublishCaption,rowButtons([canvasPublishReview,canvasPublishCancel])])
+            canvasPublishCaption.widthAnchor.constraint(equalTo:canvasPublishContext.widthAnchor).isActive=true;canvasPublishContext.isHidden=true
+            home=stack([canvasPublishContext,feedList,communityContext,revealButton],immersive:true)
         }else{
             home=stack([section("Your feed"),row("View",feedMode),feedQuery,button("Refresh",#selector(feed)),section("Share something"),message,rowButtons([postButton,publishButton]),revealButton,communityContext,section("Posts"),communityRows,communityNext])
         }
@@ -732,6 +744,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     func selectHostedRoute(_ route:String)->Bool{
         guard hosted,!closing,canLeaveHostedRoute,Self.routes.contains(route) else{return false}
         if route==desiredRoute && routeName()==route{return true}
+        if route != "feed"{clearCanvasPublication()}
         if route != "profile"{stopProfileAudio()}
         invalidateHostedSearch()
         desiredRoute=route
@@ -754,7 +767,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard hosted,!closing,visible != hostedVisible else{return}
         hostedVisible=visible;searchPageActor=nil;presentationGeneration &+= 1;invalidateHostedSearch()
         if !visible{
-            pass.stringValue=""
+            clearCanvasPublication();pass.stringValue=""
             stopProfileAudio();livingPreview.suspendPresentation();livingDraftPreview.suspendPresentation()
             drawingActor=nil
             // Launcher prevents ordinary route departure while requests or
@@ -785,7 +798,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             self.call(["command":"status"]){r in
                 guard r["ok"] as? Bool==true,r["unlocked"] as? Bool==true,
                       let statusData=r["data"] as? [String:Any],statusData["identities"] is [[String:Any]] else{
-                    self.hostedValidation=false;self.unlocked=false;self.clearPrivateViews();self.refreshButtons()
+                    let preserve=r["ok"] as? Bool==true && r["unlocked"] as? Bool==false && !self.unlocked && self.selectedActor==nil && self.pendingCanvasActor==nil
+                    self.hostedValidation=false;self.unlocked=false;self.clearPrivateViews(preserveInitialExport:preserve);self.refreshButtons()
                     self.status.stringValue="Current identity unavailable. Refresh identities or reopen Paradise.";return
                 }
                 self.show(r)
@@ -898,6 +912,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         pass.isEnabled = presentationReady && !unlocked && !busy
         actor.isEnabled=presentationReady && !busy && unlocked
         let active=presentationReady && unlocked && selectedActor != nil
+        if active,routeName()=="feed",pendingCanvasExport != nil,pendingCanvasActor==nil{pendingCanvasActor=selectedActor}
+        if let bound=pendingCanvasActor,bound != selectedActor{clearCanvasPublication()}
+        let publishReady=hosted && active && routeName()=="feed" && pendingCanvasExport != nil && pendingCanvasActor==selectedActor
+        canvasPublishContext.isHidden = !publishReady
+        canvasPublishReview.isEnabled=publishReady && !busy && !reviewing
+        canvasPublishCancel.isEnabled=publishReady && !busy && !reviewing
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
         refreshCommunityControls(active:active && !busy)
         let appearanceReady=active && recognitionLoaded && !busy
@@ -953,6 +973,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func tabView(_ tabView:NSTabView,didSelect tabViewItem:NSTabViewItem?){
         guard !tabTransition,presentationActive,let route=tabViewItem?.identifier as? String else{return}
+        if route != "feed"{clearCanvasPublication()}
         invalidateHostedSearch()
         if route != "profile"{stopProfileAudio()}
         output.string=""
@@ -983,7 +1004,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         output.string=""
         if route=="account"{accountStatus()}else{refreshRoute(route)}
     }
-    private func clearPrivateViews(){
+    private func clearPrivateViews(preserveInitialExport:Bool=false){
+        if !preserveInitialExport{clearCanvasPublication()}
         appearancePipe.clear()
         invalidateHostedSearch()
         output.string="";pass.stringValue="";actor.stringValue="";actor.removeAllItems();selectedActor=nil;setTechnicalDetails(false)
@@ -1040,7 +1062,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     func show(_ r:[String:Any]){
         status.stringValue=(r["text"] as? String) ?? "Local response"
-        if let u=r["unlocked"] as? Bool{unlocked=u;if !u{clearPrivateViews();output.string="Workspace locked. Private views cleared.";refreshButtons();return}}
+        if let u=r["unlocked"] as? Bool{
+            let preserve=r["ok"] as? Bool==true && !unlocked && selectedActor==nil && pendingCanvasActor==nil
+            unlocked=u;if !u{clearPrivateViews(preserveInitialExport:preserve);output.string="Workspace locked. Private views cleared.";refreshButtons();return}
+        }
         if unlocked,let data=r["data"] as? [String:Any],applyIdentityStatus(data){return}
         if let data=r["data"] as? [String:Any],let items=data["items"] as? [[String:Any]] {
             var rows: [String] = []
@@ -1153,7 +1178,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     @objc func saveProfile(){let name=profileName.stringValue,bio=profileBio.stringValue;guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,name.utf8.count<=80,bio.utf8.count<=256 else{status.stringValue="Enter a display name (up to 80 UTF-8 bytes) and bio (up to 256).";return};mutate(["command":"profile","name":name,"bio":bio])}
     @objc func createVault(){login(true)}
     @objc func unlock(){login(false)}
-    @objc func lock(){appearancePipe.clear();call(["command":"lock"])}
+    @objc func lock(){clearCanvasPublication();appearancePipe.clear();call(["command":"lock"])}
     @objc func accountStatus(){call(["command":"status"])}
     @objc func register(){mutate(["command":"register","type":"paradise-human"])}
     @objc func registerExisting(){mutate(["command":"register-existing","actor":actor.stringValue])}
@@ -1367,16 +1392,44 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard mode==communityMode,feedQuery.stringValue==communityQuery,let cursor=communityCursor else{feed();return}
         requestCommunityFeed(cursor:cursor)
     }
+    // In-memory selection is not a prepared host token. Initial locked
+    // entry may show the normal identity gate; lock, identity switch, route
+    // hide, cancel and close always discard an existing bound selection.
+    func offerCanvasExport(_ receipt:CanvasExportReceipt)->Bool{
+        guard hosted,presentationActive,!closing,!reviewing,desiredRoute=="feed",receipt.valid,pendingCanvasExport==nil else{return false}
+        pendingCanvasExport=receipt;pendingCanvasActor=unlocked ? selectedActor:nil
+        canvasPublishCaption.stringValue=receipt.title+" · "+String(receipt.digest.prefix(12))+" · Saved locally. Review before publishing."
+        refreshButtons();refreshHostedTabHeight()
+        if !busy,presentationReady,unlocked,selectedActor != nil,routeName()=="feed"{
+            contentSurface.layoutSubtreeIfNeeded();_=canvasPublishContext.scrollToVisible(canvasPublishContext.bounds);_=window.makeFirstResponder(canvasPublishReview)
+        }
+        return true
+    }
+    private func clearCanvasPublication(){pendingCanvasExport=nil;pendingCanvasActor=nil;canvasPublishCaption.stringValue="";canvasPublishContext.isHidden=true}
+    @objc private func cancelCanvasPublication(){clearCanvasPublication();refreshButtons();refreshHostedTabHeight();status.stringValue="Publication draft canceled. Saved Canvas export unchanged."}
+    @objc private func reviewCanvasPublication(){
+        guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",
+              let owner=selectedActor,owner==pendingCanvasActor,let receipt=pendingCanvasExport,receipt.valid else{return}
+        // Consume the presentation selection before presenting the form. Cancel
+        // never signs, and a new explicit Canvas selection is needed to retry.
+        clearCanvasPublication();refreshButtons();refreshHostedTabHeight()
+        presentPublishComposer(URL(fileURLWithPath:receipt.path),canvasExport:receipt,actor:owner)
+    }
     @objc func openPublishComposer(){
-        guard unlocked,selectedActor != nil,!busy else{return}
+        guard unlocked,let owner=selectedActor,!busy else{return}
         let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
         chooser.title="Choose your own CC0 creation";chooser.message="Select a reviewed layout export or an owned file. Nothing leaves this Mac.";chooser.prompt="Select creation"
         guard runHostedModal({chooser.runModal()}) == .OK,let url=chooser.url else{return}
+        presentPublishComposer(url,canvasExport:nil,actor:owner)
+    }
+    private func presentPublishComposer(_ url:URL,canvasExport:CanvasExportReceipt?,actor owner:String){
+        guard presentationReady,unlocked,selectedActor==owner,!busy,!reviewing else{return}
         let popup=NSPopUpButton();popup.setAccessibilityLabel("Creation post type");popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
-        let title=NSTextField(string:String(url.deletingPathExtension().lastPathComponent.prefix(128)))
-        let description=NSTextField();description.placeholderString="Short introduction to your creation"
+        let title=NSTextField(string:canvasExport?.title ?? String(url.deletingPathExtension().lastPathComponent.prefix(128)))
+        let description=NSTextField(string:canvasExport?.description ?? "");description.placeholderString="Short introduction to your creation"
         let version=NSTextField(string:"1.0.0")
-        let previous=NSTextField(string:communityRemixSource ?? "");previous.placeholderString="Previous creation ID, only for an attributed remix/version"
+        let previous=NSTextField(string:canvasExport == nil ? (communityRemixSource ?? ""):(canvasExport?.previous ?? ""));previous.placeholderString="Previous creation ID, only for an attributed remix/version"
+        if canvasExport != nil{popup.selectItem(at:0);popup.isEnabled=false;previous.isEditable=false;previous.isSelectable=true}
         let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
         let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label("Previous exact creation (optional)"),previous]
         form.frame=NSRect(x:0,y:0,width:560,height:380)
@@ -1390,7 +1443,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let a=NSAlert();a.messageText="Prepare a creation post"
         a.informativeText="Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
         a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");let cancel=a.addButton(withTitle:"Cancel");a.buttons[0].keyEquivalent="";cancel.keyEquivalent="\r"
-        guard runHostedModal({a.runModal()}) == .alertFirstButtonReturn else{return}
+        guard runHostedModal({a.runModal()}) == .alertFirstButtonReturn,presentationReady,unlocked,selectedActor==owner else{return}
         let index=popup.indexOfSelectedItem
         guard (0...4).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
             title.stringValue.utf8.count<=128,description.stringValue.utf8.count<=512,
@@ -1400,8 +1453,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let kinds=["layout","file","image","video","audio"],types=["publish","publish","photo","video","publish"]
         let priorValue:Any
         if prior.isEmpty{priorValue=NSNull()}else{priorValue=prior}
-        let action:[String:Any]=["command":"creation-publish","path":url.path,"title":title.stringValue,"description":description.stringValue,
+        var action:[String:Any]=["command":"creation-publish","path":url.path,"title":title.stringValue,"description":description.stringValue,
             "filename":url.lastPathComponent,"version":version.stringValue,"kind":kinds[index],"postType":types[index],"previous":priorValue,"license":"CC0-1.0","rightsConfirmed":true]
+        if let receipt=canvasExport{
+            guard index==0,url.path==receipt.path,prior==(receipt.previous ?? "") else{return}
+            action["canvasExport"]=receipt.wire
+        }
         mutate(action)
     }
     @objc func viewCommunityCreator(){

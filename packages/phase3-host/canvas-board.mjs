@@ -1,3 +1,4 @@
+import {canvasExportReceipt} from '../app-framework/portable-layout.mjs';
 // Private display board v2/v3. Bounded inert snapshots only; no runtime authority.
 import {randomBytes,createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -76,7 +77,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    let selected,portable;
    if(exporting){check(exact(m,['kind','ids','title','description','author','rightsConfirmed'])&&m.rightsConfirmed===true&&Array.isArray(m.ids)&&m.ids.length>0&&m.ids.length<=4&&new Set(m.ids).size===m.ids.length);selected=remix.rows.filter(r=>m.ids.includes(r.id));check(selected.length===m.ids.length);portable=childRecipe(m,selected)}
    else{check(exact(m,['kind']));selected=remix.rows;portable=childRecipe({title:remix.portable.recipe.title,description:remix.portable.recipe.description,author:remix.portable.recipe.author},selected)}
-   return review(c.raw,exporting?c.raw:encodeBoard(selected),'Review original source '+remix.parent+'; exact attributed board recipe. Nothing publishes automatically.\n'+portable.bytes,exporting?{export:portable.bytes,digest:portable.digest}:{import:portable.bytes,digest:portable.digest},{actor:'human',kind:'remix',undoOf:null},c.revision)
+   return review(c.raw,exporting?c.raw:encodeBoard(selected),'Review original source '+remix.parent+'; exact attributed board recipe. Nothing publishes automatically.\n'+portable.bytes,exporting?{export:portable.bytes,digest:portable.digest,previous:remix.parent}:{import:portable.bytes,digest:portable.digest},{actor:'human',kind:'remix',undoOf:null},c.revision)
   }
   if(m.kind==='canvas-board-cancel'){ticket=null;return reply('Board review canceled.')}
   if(m.kind==='canvas-board-status'){const {c,state}=await checked();return status(c,state)}
@@ -121,7 +122,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
   }
   if(m.kind==='canvas-board-apply'){
    const p=ticket;ticket=null;const t=now();check(exact(m,['kind','reviewTicket','reviewDigest','licenseReviewed'])&&p&&m.licenseReviewed===true&&m.reviewTicket===p.id&&m.reviewDigest===p.digest&&Number.isSafeInteger(t)&&t>=p.issued&&t<=p.issued+120000,'fresh board review required');const {c}=await checked();check(c.raw===p.before&&c.revision===p.observedRevision,'board changed; review again');
-   if(p.extra.export){const portable=inspectPortableBoard(p.extra.export);check(portable.digest===p.extra.digest,'export changed');const exportPath=await exportPrivate(portable.bytes,portable.digest);return reply('Selected board saved locally. Nothing published.',{exportPath})}
+   if(p.extra.export){const portable=inspectPortableBoard(p.extra.export);check(portable.digest===p.extra.digest,'export changed');const exportPath=await exportPrivate(portable.bytes,portable.digest);return reply('Selected board saved locally. Nothing published.',{exportPath,canvasExport:canvasExportReceipt(portable,{exportPath,reviewDigest:p.digest,sourceRevision:p.observedRevision,previous:p.extra.previous??null})})}
    // Review consumes one exact candidate. Verify live active installed
    // versions again; a stale or disabled tool cannot silently enter Canvas.
    verifyAdded(p.extra.added);

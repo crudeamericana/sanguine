@@ -5,7 +5,7 @@ const read=n=>readFileSync(new URL('../../native/macos/'+n,import.meta.url),'utf
 const shell=read('launcher.swift'), community=read('social-local.swift'), agent=read('companion.swift');
 const between=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+a.length));
 test('ordinary Community account and feed use single outer workspace scroll and real authorization phases',()=>{
- assert.match(community,/home=stack\(\[feedList,communityContext,revealButton\],immersive:true\)/);
+ assert.match(community,/home=stack\(\[canvasPublishContext,feedList,communityContext,revealButton\],immersive:true\)/);
  assert.match(community,/account=stack\(\[accountTitle,accountGuide,vaultGate,identityGate,profileEditor,recoveryDisclosure,recoveryPanel\],immersive:true\)/);
  assert.match(community,/vaultGate\.isHidden=unlocked\s*identityGate\.isHidden = !unlocked\s*profileEditor\.isHidden = selectedActor==nil \|\| !unlocked/);
  assert.match(community,/unlocked && selectedActor != nil \? \.topTabsBezelBorder:\.noTabsNoBorder/);
@@ -18,7 +18,7 @@ test('selected post displays real bounded content and exclusively replaces feed;
  assert.match(selection,/communitySelectionBody\.stringValue=String\(\(item\["text"\] as\? String[^]*?\.prefix\(1024\)\)/);
  assert.match(community,/feedList\.isHidden\s*=\s*communitySelected != nil/);
  assert.match(community,/func clearCommunity\(\)\{[^]*?communitySelectionBody\.stringValue="";communitySelectionMeta\.stringValue=""/);
- assert.match(community,/func clearPrivateViews\(\)\{[^]*?selectedActor=nil;setTechnicalDetails\(false\)[^]*?clearCommunity\(\)/);
+ assert.match(community,/func clearPrivateViews\(preserveInitialExport:Bool=false\)\{\s*if !preserveInitialExport\{clearCanvasPublication\(\)\}[^]*?selectedActor=nil;setTechnicalDetails\(false\)[^]*?clearCommunity\(\)/);
  assert.match(community,/communityContextClose\.scrollToVisible\(communityContextClose\.bounds\);window\.makeFirstResponder\(communityContextClose\)/);
 });
 test('Agent setup, conversation and active control visibility are derived from existing session state, never connect',()=>{

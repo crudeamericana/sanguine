@@ -9,7 +9,7 @@ import {canonical} from './core.mjs';
 import {createProtocolEndpoint} from './protocol-endpoint.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {lstat,realpath,mkdir} from 'node:fs/promises';
-import {join,isAbsolute,dirname} from 'node:path';
+import {join,isAbsolute,dirname,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const LIMIT=512*1024;
 // Byte-bounded framing before UTF-8 decode. EOF without LF and oversized
@@ -59,7 +59,7 @@ export async function createNativeLocalService(root,sharedRoot=null){
  async function lock(){try{await host?.close?.()}finally{host=null;endpoint=null;try{await privateState?.close()}finally{privateState=null;await vault?.close();vault=null}}}
  async function unlock(passphrase,create){
   if(host)throw Error('Lock the current workspace first');
-  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=createReviewSessionHost({vault,host:await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot),creationStore:createCreationStore(creationRoot),exportRoot})});endpoint=createProtocolEndpoint({host,authorizedScopes:['community.read']});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
+  let key,pass;try{pass=secret(passphrase);vault=await openVault({root:vaultRoot,passphrase:pass,create});key=vault.stateKey();privateState=await openPrivateState({root:stateRoot,key});host=createReviewSessionHost({vault,host:await createLocalSocialHost({vault,privateState,appStore:new AppStore(appRoot),creationStore:createCreationStore(creationRoot),exportRoot,canvasExportRoot:sharedRoot!==null&&basename(root)==='local-social'?join(dirname(root),'phase3-tools'):null})});endpoint=createProtocolEndpoint({host,authorizedScopes:['community.read']});return ok('Local workspace unlocked. No external account or verified personhood.',{unlocked:true})}
   catch(e){await lock().catch(()=>{});throw Error('Unable to open local workspace. Check passphrase and private storage.')}
   finally{key?.fill(0);pass?.fill(0)}
  }

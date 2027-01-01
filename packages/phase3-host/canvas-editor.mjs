@@ -7,7 +7,7 @@ import {join,dirname,basename} from "node:path";
 import {randomBytes,createHash} from "node:crypto";
 import {canonical,inspectPackage,makePackage} from "../app-framework/protocol.mjs";
 import {createTemplatePackage} from "../app-framework/design.mjs";
-import {createPortableLayout,inspectPortableLayout,remixPortableLayout} from "../app-framework/portable-layout.mjs";
+import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExportReceipt} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
@@ -166,10 +166,10 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
     const opts={title:m.title,description:m.description,author:m.author,license:m.license,rightsConfirmed:true,layout:m.layout,widget};
     const out=candidate?.portable?remixPortableLayout(candidate.portable.bytes,opts):createPortableLayout(opts);
-    return review("export",{bytes:out.bytes.toString(),digest:out.digest},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
+    return review("export",{bytes:out.bytes.toString(),digest:out.digest,previous:candidate?.source?.startsWith("community:")?candidate.source.slice(10):null},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
    }
    case "canvas-export":{
-    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath})
+    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath,canvasExport:canvasExportReceipt(v,{exportPath,reviewDigest:m.reviewDigest,previous:d.previous})})
    }
    default:fail("unsupported canvas editor action");
   }

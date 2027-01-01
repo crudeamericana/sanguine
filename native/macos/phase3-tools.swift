@@ -290,7 +290,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -538,6 +538,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     var canLeaveHostedRoute:Bool{!closing && !busy && !reviewModalActive}
     var canReceiveHostedRemix:Bool{canLeaveHostedRoute && !boardDraftMode && canvasSource != "community"}
     var onSearchInvalidated:(()->Void)?
+    var onPublishExport:((CanvasExportReceipt)->Bool)?
     // Search is only the current mounted accepted Canvas presentation. A
     // complete successful host response supplies board titles, and the
     // paired publication-list response supplies enabled installed tool labels.
@@ -678,6 +679,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let exportReview=NSButton(title:"Review CC0 layout export…",target:nil,action:nil)
     let exportSave=NSButton(title:"Approve local export…",target:nil,action:nil)
     let exportReveal=NSButton(title:"Show saved file",target:nil,action:nil)
+    private let exportPublish=NSButton(title:"Review saved export in Community…",target:nil,action:nil)
+    private let exportReceiptLabel=NSTextField(wrappingLabelWithString:"")
+    private var canvasExportSelection:CanvasExportReceipt?
     var canvasReview:ToolReply?,canvasReviewKind="",canvasSource=""
     var reviewedLiteral:CanvasLiteralForm?,reviewedExport:CanvasExportForm?
     private var lastSavedLiteral:CanvasLiteralForm?
@@ -842,8 +846,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             heading("Import or remix"),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
             line([canvasRefresh,canvasCancel]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
             note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
+        exportPublish.target=self;exportPublish.action=#selector(offerCanvasExport);exportPublish.isHidden=true
+        exportReceiptLabel.isHidden=true;exportReceiptLabel.textColor=ParadiseTheme.secondary;exportReceiptLabel.setAccessibilityLabel("Reviewed Canvas export")
         let exportViews:[NSView]=[heading("Share a local layout file"),note("Save a CC0 layout file, optionally including a reviewed widget you own. Nothing is posted or opened automatically."),
-            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),line([boardExport,boardExportAll]),
+            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),line([boardExport,boardExportAll]),exportReceiptLabel,exportPublish,
             heading("Appearance"),note("Preview appearance, then save to refresh an open canvas."),line([appearances,themePreview,applyTheme,readTheme]),themeState]
         var editorViews:[NSView]
         if hosted{
@@ -1016,6 +1022,9 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         exportWidget.isEnabled = !busy && canvasCandidate;exportReview.isEnabled = !busy && canvasExportForm() != nil
         exportSave.isEnabled = !busy && canvasReviewKind=="export" && displayed(canvasReview) && reviewedExport == canvasExportForm()
         exportReveal.isEnabled = !busy && canvasExportPath != nil
+        let offered=hosted && canvasExportSelection != nil && onPublishExport != nil
+        exportPublish.isHidden = !offered;exportReceiptLabel.isHidden = !offered
+        exportPublish.isEnabled=offered && !busy && !closing && !reviewModalActive
         let editor:[NSControl]=[canvasID,canvasVersion,canvasTitle,canvasText,canvasLicense,exportTitle,exportDescription,exportAuthor,exportTheme,exportSwap,exportExpand]
         for control in editor{control.isEnabled = !busy}
         nativePreview.isEnabled = !busy;browser.isEnabled = !busy && !hasBrowser;read.isEnabled = !busy && hasBrowser;details.isEnabled=read.isEnabled;stop.isEnabled=read.isEnabled
@@ -1207,6 +1216,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         refresh()
     }
     @objc func canvasExportEdited(){
+        canvasExportSelection=nil;exportReceiptLabel.stringValue=""
         if canvasReviewKind=="export"{invalidateCanvasReview()}
         refresh()
     }
@@ -1528,7 +1538,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
                 if result.ok,q["kind"] as? String == "canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
                 self.displayBoard(result)
-                if let path=result.exportPath{self.canvasExportPath=path}
+                if result.ok,let path=result.exportPath{self.canvasExportPath=path;self.acceptCanvasExport(result,reviewDigest:digest)}
                 after(result.ok)
             }
         }
@@ -1540,6 +1550,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     private func exportBoard(_ ids:[String]){
         guard !ids.isEmpty,let form=canvasExportForm(),!form.description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,confirm("Export selected CC0 tools?","Only selected exact CC0 declarations are exported, no private workspace data or runtime state. Confirm you have the rights.") else{status.stringValue="Enter layout title, description and author below.";return}
+        canvasExportSelection=nil;exportReceiptLabel.stringValue=""
         reviewedBoardRequest(["kind":boardDraftMode ? "canvas-board-remix-export-review":"canvas-board-export-review","ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true])
     }
     @objc func exportBoardSelected(){shareWorkflow?.setExpanded(true);guard let id=boardItems.selectedItem?.representedObject as? String else{return};exportBoard([id])}
@@ -1670,7 +1681,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func reviewCanvasExport(){
         guard let form=canvasExportForm(),confirm("Review CC0 portable layout?","Confirm you own the selected content and have rights to grant CC0. Include the exact staged widget only if you explicitly selected it. Export creates a local file; nothing is published.") else{return}
-        invalidateCanvasReview();canvasExportPath=nil
+        invalidateCanvasReview();canvasExportPath=nil;canvasExportSelection=nil;exportReceiptLabel.stringValue=""
         let layout:[String:Any]=["theme":form.theme,"swapped":form.swapped,"expanded":form.expanded]
         let action:[String:Any]=["kind":"canvas-export-review","title":form.title,"description":form.description,"author":form.author,"license":form.license,"rightsConfirmed":true,"layout":layout,"includeCandidate":form.includeCandidate]
         request(action){r in
@@ -1685,9 +1696,27 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         request(["kind":"canvas-export","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
             self.output.string=v.text
             if v.ok,let path=v.exportPath,let base=canonicalPath(self.root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"){
-                self.canvasExportPath=path
+                self.canvasExportPath=path;self.acceptCanvasExport(v,reviewDigest:digest)
             }
         }
+    }
+    private func acceptCanvasExport(_ result:ToolReply,reviewDigest:String){
+        guard hosted,result.ok,let receipt=result.canvasExport,receipt.valid,
+              receipt.reviewDigest==reviewDigest,receipt.path==result.exportPath,
+              let base=canonicalPath(root.path),canonicalPath(receipt.path)==receipt.path,
+              URL(fileURLWithPath:receipt.path).deletingLastPathComponent().path==base else{return}
+        canvasExportSelection=receipt
+        exportReceiptLabel.stringValue="Saved exact CC0 export · "+receipt.title+" · "+String(receipt.digest.prefix(12))+" · Not published"
+        refresh();if onPublishExport != nil{
+            revealWorkflow(shareWorkflow);contentSurface.layoutSubtreeIfNeeded()
+            _=exportPublish.scrollToVisible(exportPublish.bounds);_=window.makeFirstResponder(exportPublish)
+        }
+    }
+    @objc private func offerCanvasExport(){
+        guard hosted,!busy,!closing,!reviewModalActive,let receipt=canvasExportSelection,receipt.valid,
+              receipt.path==canvasExportPath,let callback=onPublishExport else{return}
+        if callback(receipt){canvasExportSelection=nil;exportReceiptLabel.stringValue="";refresh()}
+        else{status.stringValue="Community could not open the export. It is still saved locally."}
     }
     @objc func revealCanvasExport(){
         guard let path=canvasExportPath,let base=canonicalPath(root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"),

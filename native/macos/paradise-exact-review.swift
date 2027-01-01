@@ -67,3 +67,25 @@ final class ParadiseExactReviewPane:NSScrollView {
             alert.buttons[0].keyEquivalent.isEmpty && cancel.keyEquivalent=="\r"
     }
 }
+
+
+// Immutable host receipt. Carries presentation data and exact byte identity,
+// never publication authority. Only the private local host may verify the file.
+struct CanvasExportReceipt:Decodable,Equatable {
+    let format:String,path:String,digest:String,title:String,description:String,reviewDigest:String
+    let size:Int,previous:String?,sourceRevision:String?
+    private static func hex(_ value:String)->Bool{
+        value.utf8.count==64 && value.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
+    var valid:Bool{
+        guard format=="paradise.canvas-export.v1",path.hasPrefix("/"),path.utf8.count<=4096,
+              Self.hex(digest),Self.hex(reviewDigest),(1...131072).contains(size),
+              !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=128,description.utf8.count<=512,
+              previous.map(Self.hex) ?? true,sourceRevision.map(Self.hex) ?? true else{return false}
+        let name=URL(fileURLWithPath:path).lastPathComponent
+        let family=sourceRevision==nil ? "layout":"board"
+        return name.range(of:"^"+family+"-"+digest+"-[a-f0-9]{12}\\.json$",options:.regularExpression) != nil
+    }
+    var wire:[String:Any]{["format":format,"path":path,"digest":digest,"size":size,"title":title,"description":description,
+        "previous":previous.map{$0 as Any} ?? NSNull(),"reviewDigest":reviewDigest,"sourceRevision":sourceRevision.map{$0 as Any} ?? NSNull()]}
+}

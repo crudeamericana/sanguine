@@ -999,6 +999,12 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
             }else{
                 let bridge=try ToolBridge(node:bin("node").path,script:resource("packages/phase3-host/native-bridge.mjs"),root:d.path,appStore:root.appendingPathComponent("app-store").path,workspace:root.appendingPathComponent("workspace").path)
                 panel=ToolPanel(bridge:bridge,root:d,route:selected,hostedIn:window)
+                #if PARADISE_HOSTED_COMMUNITY
+                panel.onPublishExport={[weak self,weak panel] receipt in
+                    guard let self=self,let panel=panel else{return false}
+                    return self.openHostedCanvasPublication(receipt,source:panel)
+                }
+#endif
                 panel.onHostedTabChanged={[weak self,weak panel] in
                     guard let self=self,!self.settingsOpen,self.area == .workspace,self.inlinePanel===panel else{return}
                     self.scrollRouteToTop()
@@ -1084,6 +1090,17 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
         inlineCommunity?.setHostedVisible(false)
         pages[.community]=home;_ = showArea(.community);scrollRouteToTop();_=window.makeFirstResponder(socialLocal)
     }
+#if PARADISE_INLINE_CANVAS
+    private func openHostedCanvasPublication(_ receipt:CanvasExportReceipt,source:ToolPanel)->Bool{
+        guard !shuttingDown,!settingsOpen,area == .workspace,inlinePanel===source,
+              source.bridge.child.isRunning,source.canLeaveHostedRoute,receipt.valid,
+              inlineCommunity?.canLeaveHostedRoute != false else{return false}
+        openSocial("feed")
+        guard area == .community,!settingsOpen,let panel=inlineCommunity,
+              panel.bridge.isRunning,communitySurface===pages[.community] else{return false}
+        return panel.offerCanvasExport(receipt)
+    }
+#endif
     private func openHostedRemix(_ generation:UUID)->Bool{
         guard !shuttingDown,!settingsOpen,communityGeneration==generation,area == .community,
               inlineCommunity?.bridge.isRunning==true,inlineCommunity?.canLeaveHostedRoute != false else{return false}
