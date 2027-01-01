@@ -42,7 +42,7 @@ test('offline preview is embedded in the hosted route, keeps standalone fallback
  assert.match(canvas,/let preview=LocalWebPreview\(hosted:hosted\);webPreview=preview/);
  assert.match(canvas,/inlineWebPreviewSlot\.addArrangedSubview\(preview\.contentSurface\)/);
  assert.match(canvas,/if visibleTab==WorkspaceRoute\.browser\.index\{webPreview\?\.stop\(\)\}/);
- assert.match(canvas,/if visible\{refreshHostedSearchSnapshot\(\)\}else\{pendingHostedRemixGeneration=nil;webPreview\?\.stop\(\)\}/);
+ assert.match(canvas,/if visible\{refreshHostedSearchSnapshot\(\)\}else\{pendingHostedRemixGeneration=nil;webPreview\?\.stop\(\);clearLibraryPresentation\(\)\}/);
  assert.match(canvas,/guard let preview=webPreview,preview\.window==nil,preview\.contentSurface\.window===window/);
  assert.match(shell,/l\.openBrowser\(\);guard l\.hostedOfflinePreviewSelfTest\(\),l\.window\.contentView===shell,l\.children\["workspace tools"\]==nil/);
 });

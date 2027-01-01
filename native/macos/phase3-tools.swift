@@ -10,6 +10,7 @@ private func canonicalPath(_ path:String)->String? {
 }
 
 struct InstalledTool:Decodable {let id:String;let version:String}
+struct LibraryTool:Decodable,Equatable {let id:String;let title:String;let version:String;let license:String;let digest:String;let previewable:Bool}
 struct StarterSection:Decodable {let key:String;let label:String;let example:String}
 struct StarterTemplate:Decodable {let id:String;let title:String;let description:String;let sections:[StarterSection]}
 struct StarterForm:Equatable {let templateId:String;let id:String;let version:String;let title:String;let license:String;let values:[String:String]}
@@ -290,7 +291,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -486,6 +487,19 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var createWorkflow:CanvasWorkflowSection?
     private var arrangeWorkflow:CanvasWorkflowSection?
     private var shareWorkflow:CanvasWorkflowSection?
+    private let firstUse=NSStackView()
+    private let firstNew=NSButton(title:"Create a tool",target:nil,action:nil)
+    private let firstStarter=NSButton(title:"Choose a starter",target:nil,action:nil)
+    private let firstLibrary=NSButton(title:"Installed tools",target:nil,action:nil)
+    private var boardHasLegacy=false
+    private let libraryRows=NSStackView()
+    private let libraryStatus=NSTextField(wrappingLabelWithString:"Refresh to see your local tools.")
+    private let libraryRefresh=NSButton(title:"Refresh installed tools",target:nil,action:nil)
+    private let libraryCreate=NSButton(title:"Create a tool",target:nil,action:nil)
+    private var libraryItems:[LibraryTool]=[]
+    private var libraryLoaded=false
+    private var libraryButtons:[NSButton]=[]
+    private var libraryPreviews:[Int:NSTextField]=[:]
     private let boardSummary=NSTextField(labelWithString:"Private Canvas")
     private let newLiteral=NSButton(title:"New tool",target:nil,action:nil)
     private let openArrangeWorkflow=NSButton(title:"Arrange",target:nil,action:nil)
@@ -558,7 +572,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard hosted,searchVisible != visible else{return}
         searchVisible=visible
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
-        if visible{refreshHostedSearchSnapshot()}else{pendingHostedRemixGeneration=nil;webPreview?.stop()}
+        if visible{refreshHostedSearchSnapshot()}else{pendingHostedRemixGeneration=nil;webPreview?.stop();clearLibraryPresentation()}
     }
     // An explicit open/return can re-read the exact two fixed local status
     // operations. Reserve the same busy boundary for both reads; no review,
@@ -809,7 +823,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
             content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
             if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
-            for view in views where view is CanvasWorkflowSection || view===inlineWebPreviewSlot{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+            for view in views where view is CanvasWorkflowSection || view===inlineWebPreviewSlot || view===libraryRows || view===firstUse{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
             if scrollable && !hosted{
                 let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc
             }else{item.view=content}
@@ -823,9 +837,18 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let label=NSTextField(wrappingLabelWithString:title);label.textColor=ParadiseTheme.secondary;label.font=NSFont.systemFont(ofSize:ParadiseTheme.bodySize)
             label.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true;return label
         }
-        tab("Discover",[heading("Discover tools"),note("Browse a saved Blood Watch catalog. Review each signed tool before installing."),
+        libraryRows.orientation = .vertical;libraryRows.alignment = .leading;libraryRows.spacing=ParadiseTheme.spaceSM
+        libraryStatus.textColor=ParadiseTheme.secondary;libraryStatus.setAccessibilityLabel("Offline library status")
+        libraryRefresh.target=self;libraryRefresh.action=#selector(readLibrary)
+        libraryCreate.target=self;libraryCreate.action=#selector(createFromLibrary)
+        let catalogViews:[NSView]=[note("Browse a saved Blood Watch catalog. Review each signed tool before installing."),
             line([catalog,search,find]),line([inspect,install,rollback]),line([listInstalled,installed]),line([project,restoreSample]),
-            line([forkID,forkTitle,fork]),line([remixIndex,remixText,reviewRemix,saveRemix])])
+            line([forkID,forkTitle,fork]),line([remixIndex,remixText,reviewRemix,saveRemix])]
+        if hosted{
+            let advanced=CanvasWorkflowSection("Catalog and advanced tools",views:catalogViews)
+            advanced.onChange={[weak self] in self?.refreshHostedTabHeight();self?.window.recalculateKeyViewLoop()}
+            tab("Library",[heading("Installed tools"),note("Your approved local declarations are available offline. Preview first, then choose where to place them. This does not publish or keep a peer copy."),libraryStatus,line([libraryRefresh,libraryCreate]),libraryRows,advanced])
+        }else{tab("Discover",[heading("Discover tools")]+catalogViews)}
         tab("Media",[heading("Local videos"),note("Watch videos you have permission to use. Nothing plays, uploads or seeds automatically."),
             line([media,reopen,remove]),player,heading("Private local copy"),line([prepareCopy,acceptCopy,stopCopy,removeCopy])])
         inlineWebPreviewSlot.orientation = .vertical;inlineWebPreviewSlot.alignment = .leading;inlineWebPreviewSlot.isHidden=true
@@ -862,7 +885,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let arrange=CanvasWorkflowSection("Arrange & history",views:arrangeViews),create=CanvasWorkflowSection("Create & review",views:createViews),share=CanvasWorkflowSection("Share & appearance",views:exportViews)
             arrangeWorkflow=arrange;createWorkflow=create;shareWorkflow=share
             for section in [arrange,create,share]{section.onChange={[weak self] in self?.refreshHostedTabHeight();self?.window.recalculateKeyViewLoop()}}
-            editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+            firstUse.orientation = .vertical;firstUse.alignment = .leading;firstUse.spacing=ParadiseTheme.spaceSM
+            firstUse.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceMD,left:0,bottom:ParadiseTheme.spaceMD,right:0)
+            firstNew.target=self;firstNew.action=#selector(focusLiteral);ParadiseTheme.styleButton(firstNew,emphasized:true)
+            firstStarter.target=self;firstStarter.action=#selector(focusStarter)
+            firstLibrary.target=self;firstLibrary.action=#selector(showLocalLibrary)
+            for view in [heading("Make this Canvas yours"),note("Start with your own text, an editable starter, or a tool you already saved. Everything stays private until you separately share it."),line([firstNew,firstStarter,firstLibrary])]{firstUse.addArrangedSubview(view)}
+            firstUse.isHidden=true
+            editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),firstUse,line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
                 note("Drag to arrange. Brackets choose a tool, arrows move it, Shift-arrows resize. Every edit is reviewed."),
                 line([promoteBoardDraft,cancelBoardDraft]),arrange,create,share]
         }else{
@@ -919,24 +949,25 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard next>=0,next != visibleTab else{return}
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
         if visibleTab==WorkspaceRoute.browser.index{webPreview?.stop()}
+        if hosted,visibleTab==WorkspaceRoute.catalog.index{clearLibraryPresentation()}
         tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
         visibleTab=next;updateRouteTitle()
         output.string=tabOutput[next] ?? ""
         status.stringValue=tabStatus[next] ?? "Ready · no automatic downloads or public sharing"
         refresh()
         onHostedTabChanged?()
-        if hosted,next==WorkspaceRoute.canvas.index || next==WorkspaceRoute.media.index {
+        if hosted,next==WorkspaceRoute.canvas.index || next==WorkspaceRoute.media.index || next==WorkspaceRoute.catalog.index {
             // A parent route request might already be initializing this tab.
             // Coalesce via the busy/ready guards when the UI turn completes.
             DispatchQueue.main.async{[weak self] in
                 guard let self=self,self.visibleTab==next,!self.busy,!self.closing else{return}
-                self.startRoute(next==WorkspaceRoute.canvas.index ? .canvas:.media)
+                self.startRoute(next==WorkspaceRoute.canvas.index ? .canvas:(next==WorkspaceRoute.media.index ? .media:.catalog))
                 if next==WorkspaceRoute.canvas.index,!self.busy{self.refreshHostedSearchSnapshot()}
             }
         }
     }
     private func updateRouteTitle(){
-        let titles=["Discover","Media","Browser","Canvas","Rooms"]
+        let titles=[hosted ? "Library":"Discover","Media","Browser","Canvas","Rooms"]
         titleLabel.stringValue=titles.indices.contains(visibleTab) ? titles[visibleTab]:"Tools"
         if !hosted{window.title="Paradise · "+titleLabel.stringValue}
     }
@@ -966,7 +997,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 }
                 self.loadCanvasStatus(after:{self.loadTemplates(after:{ready in self.templatesInitialized=ready && t.ok;if self.canvasReview==nil && !self.hasBoardSnapshot{self.readBoard()}})})
             }
-        case .catalog,.browser,.remix:break
+        case .catalog:if hosted && !libraryLoaded{readLibrary()}
+        case .browser,.remix:break
         }
     }
     func displayed(_ review:ToolReply?)->Bool{
@@ -983,6 +1015,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         for button in [zoomOut,zoomIn,fitCanvas,snapBoard]{button.isEnabled=spatialBoard.enabled}
         for button in [openArrangeWorkflow,openShareWorkflow]{button.isEnabled = !busy && !closing}
         for button in [boardLegacy,boardImport,boardRefresh,sharedDraft,addCreate,newLiteral]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        firstUse.isHidden = !(hosted && visibleTab==WorkspaceRoute.canvas.index && searchBoardReady && boardRevision != nil && visibleBoard.isEmpty && !boardHasLegacy && !boardDraftMode && !canvasCandidate && canvasReview==nil && !busy)
+        for button in [firstNew,firstStarter,firstLibrary]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        libraryRefresh.isEnabled=libraryCanRead
+        libraryCreate.isEnabled=libraryCanRead
+        for button in libraryButtons{button.isEnabled=libraryCanRead && libraryLoaded}
         boardSummary.stringValue=boardRevision==nil ? "Private · preparing workspace" : (boardDraftMode ? "Private shared draft":"Private · \(visibleBoard.count) "+(visibleBoard.count==1 ? "tool":"tools"))
         for button in [popBoard,boardResize,boardRemove]{button.isEnabled=canEditBoard && hasSelection}
         boardUp.isEnabled=canEditBoard && hasSelection && boardItems.indexOfSelectedItem>0
@@ -1033,6 +1070,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
         guard !busy && !closing && !reviewModalActive else{return};invalidateCanvasSearch();busy=true;last=nil;status.stringValue="Working locally…";refresh()
         let kind=m["kind"] as? String ?? ""
+        if hosted,visibleTab==WorkspaceRoute.catalog.index,kind != "publication-library",kind != "publication-library-preview"{clearLibraryPresentation()}
         // Only the complete paired list/status sequence may repopulate installed
         // tool results. Hide it conservatively after other bridge operations.
         if kind != "canvas-board-status"{searchToolsReady=false}
@@ -1043,7 +1081,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             if !self.closing{
                 self.status.stringValue=r?.ok == true ? "Local action completed" : (r == nil ? "Local workspace unavailable. Close and reopen this panel." : "Action not completed. See Action details.")
                 if let r=r,!r.ok{self.output.string=r.text}
-                if let r=r{done(r)}else{self.searchBoardReady=false;self.searchToolsReady=false;for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.boardPrevious=false;self.boardIsActive=false;self.boardHistory.removeAll();self.historyItems.removeAllItems();self.spatialBoard.update([],revision:nil)};self.refresh()
+                if let r=r{done(r)}else{self.searchBoardReady=false;self.searchToolsReady=false;self.clearLibraryPresentation();self.libraryStatus.stringValue="Local tools unavailable. Reopen Paradise.";for value in self.detachedBoard.values{value.0.close()};self.detachedBoard.removeAll();self.visibleBoard.removeAll();self.boardRevision=nil;self.boardPrevious=false;self.boardIsActive=false;self.boardHistory.removeAll();self.historyItems.removeAllItems();self.spatialBoard.update([],revision:nil)};self.refresh()
             }
         }
     }
@@ -1072,6 +1110,69 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard displayed(remixReview),let r=remixReview,let ticket=r.reviewTicket,let digest=r.reviewDigest,
               confirm("Save this exact unsigned remix?","Review the new literal content, inherited license and attribution. No code runs and nothing is published.") else{return}
         remixReview=nil;request(["kind":"publication-remix-save","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in self.output.string=v.text}
+    }
+    private var libraryCanRead:Bool{hosted && searchVisible && !busy && !closing && !reviewModalActive && !boardDraftMode && !canvasCandidate && canvasReview==nil && templateReview==nil && canvasSource.isEmpty && visibleTab==WorkspaceRoute.catalog.index}
+    private func clearLibraryPresentation(){
+        libraryLoaded=false;libraryItems=[];libraryButtons=[];libraryPreviews=[:]
+        if hosted{tabOutput[WorkspaceRoute.catalog.index]="";if visibleTab==WorkspaceRoute.catalog.index{output.string=""}}
+        for view in libraryRows.arrangedSubviews{libraryRows.removeArrangedSubview(view);view.removeFromSuperview()}
+        libraryStatus.stringValue="Refresh to see your local tools."
+    }
+    @objc private func showLocalLibrary(){guard selectRoute(.catalog) else{return};startRoute(.catalog)}
+    @objc private func createFromLibrary(){guard libraryCanRead,selectRoute(.canvas) else{return};focusLiteral()}
+    @objc private func readLibrary(){
+        guard libraryCanRead else{libraryStatus.stringValue="Finish your private Canvas review, then refresh installed tools.";return}
+        clearLibraryPresentation();libraryStatus.stringValue="Reading verified local tools…"
+        request(["kind":"publication-library"]){r in
+            guard self.visibleTab==WorkspaceRoute.catalog.index,self.searchVisible,!self.closing else{return}
+            guard r.ok,let items=r.library,items.count<=16,Set(items.map{$0.id}).count==items.count else{self.libraryStatus.stringValue="Local tools unavailable. Try Refresh; no tools were changed.";return}
+            self.libraryItems=items.sorted{($0.title.lowercased(),$0.id)<($1.title.lowercased(),$1.id)}
+            self.libraryLoaded=true
+            self.libraryStatus.stringValue=items.isEmpty ? "No installed tools yet. Create a private tool or review an owned package to get started." : "\(items.count) installed "+(items.count==1 ? "tool":"tools")+" · verified on this device"
+            for (index,item) in self.libraryItems.enumerated(){
+                let title=NSTextField(wrappingLabelWithString:item.title);title.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);title.textColor=ParadiseTheme.text
+                let meta=NSTextField(wrappingLabelWithString:item.id+" · v"+item.version+" · "+item.license);meta.textColor=ParadiseTheme.secondary
+                var views:[NSView]=[title,meta]
+                if item.previewable{
+                    let preview=NSButton(title:"Preview",target:self,action:#selector(self.previewLibraryTool(_:)));preview.tag=index;preview.setAccessibilityLabel("Preview "+item.title);self.libraryButtons.append(preview)
+                    let place=NSButton(title:"Find in Arrange",target:self,action:#selector(self.arrangeLibraryTool(_:)));place.tag=index;place.setAccessibilityLabel("Find "+item.title+" in Arrange");self.libraryButtons.append(place)
+                    let row=NSStackView(views:[preview,place]);row.orientation = .horizontal;row.spacing=ParadiseTheme.spaceSM;views.append(row)
+                    let literal=NSTextField(wrappingLabelWithString:"");literal.font = .systemFont(ofSize:ParadiseTheme.bodySize);literal.textColor=ParadiseTheme.text;literal.isSelectable=true;literal.isHidden=true;literal.setAccessibilityLabel("Exact local preview of "+item.title);self.libraryPreviews[index]=literal;views.append(literal)
+                }else{views.append(NSTextField(wrappingLabelWithString:"No literal preview or placement available."))}
+                let card=NSStackView(views:views);card.orientation = .vertical;card.alignment = .leading;card.spacing=ParadiseTheme.spaceXS;card.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceSM,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceSM,right:ParadiseTheme.spaceMD)
+                self.libraryRows.addArrangedSubview(card);card.widthAnchor.constraint(equalTo:self.libraryRows.widthAnchor).isActive=true
+                for field in [title,meta]+(self.libraryPreviews[index].map{[$0]} ?? []){field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
+                let divider=NSBox();divider.boxType = .separator;self.libraryRows.addArrangedSubview(divider);divider.widthAnchor.constraint(equalTo:self.libraryRows.widthAnchor).isActive=true
+            }
+        }
+    }
+    private func exactLibraryTool(_ sender:NSButton,after:@escaping(LibraryTool,ToolReply)->Void){
+        guard libraryCanRead,libraryLoaded,libraryItems.indices.contains(sender.tag) else{return}
+        let item=libraryItems[sender.tag];guard item.previewable else{return}
+        request(["kind":"publication-library-preview","id":item.id,"expectedDigest":item.digest]){r in
+            guard self.visibleTab==WorkspaceRoute.catalog.index,self.searchVisible,!self.closing else{return}
+            guard r.ok,r.selectedDigest==item.digest else{self.clearLibraryPresentation();self.libraryStatus.stringValue="Installed tool changed or preview unavailable. Refresh the library.";return}
+            after(item,r)
+        }
+    }
+    @objc private func previewLibraryTool(_ sender:NSButton){
+        let index=sender.tag
+        exactLibraryTool(sender){_,r in
+            for (i,label) in self.libraryPreviews{label.stringValue=i==index ? r.text:"";label.isHidden=i != index}
+            self.output.string="Verified local preview · "+(r.selectedDigest ?? "");self.status.stringValue="Exact local preview; nothing placed, published or executed."
+            self.refreshHostedTabHeight();self.window.contentView?.layoutSubtreeIfNeeded()
+            if let label=self.libraryPreviews[index]{_=label.scrollToVisible(label.bounds)}
+        }
+    }
+    @objc private func arrangeLibraryTool(_ sender:NSButton){
+        exactLibraryTool(sender){item,_ in
+            guard self.selectRoute(.canvas) else{return}
+            self.loadBoard(preferredAppID:item.id){ready in
+                guard ready,self.boardApps.selectedItem?.representedObject as? String==item.id,self.boardApps.selectedItem?.title==item.id+" · "+item.version else{self.status.stringValue="Installed tool changed. Refresh before selecting it.";return}
+                self.revealWorkflow(self.arrangeWorkflow);_=self.boardApps.scrollToVisible(self.boardApps.bounds);_=self.window.makeFirstResponder(self.boardApps)
+                self.status.stringValue="Selected installed tool. Add tool requires a separate exact review."
+            }
+        }
     }
     @objc func refreshInstalled(){request(["kind":"publication-list"]){r in self.installed.removeAllItems();if r.ok{for item in r.items ?? []{self.installed.addItem(withTitle:item.id+" · "+item.version);self.installed.itemArray.last?.representedObject=item.id}};self.output.string=r.text}}
     @objc func projectWidget(){guard let id=(installed.selectedItem?.representedObject as? String) ?? installedId else{return};request(["kind":"publication-project","id":id]){r in self.output.string=r.text}}
@@ -1369,7 +1470,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if let draft=r.boardDraft{boardDraftMode=draft}
         let selected=boardItems.selectedItem?.representedObject as? String
         let previousEntry=r.boardRevision==boardRevision ? (historyItems.selectedItem?.representedObject as? String):nil
-        boardPrevious=r.boardPrevious ?? false;boardIsActive=r.boardActive==true
+        boardPrevious=r.boardPrevious ?? false;boardIsActive=r.boardActive==true;boardHasLegacy=r.boardLegacyHeld==true || (r.boardActive != true && r.boardLegacyText != nil)
         boardHistory=boardDraftMode ? [] : (r.boardHistory ?? [])
         historyItems.removeAllItems()
         for item in boardHistory where item.undone != true{
@@ -1435,7 +1536,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func focusStarter(){
         expandCreateWorkflow()
-        if templates.numberOfItems==0{refreshTemplates()};window.makeFirstResponder(templates);templates.scrollToVisible(templates.bounds)
+        let focus={ [weak self] in guard let self=self,self.visibleTab==WorkspaceRoute.canvas.index,!self.closing else{return};self.refreshHostedTabHeight();self.window.contentView?.layoutSubtreeIfNeeded();_=self.templates.scrollToVisible(self.templates.bounds);_=self.window.makeFirstResponder(self.templates)}
+        if templates.numberOfItems==0{loadTemplates(after:{ready in if ready{focus()}})}else{focus()}
     }
     @objc func reviewBoardProposal(){
         guard !busy,!closing,!boardDraftMode,boardRevision != nil else{return}

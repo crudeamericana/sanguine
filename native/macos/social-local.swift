@@ -1275,7 +1275,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
         communitySelectionBody.stringValue="";communitySelectionMeta.stringValue=""
         if communityCards.isEmpty{
-            communityRows.addArrangedSubview(label("Nothing here yet. Write your first post or publish something you've made."))
+            let message=communityQuery.isEmpty && communityMode=="all" && communityPageCursor==nil ? "Nothing in your local feed yet. Write a post or publish a reviewed creation." : "No posts on this page match the current filter or search. Try All or clear your search."
+            communityRows.addArrangedSubview(label(message))
         }
         for (index,item) in communityCards.enumerated(){
             let card=createCard(item,index:index)

@@ -128,5 +128,5 @@ test('route startup is guarded and sequential; no staged draft invalidation on r
  assert.match(routes,/guard !mediaInitialized/);
  assert.match(routes,/media-status[^]*media-copy-status/);
  assert.match(routes,/theme-status[^]*loadCanvasStatus\(after:[^]*loadTemplates\(after:/);
- assert.match(routes,/case \.catalog,\.browser,\.remix:break/);
+ assert.match(routes,/case \.catalog:if hosted && !libraryLoaded\{readLibrary\(\)\}\s*case \.browser,\.remix:break/);
 });

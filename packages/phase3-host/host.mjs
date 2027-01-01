@@ -65,6 +65,14 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
   try{await verifyWorkspace();
    if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
+   // Library browsing is read-only and must not cancel a separately staged Canvas review.
+   if(m.kind==="publication-library"){
+    if(Object.keys(m).length!==2)throw Error("invalid library request");const library=store.library();return {...result("Verified offline installed tools",library.length),library}
+   }
+   if(m.kind==="publication-library-preview"){
+    if(Object.keys(m).length!==4||typeof m.id!=="string"||typeof m.expectedDigest!=="string"||!/^[a-f0-9]{64}$/.test(m.expectedDigest))throw Error("exact library selection required");
+    const selected=store.projection(m.id);if(selected.digest!==m.expectedDigest)throw Error("installed version changed; refresh library");return {...result(selected.text),selectedId:selected.id,selectedVersion:selected.version,selectedDigest:selected.digest}
+   }
    canvas.cancel();
    switch(m.kind){
     case "theme-status":{const theme=resolveTheme({appearance:await themeAppearance(),accent:"#8C1D2C"});return {...result("Current appearance: "+theme.appearance+" · Sanguine "+theme.colors.accent),appearance:theme.appearance}}

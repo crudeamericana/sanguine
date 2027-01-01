@@ -99,6 +99,9 @@ export class AppStore {
   }));
  }
  list(){return this.#read().apps.map(a=>({id:a.id,enabled:a.enabled,version:this.#verified(a.versions[a.active]).manifest.version,versions:a.versions.length}));}
+ // Only verified enabled metadata, never widget bodies, source, grants or paths.
+ library(){return this.#read().apps.filter(a=>a.enabled).map(a=>{const p=this.#verified(a.versions[a.active]);return {id:a.id,title:p.manifest.title,version:p.manifest.version,license:p.manifest.license,digest:p.digest,previewable:p.resources.length===0&&p.widget.blocks.every(b=>b.type==='text')&&Buffer.byteLength(p.manifest.title+'\n'+p.widget.blocks.map(b=>b.text).join('\n'))<=1024};});}
+
  disable(id){appId(id);this.#update(s=>{const a=s.apps.find(x=>x.id===id);check(a,'unknown app');a.enabled=false;});}
  rollback(id,version,approval){
   appId(id);return this.#update((s,packages)=>{
