@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {inflateSync} from 'node:zlib';
 import path from 'node:path';
 import {canonical} from '../app-framework/protocol.mjs';
+import {unsignedBoardTransfer,BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_BOARD_FORMAT,MAX_BOARD_PROOF} from './board-transfer.mjs';
 import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 const H=/^[a-f0-9]{64}$/, MAX=4*1024*1024, TOTAL=64*1024*1024, COUNT=128;
@@ -15,13 +16,14 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 const validDim=n=>Number.isSafeInteger(n)&&n>=1&&n<=4096;
 const fields=['format','kind','title','description','filename','version','size','digest','license','previous','preview'];
 export function validateCreationDescriptor(d){
- shape(d,fields);check(d.format==='paradise.creation.v1'&&['layout','file','image','video','audio'].includes(d.kind)&&d.license==='CC0-1.0');
+ shape(d,fields);check(d.format==='paradise.creation.v1'&&['layout','file','image','video','audio','board'].includes(d.kind)&&d.license==='CC0-1.0');
  literal(d.title,128);literal(d.description,1024);check(typeof d.version==='string'&&/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(d.version));
  check(typeof d.filename==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(d.filename)&&!d.filename.includes('..'),'unsafe filename');
  check(Number.isSafeInteger(d.size)&&d.size>0&&d.size<=MAX&&typeof d.digest==='string'&&H.test(d.digest));
  check(d.previous===null||typeof d.previous==='string'&&H.test(d.previous));
  const p=d.preview;
- if(d.kind==='layout'&&p?.kind==='board-layout'){shape(p,['kind','widgetCount']);check(Number.isSafeInteger(p.widgetCount)&&p.widgetCount>=1&&p.widgetCount<=4&&d.filename.endsWith('.json'))}
+ if(d.kind==='board'){shape(p,['kind','widgetCount','proofCount','arrangementDigest','sourceDigest']);check(p.kind==='verified-board'&&Number.isSafeInteger(p.widgetCount)&&p.widgetCount>=1&&p.widgetCount<=4&&Number.isSafeInteger(p.proofCount)&&p.proofCount>=1&&p.proofCount<=16&&H.test(p.arrangementDigest)&&(p.sourceDigest===null||H.test(p.sourceDigest))&&d.previous===null&&d.size<=MAX_BOARD_PROOF&&d.filename.endsWith('.json'),'verified board descriptor required')}
+ else if(d.kind==='layout'&&p?.kind==='board-layout'){shape(p,['kind','widgetCount']);check(Number.isSafeInteger(p.widgetCount)&&p.widgetCount>=1&&p.widgetCount<=4&&d.filename.endsWith('.json'))}
  else if(d.kind==='layout'){shape(p,['kind','theme','swapped','expanded','widgetTitle']);check(p.kind==='layout'&&['light','dark'].includes(p.theme)&&typeof p.swapped==='boolean'&&typeof p.expanded==='boolean'&&d.filename.endsWith('.json'));if(p.widgetTitle!==null)literal(p.widgetTitle,128)}
  else if(d.kind==='image'){shape(p,['kind','width','height']);check(p.kind==='image-held'&&validDim(p.width)&&validDim(p.height)&&p.width*p.height<=8_000_000&&d.filename.endsWith('.png'))}
  else if(d.kind==='video'){shape(p,['kind','container']);check(p.kind==='video-held'&&['mp4','webm'].includes(p.container)&&d.filename.endsWith('.'+p.container))}
@@ -64,11 +66,12 @@ function video(b,filename){
 export function inspectCreation({bytes,kind,filename,title,description,license,rightsConfirmed,version='1.0.0',previous=null}){
  check(rightsConfirmed===true&&license==='CC0-1.0','explicit CC0 rights claim required');const b=bytesOf(bytes);
  let preview;
- if(kind==='layout'){let r;try{r=inspectPortableLayout(b).recipe}catch{const board=inspectPortableBoard(b).recipe;check(board.license===license&&board.rightsConfirmed===true,'board rights mismatch');preview={kind:'board-layout',widgetCount:board.widgets.length}}if(r){check(r.license===license&&r.rightsConfirmed===true,'layout rights mismatch');preview={kind:'layout',...r.layout,widgetTitle:r.widget?inspectWidgetTitle(r.widget.manifest):null}}}
+ if(kind==='board'){const v=unsignedBoardTransfer(b);check(previous===null&&title===v.board.recipe.title&&description===v.board.recipe.description,'exact reviewed board title and description required');preview={kind:'verified-board',widgetCount:v.placements.length,proofCount:v.proofCount,arrangementDigest:v.board.digest,sourceDigest:v.source?.digest??null}}
+ else if(kind==='layout'){let r;try{r=inspectPortableLayout(b).recipe}catch{const board=inspectPortableBoard(b).recipe;check(board.license===license&&board.rightsConfirmed===true,'board rights mismatch');preview={kind:'board-layout',widgetCount:board.widgets.length}}if(r){check(r.license===license&&r.rightsConfirmed===true,'layout rights mismatch');preview={kind:'layout',...r.layout,widgetTitle:r.widget?inspectWidgetTitle(r.widget.manifest):null}}}
  else if(kind==='image')preview=png(b);
  else if(kind==='video')preview=video(b,filename);
  else if(kind==='audio')preview=wav(b);
- else if(kind==='file')preview={kind:'download-only'};
+ else if(kind==='file'){let format;try{format=JSON.parse(b)?.format}catch{};check(![BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_BOARD_FORMAT].includes(format),'verified board requires typed publication; no generic file downgrade');preview={kind:'download-only'}}
  else throw Error('unsupported creation kind');
  return validateCreationDescriptor({format:'paradise.creation.v1',kind,title,description,filename,version,size:b.length,digest:digest(b),license,previous,preview});
 }

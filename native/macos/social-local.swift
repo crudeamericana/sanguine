@@ -1168,7 +1168,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             if r["unlocked"] as? Bool==false{self.show(r);return}
             if self.hosted {
                 let command=q["command"] as? String ?? ""
-                if r["ok"] as? Bool != true || !["feed","creation-library","creation-local-state","creation-local-export","status","unlock","lock","select","prepare","cancel","living-profile","recognition","community-profile-media"].contains(command){self.setTechnicalDetails(true)}
+                if r["ok"] as? Bool != true || !["feed","creation-library","creation-local-state","creation-local-export","status","unlock","lock","select","prepare","cancel","living-profile","recognition","community-profile-media","board-publication-selection"].contains(command){self.setTechnicalDetails(true)}
             }
             if let then=then{then(r)}else{self.show(r)};self.refreshButtons()
         }
@@ -1180,7 +1180,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard r["ok"] as? Bool == true,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
             guard let data=r["data"],JSONSerialization.isValidJSONObject(data),
                 let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),
-                bytes.count<=12000,let preview=String(data:bytes,encoding:.utf8) else{
+                bytes.count<=((action["kind"] as? String=="board" || command=="creation-capsule-export") ? 28000:12000),let preview=String(data:bytes,encoding:.utf8) else{
                 self.call(["command":"cancel"]){_ in self.status.stringValue="Exact review unavailable or too large. Nothing approved."};return
             }
             let dataMap=data as? [String:Any]
@@ -1188,9 +1188,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             let title=descriptor?["title"] as? String ?? "Creation"
             let ancestry=dataMap?["verifiedAncestry"] as? [String:Any]
             let count=ancestry?["ancestorCount"] as? Int ?? dataMap?["ancestorCount"] as? Int ?? 0
+            let signedBoard=descriptor?["kind"] as? String=="board"
             let admission=command=="creation-admit",publication=command=="creation-publish"
             let heading=admission ? "Review signed parent" : publication ? "Review creation publication" : "Review local action"
-            let summary:String? = admission ? "“"+title+"” · CC0 · "+String(count+1)+" signed creation proof(s). A signed key does not prove personhood. Admit only for the selected local key. No feed item, identity import or publication." : publication ? "“"+title+"” · CC0 · "+String(count)+" verified ancestor(s). This signs a post in your local feed only, not a network upload." : nil
+            let summary:String? = admission ? "“"+title+"” · CC0 · "+String(count+1)+" signed creation proof(s). A signed key does not prove personhood. Admit only for the selected local key. No feed item, identity import or publication." : publication ? (signedBoard ? "“"+title+"” · CC0 · Your selected key signs the arrangement only. Original tool creators retain their signed attribution. Local feed only." : "“"+title+"” · CC0 · "+String(count)+" verified ancestor(s). This signs a post in your local feed only, not a network upload.") : nil
             guard self.confirm(heading,preview+"\nExact review digest: "+digest,summary:summary,approveTitle:admission ? "Admit exact parent" : publication ? "Publish locally" : "Approve") else{self.call(["command":"cancel"]);return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
                 self.show(result)
@@ -1287,6 +1288,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityCapsuleReveal.isHidden = !hosted || communityCapsulePath==nil || communityCapsuleID != communityCreation?["id"] as? String
         communityCapsuleReveal.isEnabled=hasCreation && !communityCapsuleReveal.isHidden
         communityCapsuleGuide.isHidden=communityCapsuleExport.isHidden && communityCapsuleReveal.isHidden
+        communityCapsuleGuide.stringValue=kind=="board" ? "Save the signed board transfer to preserve the arrangement publisher and every original tool signature. The recipient can explicitly keep and place it in Canvas." : "Send the saved file yourself. The recipient can verify the original key and review the inert tool in Canvas."
         if hosted,!communityLocalReveal.isHidden,communityExportCreationID==state?.id{communityReveal?.isHidden=true}
         communityLocalStatus.stringValue=exact ? (state?.summary ?? ""):"Exact local availability is not yet verified. Choose Check local availability."
         communityPreviewButton?.isEnabled=hasCreation && (kind=="reviewed-tool" || bytesReady)
@@ -1300,7 +1302,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         profileAudioSet?.isHidden=hosted && !ownAudio;profileAudioSet?.isEnabled=hasCreation && bytesReady && ownAudio
         communityUse?.isEnabled=hasCreation && bytesReady && (kind=="layout" || kind=="reviewed-tool")
         communityRemix?.isEnabled=hasCreation && bytesReady && kind=="layout"
-        communityDownload?.isEnabled=hasCreation && bytesReady && kind != "reviewed-tool"
+        communityDownload?.isEnabled=hasCreation && bytesReady && kind != "reviewed-tool" && kind != "board"
         communityReveal?.isEnabled=active && communityExportPath != nil
         replyText.isEnabled=hasPost
         communityPortfolio.isEnabled=active && !communityWorks.isEmpty
@@ -1554,16 +1556,22 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let chooser=NSOpenPanel();chooser.canChooseDirectories=false;chooser.allowsMultipleSelection=false
         chooser.title="Choose your own CC0 creation";chooser.message="Select a reviewed layout export or an owned file. Nothing leaves this Mac.";chooser.prompt="Select creation"
         guard runHostedModal({chooser.runModal()}) == .OK,let url=chooser.url else{return}
-        presentPublishComposer(url,canvasExport:nil,actor:owner)
+        call(["command":"board-publication-selection","path":url.path]){r in
+            guard self.presentationReady,self.unlocked,self.selectedActor==owner else{return}
+            let data=r["data"] as? [String:Any]
+            let board=(r["ok"] as? Bool==true && data?["verifiedBoard"] as? Bool==true && data?["selectedActor"] as? String==owner) ? data:nil
+            self.presentPublishComposer(url,canvasExport:nil,actor:owner,boardSelection:board)
+        }
     }
-    private func presentPublishComposer(_ url:URL,canvasExport:CanvasExportReceipt?,actor owner:String){
+    private func presentPublishComposer(_ url:URL,canvasExport:CanvasExportReceipt?,actor owner:String,boardSelection:[String:Any]?=nil){
         guard presentationReady,unlocked,selectedActor==owner,!busy,!reviewing else{return}
-        let popup=NSPopUpButton();popup.setAccessibilityLabel("Creation post type");popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio"])
-        let title=NSTextField(string:canvasExport?.title ?? String(url.deletingPathExtension().lastPathComponent.prefix(128)))
-        let description=NSTextField(string:canvasExport?.description ?? "");description.placeholderString="Short introduction to your creation"
+        let popup=NSPopUpButton();popup.setAccessibilityLabel("Creation post type");popup.addItems(withTitles:["Publish layout","Publish general file","Photo post","Video post","Publish original PCM WAV audio","Publish verified board"])
+        let title=NSTextField(string:canvasExport?.title ?? (boardSelection?["title"] as? String) ?? String(url.deletingPathExtension().lastPathComponent.prefix(128)))
+        let description=NSTextField(string:canvasExport?.description ?? (boardSelection?["description"] as? String) ?? "");description.placeholderString="Short introduction to your creation"
         let version=NSTextField(string:"1.0.0")
         let previous=NSTextField(string:canvasExport == nil ? (communityRemixSource ?? ""):(canvasExport?.previous ?? ""));previous.placeholderString="Previous creation ID, only for an attributed remix/version"
         if canvasExport != nil{popup.selectItem(at:0);popup.isEnabled=false;previous.isEditable=false;previous.isSelectable=true}
+        if boardSelection != nil{popup.selectItem(at:5);popup.isEnabled=false;title.isEditable=false;description.isEditable=false;previous.stringValue="";previous.isEditable=false}
         let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
         let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label(canvasExport?.previous != nil ? "Verified parent creation (fixed)" : "Previous exact creation (optional)"),previous]
         form.frame=NSRect(x:0,y:0,width:560,height:380)
@@ -1575,20 +1583,21 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         form.layoutSubtreeIfNeeded()
         form.setFrameSize(NSSize(width:560,height:max(380,form.fittingSize.height)))
         let a=NSAlert();a.messageText="Prepare a creation post"
-        a.informativeText="Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
+        a.informativeText=boardSelection != nil ? "Your local key signs the arrangement, not the original tools. Review every original creator proof and exact layout. CC0 rights claim, local feed only." : "Only select files you own and can release under CC0. Audio must be your original or authorized CC0 PCM WAV, not a commercial song or recording. This prepares an exact review, not a public network upload."
         a.accessoryView=form;a.addButton(withTitle:"Review exact CC0 creation");let cancel=a.addButton(withTitle:"Cancel");a.buttons[0].keyEquivalent="";cancel.keyEquivalent="\r"
         guard runHostedModal({a.runModal()}) == .alertFirstButtonReturn,presentationReady,unlocked,selectedActor==owner else{return}
         let index=popup.indexOfSelectedItem
-        guard (0...4).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+        guard (0...5).contains(index),!title.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
             title.stringValue.utf8.count<=128,description.stringValue.utf8.count<=512,
             version.stringValue.range(of:"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$",options:.regularExpression) != nil else{status.stringValue="Enter a title, short description and version like 1.0.0.";return}
         let prior=previous.stringValue
         guard prior.isEmpty || (prior.count==64 && prior.allSatisfy({$0.isHexDigit}) && prior==prior.lowercased()) else{status.stringValue="Previous creation must be its exact 64-character ID.";return}
-        let kinds=["layout","file","image","video","audio"],types=["publish","publish","photo","video","publish"]
+        let kinds=["layout","file","image","video","audio","board"],types=["publish","publish","photo","video","publish","publish"]
         let priorValue:Any
         if prior.isEmpty{priorValue=NSNull()}else{priorValue=prior}
         var action:[String:Any]=["command":"creation-publish","path":url.path,"title":title.stringValue,"description":description.stringValue,
             "filename":url.lastPathComponent,"version":version.stringValue,"kind":kinds[index],"postType":types[index],"previous":priorValue,"license":"CC0-1.0","rightsConfirmed":true]
+        if let board=boardSelection{guard index==5,let digest=board["digest"] as? String else{return};action["selectedBoardDigest"]=digest}
         if let receipt=canvasExport{
             guard index==0,url.path==receipt.path,prior==(receipt.previous ?? "") else{return}
             action["canvasExport"]=receipt.wire
@@ -1702,7 +1711,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             var lines:[String]=[title,actualKind+" · "+version+" · "+license]
             if self.communityAvailable==false{lines.append("Exact local bytes are not available.")}
             if let preview=data["preview"] as? [String:Any]{
-                if actualKind=="layout",preview["kind"] as? String=="board-layout"{
+                if actualKind=="board",preview["kind"] as? String=="verified-board"{
+                    lines.append("Signed arrangement publisher: "+String((preview["publisher"] as? String ?? "unverified local bytes")))
+                    if self.communityAvailable==true,let widgets=preview["widgets"] as? [[String:Any]]{self.showCreationPreviewWidgets(widgets,id:id)}
+                }else if actualKind=="layout",preview["kind"] as? String=="board-layout"{
                     lines.append("Board layout · inspect each widget locally")
                     if self.communityAvailable==true,let widgets=preview["widgets"] as? [[String:Any]]{self.showCreationPreviewWidgets(widgets,id:id)}
                 }else if actualKind=="layout"{

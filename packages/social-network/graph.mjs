@@ -57,10 +57,10 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   }
   function creationInput(actor,p){
    if(!fields(p,['postType','descriptor'])||!['publish','photo','video'].includes(p.postType))throw Error('invalid creation');
-   const d=validateCreationDescriptor(p.descriptor);if(p.postType==='photo'&&d.kind!=='image'||p.postType==='video'&&d.kind!=='video')throw Error('media mismatch');
+   const d=validateCreationDescriptor(p.descriptor);if(d.kind==='board'&&(p.postType!=='publish'||[...creations.values()].some(c=>c.actor===actor&&c.descriptor.kind==='board'&&c.descriptor.digest===d.digest)))throw Error('board Publish required or exact arrangement already published');if(p.postType==='photo'&&d.kind!=='image'||p.postType==='video'&&d.kind!=='video')throw Error('media mismatch');
    if(d.previous!==null){
     const parent=creations.get(d.previous);
-    if(parent){if(!feed.profile(parent.actor,actor)||parent.descriptor.license!==d.license||parent.actor===actor&&parent.descriptor.version===d.version)throw Error('prior creation unavailable or version unchanged')}
+    if(parent){if(parent.descriptor.kind==='board'||!feed.profile(parent.actor,actor)||parent.descriptor.license!==d.license||parent.actor===actor&&parent.descriptor.version===d.version)throw Error('prior creation unavailable or version unchanged')}
     else{
      const cap=admittedParent(d.previous,actor);
      if(!cap||p.postType!=='publish'||d.kind!=='layout'||d.preview.kind!=='layout'||d.preview.widgetTitle===null||cap.descriptor.license!==d.license||cap.publisher===actor&&cap.descriptor.version===d.version||cap.descriptor.digest===d.digest||cap.ancestry?.some(x=>x.artifactDigest===d.digest))throw Error('admitted parent missing or unsupported child');

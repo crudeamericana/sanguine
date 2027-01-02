@@ -11,7 +11,7 @@ import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExp
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
-import {makeBoardProof,makeBoardRemix,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
+import {makeBoardProof,makeBoardRemix,makeSignedBoardPublication,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -140,6 +140,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  const retainedName=/^retained-board-([a-f0-9]{64})\.json$/,RETAINED_CAP=32;
  async function retainedPath(digest){check(typeof digest==="string"&&hex.test(digest),"exact retained board digest required");return join(root,"retained-board-"+digest+".json")}
  async function rebuildRetained(v){
+  if(v.publication){const rebuilt=await rebuildRetained(v.transfer);check(rebuilt.digest===v.transfer.digest,'signed arrangement artifact changed');return makeSignedBoardPublication(v.publication,rebuilt.bytes)}
   const child=await buildVerifiedBoard(v.board);
   if(!v.source)return child;
   const source=await buildVerifiedBoard(v.source.board);
@@ -180,7 +181,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  }
  async function retainedBoards(){
   const names=(await readdir(root)).filter(n=>retainedName.test(n)).sort();check(names.length<=RETAINED_CAP,"retained board quota");
-  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source?{arrangementRemix:true}:{})})}
+  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source||v.publication?{arrangementRemix:true}:{})})}
   return result
  }
  async function exportBoard(bytes,digest,verified=false){
