@@ -77,3 +77,19 @@ export function openEncryptedCapsule(params,ciphertext,expectedSender,recipientS
  check(verify(null,message(d,'accept',array(offer.offer_signature,64)),recipientSigning.type==='private'?createPublicKey(recipientSigning):recipientSigning,array(params.accept_signature,64)),'recipient consent mismatch');
  return decryptVerified(offer,ciphertext,expectedSender,recipientSigning,recipientEncryption);
 }
+
+// Unshipped endpoint admissions only: authenticated preview metadata, never
+// plaintext output, and sender-side exact consent verification without a secret.
+export function inspectEncryptedOffer(offer,ciphertext,expectedSender,recipientSigning,recipientEncryption){
+ const c=decryptVerified(offer,ciphertext,expectedSender,recipientSigning,recipientEncryption);
+ return Object.freeze({kind:c.kind,digest:c.digest,size:c.size,creationId:c.creationId,publisher:c.publisher});
+}
+export function verifyEncryptedAcceptance(offer,params,ciphertext,expectedRecipient){
+ shape(params,['descriptor','offer_signature','accept_signature']);shape(offer,['descriptor','offer_signature']);
+ const d=params.descriptor;aad(d);ciphertextCheck(d,ciphertext);
+ check(equal(message(d,'offer'),message(offer.descriptor,'offer'))&&equal(array(params.offer_signature,64),array(offer.offer_signature,64)),'exact offer mismatch');
+ check(equal(array(d.recipient,32),raw(expectedRecipient,'ed25519')),'recipient signing pin mismatch');
+ check(verify(null,message(d,'accept',array(params.offer_signature,64)),expectedRecipient.type==='private'?createPublicKey(expectedRecipient):expectedRecipient,array(params.accept_signature,64)),'recipient consent mismatch');
+ return true;
+}
+export function verifyRecipientBinding(binding,expectedRecipient){const {s,e}=verifyBinding(binding,expectedRecipient);return {signing:s.toString('hex'),encryption:e.toString('hex')}}
