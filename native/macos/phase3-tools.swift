@@ -1171,8 +1171,12 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         _=window.makeFirstResponder(output);output.scrollRangeToVisible(NSRange(location:0,length:0))
         guard hosted,let inner=output.enclosingScrollView,let outer=inner.superview?.enclosingScrollView,
               let document=outer.documentView,document.isFlipped else{return}
-        let top=document.convert(inner.bounds,from:inner).minY
-        outer.contentView.scroll(to:NSPoint(x:0,y:max(0,top-ParadiseTheme.spaceLG)))
+        let frame=document.convert(inner.bounds,from:inner),viewport=outer.contentView.bounds
+        // Reveal the complete details panel plus its status, but retain as much
+        // preceding context as possible instead of jumping past the heading.
+        let top=max(0,frame.minY-2*ParadiseTheme.spaceLG)
+        let bottom=max(0,frame.maxY+3*ParadiseTheme.spaceLG-viewport.height)
+        outer.contentView.scroll(to:NSPoint(x:0,y:min(top,bottom)))
         outer.reflectScrolledClipView(outer.contentView)
     }
     private func libraryOriginText(_ status:String,count:Int)->String{
