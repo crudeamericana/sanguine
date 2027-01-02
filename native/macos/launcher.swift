@@ -221,6 +221,11 @@ final class Launcher:NSObject,NSWindowDelegate,NSApplicationDelegate {
     private let bloodPreview=NSButton(title:"Blood view ↗",target:nil,action:nil)
     var hasInlineBoard:Bool{inlinePanel?.hasBoardSnapshot==true && inlinePanel?.busy==false && inlinePanel?.contentSurface.window===window}
     var inlineHostStopped:Bool{inlinePanel?.bridge.child.isRunning != true}
+    // The explicit packaged diagnostic reports only the owned local host PID.
+    var performanceHostPID:Int32?{
+        guard hasInlineBoard,children.isEmpty,let panel=inlinePanel,panel.bridge.child.isRunning else{return nil}
+        return panel.bridge.child.processIdentifier
+    }
     func hostedOfflinePreviewSelfTest()->Bool{inlinePanel?.hostedOfflinePreviewSelfTest()==true}
 #endif
 #if PARADISE_HOSTED_COMMUNITY
@@ -1411,10 +1416,25 @@ struct LauncherEntry {
         }
         editItem.submenu=edit;app.mainMenu=main
     }
+    // Existing canonical empty owner-only directory, never normal owner state.
+    static func freshPerformanceRoot(_ path:String)->Bool{
+        guard path.hasPrefix("/"),canonicalPath(path)==path else{return false}
+        var info=stat()
+        guard lstat(path,&info)==0,(info.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR),
+              info.st_uid==getuid(),(info.st_mode & 0o777)==0o700 else{return false}
+        let parent=(path as NSString).deletingLastPathComponent
+        var parentInfo=stat()
+        guard lstat(parent,&parentInfo)==0,(parentInfo.st_mode & mode_t(S_IFMT))==mode_t(S_IFDIR),
+              parentInfo.st_uid==getuid(),(parentInfo.st_mode & 0o777)==0o700 else{return false}
+        return (try? FileManager.default.contentsOfDirectory(atPath:path))?.isEmpty==true
+    }
     static func main(){
+        let launchStart=DispatchTime.now().uptimeNanoseconds
         let app=NSApplication.shared;app.setActivationPolicy(.regular)
         installApplicationMenu(app)
         let args=Array(CommandLine.arguments.dropFirst()),smoke=args.count==2 && args[0]=="--package-smoke"
+        let perf=args.count==3 && args[0]=="--package-performance-smoke" && ["launch","idle"].contains(args[2])
+        if perf && !freshPerformanceRoot(args[1]){exit(2)}
 #if PARADISE_UI_POLISH_FIXTURE
         // Separate operator QA binary refuses normal startup (never owner data).
         let fixture=args.count==2 && args[0]=="--ui-polish-fixture"
@@ -1422,16 +1442,40 @@ struct LauncherEntry {
 #else
         let fixture=false
 #endif
-        guard args.isEmpty || smoke || fixture || args == ["--measure-responsiveness"],let resources=Bundle.main.resourceURL else{exit(2)}
+        guard args.isEmpty || smoke || fixture || perf || args == ["--measure-responsiveness"],let resources=Bundle.main.resourceURL else{exit(2)}
         let root:URL
-        if smoke || fixture{root=URL(fileURLWithPath:args[1],isDirectory:true)}
+        if smoke || fixture || perf{root=URL(fileURLWithPath:args[1],isDirectory:true)}
         else{guard let d=try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true) else{exit(2)};root=d.appendingPathComponent("Sanguine")}
         let l:Launcher
         do{l=try Launcher(root:root,resources:resources)}catch{exit(3)}
         app.delegate=l
         defer{l.shutdown()}
         l.window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
-        if smoke{
+        if perf{
+#if PARADISE_INLINE_CANVAS
+            // Same normal account-free Canvas startup and AppKit event loop.
+            // Poll only during bounded startup; no timer polling during idle.
+            l.openWorkspace()
+            let deadline=DispatchTime.now().uptimeNanoseconds+15_000_000_000
+            let readyTimer=Timer(timeInterval:0.01,repeats:true){ timer in
+                if let pid=l.performanceHostPID,l.window.isVisible{
+                    timer.invalidate();l.window.displayIfNeeded()
+                    let ns=DispatchTime.now().uptimeNanoseconds-launchStart
+                    FileHandle.standardOutput.write(Data("PARADISE_PERF_READY \(getpid()) \(pid) \(ns)\n".utf8))
+                    let hold:Double=args[2]=="idle" ? 30 : 0.25
+                    DispatchQueue.main.asyncAfter(deadline:.now()+hold){
+                        l.shutdown();exit(l.inlineHostStopped ? 0:3)
+                    }
+                }else if DispatchTime.now().uptimeNanoseconds>=deadline{
+                    timer.invalidate();l.shutdown();exit(3)
+                }
+            }
+            RunLoop.main.add(readyTimer,forMode:.common)
+            app.run()
+#else
+            exit(2)
+#endif
+        }else if smoke{
             // Explicit smoke failures must reap only this launcher's owned children.
             func failSmoke(_ code:Int32)->Never{l.shutdown();exit(code)}
             func wait(_ check:()->Bool)->Bool{let end=Date(timeIntervalSinceNow:30);while Date()<end{if check(){return true};RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))};return false}
