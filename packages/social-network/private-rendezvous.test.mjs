@@ -50,3 +50,10 @@ test('operator proof uses direct endpoint channel only, explicitly closes both l
  const [py,sh,endpoint,pack]=await Promise.all(['scripts/prove-freenet-private-rendezvous.py','scripts/prove-freenet-private-rendezvous.sh','scripts/freenet-rendezvous-endpoint.mjs','native/macos/prove-beta.sh'].map(read));
  assert.match(py,/operatorRelayedRendezvousOfferOrConsentRecords':False/);assert.match(py,/rendezvousListenersClosed/);assert.match(py,/not \(f\/name\/'params.json'\).exists\(\)/);assert.match(sh,/deny network\*/);assert.match(endpoint,/channel.call\(destination,'preview',\{name,offer,invite\},ciphertext\)/);assert.match(endpoint,/channel.call\(destination,'consent'/);assert.doesNotMatch(pack,/private-rendezvous|freenet-rendezvous-endpoint/);
 });
+test('durable outer replay/byte quota is restored before accepting traffic; failed durable admission never invokes callback',async()=>{
+ const a=key(),b=key();let saved=null,hits=0;const now=()=>1000,request=makeRendezvousRequest(a,peerRawKey(b),'preview',{id:1},Buffer.alloc(32,7),1000),frame=encodeRendezvous(request,Buffer.alloc(32,7));
+ let server=await createRendezvous({signing:b,peer:peerRawKey(a),now,onAdmission:async r=>{saved=structuredClone(r)},onRequest:()=>{hits++;return {ok:true}}});
+ try{await exchangeRendezvous(server.port,frame);assert.equal(saved.ids.length,1);assert.equal(saved.bytes,32)}finally{await server.close()}
+ server=await createRendezvous({signing:b,peer:peerRawKey(a),now,restore:saved,onAdmission:async()=>{throw Error('synthetic disk interruption')},onRequest:()=>{hits++;return {ok:true}}});
+ try{await assert.rejects(exchangeRendezvous(server.port,frame));const next=makeRendezvousRequest(a,peerRawKey(b),'challenge',{id:2},Buffer.alloc(0),1000);await assert.rejects(exchangeRendezvous(server.port,encodeRendezvous(next)));assert.equal(hits,1);await assert.rejects(server.call(12345,'challenge',{}),/denied/)}finally{await server.close()}
+});

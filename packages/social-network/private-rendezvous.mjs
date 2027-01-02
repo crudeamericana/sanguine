@@ -10,7 +10,7 @@ const check=(v,m='rendezvous denied')=>{if(!v)throw Error(m)};
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const fields=(o,k)=>o&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const EMPTY=Buffer.alloc(0),decoder=new TextDecoder('utf-8',{fatal:true});
-function timekeeper(now){let floor=0;return ()=>{const t=now();check(Number.isSafeInteger(t)&&t>=floor&&t<=Number.MAX_SAFE_INTEGER-TTL,'clock rollback');floor=t;return t}}
+function timekeeper(now,initial=0){let floor=initial;const time=()=>{const t=now();check(Number.isSafeInteger(t)&&t>=floor&&t<=Number.MAX_SAFE_INTEGER-TTL,'clock rollback');floor=t;return t};time.floor=()=>floor;return time}
 function live(p,t){check(Number.isSafeInteger(p.issuedAt)&&Number.isSafeInteger(p.expiresAt)&&p.issuedAt>=0&&p.issuedAt<=t&&p.expiresAt>t&&p.expiresAt<=p.issuedAt+TTL,'expired rendezvous')}
 export function encodeRendezvous(header,body=EMPTY){
  check(Buffer.isBuffer(body)&&body.length<=BODY,'body cap');const h=Buffer.from(canonical(header));check(h.length>0&&h.length<=HEADER,'header cap');const sizes=Buffer.alloc(8);sizes.writeUInt32BE(h.length);sizes.writeUInt32BE(body.length,4);return Buffer.concat([sizes,h,body]);
@@ -47,10 +47,14 @@ export function exchangeRendezvous(port,frame){
   socket.once('error',()=>finish(true));socket.once('close',()=>finish(true));
  });
 }
-export async function createRendezvous({signing,peer,onRequest,now=Date.now}){
- const local=peerRawKey(signing);peerPublicKey(peer);check(local!==peer&&typeof onRequest==='function');const time=timekeeper(now),seen=new Set(),sockets=new Set();let bytes=0,closed=false;
+export async function createRendezvous({signing,peer,onRequest,now=Date.now,restore=null,onAdmission=null}){
+ const local=peerRawKey(signing);peerPublicKey(peer);check(local!==peer&&typeof onRequest==='function'&&(onAdmission===null||typeof onAdmission==='function'));
+ const old=restore??{version:1,local,peer,ids:[],bytes:0,floor:0};
+ check(fields(old,['version','local','peer','ids','bytes','floor'])&&old.version===1&&old.local===local&&old.peer===peer&&Array.isArray(old.ids)&&old.ids.length<=MAX&&new Set(old.ids).size===old.ids.length&&old.ids.every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&Number.isSafeInteger(old.bytes)&&old.bytes>=0&&old.bytes<=QUOTA&&Number.isSafeInteger(old.floor)&&old.floor>=0,'invalid durable rendezvous state');
+ const time=timekeeper(now,old.floor),seen=new Set(old.ids),sockets=new Set();time();let bytes=old.bytes,closed=false,poisoned=false;
+ const snapshot=()=>({version:1,local,peer,ids:[...seen],bytes,floor:time.floor()});
  const server=createServer({allowHalfOpen:true},socket=>{
-  if(closed||socket.remoteAddress!=='127.0.0.1'||sockets.size>=CONNECTIONS){socket.destroy();return}
+  if(closed||poisoned||socket.remoteAddress!=='127.0.0.1'||sockets.size>=CONNECTIONS){socket.destroy();return}
   sockets.add(socket);let chunks=[],size=0,timer=setTimeout(()=>socket.destroy(),MS);
   socket.on('error',()=>socket.destroy());
   socket.once('close',()=>{clearTimeout(timer);sockets.delete(socket)});
@@ -59,7 +63,8 @@ export async function createRendezvous({signing,peer,onRequest,now=Date.now}){
    try{
     const {header,body}=decodeRendezvous(Buffer.concat(chunks,size));chunks=[];
     const e=validateRequest(header,body,peer,local,time()),id=recordId(e);
-    check(!seen.has(id)&&seen.size<MAX&&bytes+body.length<=QUOTA,'replay or quota');seen.add(id);bytes+=body.length;
+    check(!poisoned&&!seen.has(id)&&seen.size<MAX&&bytes+body.length<=QUOTA,'replay or quota');seen.add(id);bytes+=body.length;
+    if(onAdmission)try{await onAdmission(snapshot());check(!poisoned)}catch(e){poisoned=true;throw e}
     let ok=true,result;try{result=await onRequest(e.payload.op,e.payload.data,body)}catch{ok=false;result={denied:true}}
     const t=time();live(e.payload,t);if(!socket.destroyed)socket.end(encodeRendezvous(response(signing,peer,e,ok,result,t)));
    }catch{socket.destroy()}
@@ -67,8 +72,8 @@ export async function createRendezvous({signing,peer,onRequest,now=Date.now}){
  });
  server.on('error',()=>{});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen({host:'127.0.0.1',port:0,exclusive:true},resolve)});
  const port=server.address().port;
- return Object.freeze({port,stats:()=>Object.freeze({messages:seen.size,bytes,active:sockets.size}),close:async()=>{if(closed)return;closed=true;for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve))},
+ return Object.freeze({port,snapshot,stats:()=>Object.freeze({messages:seen.size,bytes,active:sockets.size}),close:async()=>{if(closed)return;closed=true;for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve))},
   call:async(destination,op,data,body=EMPTY)=>{
-   check(!closed);const e=makeRendezvousRequest(signing,peer,op,data,body,time());const r=await exchangeRendezvous(destination,encodeRendezvous(e,body));const p=validateRendezvousResponse(r.header,r.body,peer,local,e,time());check(p.ok,'remote admission denied');return p.result;
+   check(!closed&&!poisoned);const e=makeRendezvousRequest(signing,peer,op,data,body,time());const r=await exchangeRendezvous(destination,encodeRendezvous(e,body));const p=validateRendezvousResponse(r.header,r.body,peer,local,e,time());check(p.ok,'remote admission denied');return p.result;
   }});
 }
