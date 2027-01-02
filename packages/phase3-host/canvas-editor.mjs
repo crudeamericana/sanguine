@@ -142,7 +142,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  async function rebuildRetained(v){
   if(v.publication){const rebuilt=await rebuildRetained(v.transfer);check(rebuilt.digest===v.transfer.digest,'signed arrangement artifact changed');return makeSignedBoardPublication(v.publication,rebuilt.bytes)}
   const child=await buildVerifiedBoard(v.board);
-  if(v.signedSource){const source=await rebuildRetained(v.signedSource);check(source.digest===v.signedSource.digest,'signed source changed');return makeSignedBoardRemix(source.bytes,child.bytes)}
+  if(v.signedSource){const source=await rebuildRetained(v.signedSource);check(source.digest===v.signedSource.digest,'signed source changed');return makeSignedBoardRemix(source.bytes,child.bytes,v.addedOrigins)}
   if(!v.source)return child;
   const source=await buildVerifiedBoard(v.source.board);
   check(source.digest===v.source.digest,"retained arrangement source changed");
@@ -186,7 +186,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source||v.publication?{arrangementRemix:true}:{}),...(isBoardRemixSource(v)?{signedSource:true}:{})})}
   return result
  }
- async function guardSignedArrangement(slots,source=null){if(isBoardRemixSource(source))return;for(const item of await retainedBoards()){const v=await readRetainedBoard(item.digest);if(v.publication||v.signedSource)check(!v.placements.some(p=>slots.some(s=>s.id===p.slotId&&s.digest===p.widgetDigest)),'Retained signed arrangement requires attributed remix; unsigned arrangement downgrade held.')}}
+ async function guardSignedArrangement(slots,source=null){const inherited=isBoardRemixSource(source)?new Set(source.placements.map(p=>p.slotId)):new Set();for(const item of await retainedBoards()){const v=await readRetainedBoard(item.digest);if(v.publication||v.signedSource)check(!v.placements.some(p=>slots.some(s=>s.id===p.slotId&&s.digest===p.widgetDigest&&!inherited.has(s.id))),'Retained signed arrangement requires attributed remix; unsigned arrangement downgrade held; multi-source slot held.')}}
  async function exportBoard(bytes,digest,verified=false){
   const entries=(await readdir(root)).filter(x=>/^(?:board|verified-board)-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
   for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}

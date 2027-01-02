@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {inflateSync} from 'node:zlib';
 import path from 'node:path';
 import {canonical} from '../app-framework/protocol.mjs';
-import {unsignedBoardTransfer,boardDescriptorPreview,COMPACT_HISTORY_FORMAT,BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_REMIX_FORMAT,SIGNED_BOARD_FORMAT,MAX_BOARD_PROOF} from './board-transfer.mjs';
+import {unsignedBoardTransfer,boardDescriptorPreview,COMPACT_HISTORY_FORMAT,ADDED_HISTORY_FORMAT,BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_REMIX_FORMAT,SIGNED_BOARD_FORMAT,MAX_BOARD_PROOF} from './board-transfer.mjs';
 import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 const H=/^[a-f0-9]{64}$/, MAX=4*1024*1024, TOTAL=64*1024*1024, COUNT=128;
@@ -71,7 +71,7 @@ export function inspectCreation({bytes,kind,filename,title,description,license,r
  else if(kind==='image')preview=png(b);
  else if(kind==='video')preview=video(b,filename);
  else if(kind==='audio')preview=wav(b);
- else if(kind==='file'){let format;try{format=JSON.parse(b)?.format}catch{};check(![BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_REMIX_FORMAT,COMPACT_HISTORY_FORMAT,SIGNED_BOARD_FORMAT].includes(format),'verified board requires typed publication; no generic file downgrade');preview={kind:'download-only'}}
+ else if(kind==='file'){let format;try{format=JSON.parse(b)?.format}catch{};check(![BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT,SIGNED_REMIX_FORMAT,COMPACT_HISTORY_FORMAT,ADDED_HISTORY_FORMAT,SIGNED_BOARD_FORMAT].includes(format),'verified board requires typed publication; no generic file downgrade');preview={kind:'download-only'}}
  else throw Error('unsupported creation kind');
  return validateCreationDescriptor({format:'paradise.creation.v1',kind,title,description,filename,version,size:b.length,digest:digest(b),license,previous,preview});
 }

@@ -293,7 +293,8 @@ final class SpatialBoardView:NSView {
 }
 
 struct RetainedBoard:Decodable {let digest:String;let title:String;let slots:Int;let arrangementRemix:Bool?;let signedSource:Bool?}
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedAncestorCount:Int?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String?;let retainedBoards:[RetainedBoard]?;let retainedBoardDigest:String? }
+struct AddedBoardOrigin:Decodable {let slotId:String;let widgetDigest:String;let creationId:String;let capsuleDigest:String;let title:String;let publisher:String;var wire:[String:String]{["slotId":slotId,"widgetDigest":widgetDigest,"creationId":creationId,"capsuleDigest":capsuleDigest]}}
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedAncestorCount:Int?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String?;let retainedBoards:[RetainedBoard]?;let retainedBoardDigest:String?;let addedOrigins:[AddedBoardOrigin]? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -1743,12 +1744,26 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let items=all.filter{$0.arrangementRemix != true || $0.signedSource == true};guard !items.isEmpty else{self.status.stringValue="Keep the exact original board before saving a remix. Only bounded signed arrangement history is supported.";return}
             let picker=NSPopUpButton(frame:NSRect(x:0,y:0,width:460,height:32));picker.setAccessibilityLabel("Original retained board")
             for item in items{picker.addItem(withTitle:item.title+" · "+String(item.slots)+" tools · "+String(item.digest.prefix(12)))}
-            let alert=NSAlert();alert.messageText="Choose the original arrangement";alert.informativeText="Save the changed placement or subset with original signed creator proofs. No added slots or automatic publication. A signed source is preserved; the new arrangement remains unsigned."
+            let alert=NSAlert();alert.messageText="Choose the original arrangement";alert.informativeText="Save changed placements or select exact signed origins for new tools. The original signed source is preserved; the new arrangement remains unsigned. Nothing publishes automatically."
             alert.accessoryView=picker;let review=alert.addButton(withTitle:"Review remix");let cancel=alert.addButton(withTitle:"Cancel");review.keyEquivalent="";cancel.keyEquivalent="\r"
             guard alert.runModal() == .alertFirstButtonReturn,items.indices.contains(picker.indexOfSelectedItem),self.boardRevision==revision else{return}
-            self.canvasExportSelection=nil;self.exportReceiptLabel.stringValue=""
-            self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":items[picker.indexOfSelectedItem].digest,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true],title:"Save exact private arrangement remix?"){ok in
-                if ok{self.status.stringValue="Attributed remix saved privately. Original signed proofs preserved.";self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportReveal)}
+            let source=items[picker.indexOfSelectedItem].digest
+            self.request(["kind":"canvas-board-proof-remix-origins","sourceDigest":source,"expectedRevision":revision,"ids":ids]){origins in
+                guard origins.ok,origins.boardRevision==revision,self.boardRevision==revision,let added=origins.addedOrigins,added.count<=4,Set(added.map{$0.slotId}).count==added.count,added.allSatisfy({ids.contains($0.slotId)&&[$0.widgetDigest,$0.creationId,$0.capsuleDigest,$0.publisher].allSatisfy{$0.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil}}) else{self.output.string=origins.text;self.revealActionDetails();return}
+                if !added.isEmpty{
+                    let details=added.map{a in a.title+" · CC0\nSlot "+a.slotId+"\nOriginal creator key "+a.publisher+"\nCreation "+a.creationId+"\nExact widget "+a.widgetDigest+"\nExact capsule "+a.capsuleDigest}.joined(separator:"\n\n")
+                    self.invalidateCanvasSearch();self.reviewModalActive=true
+                    defer{self.reviewModalActive=false}
+                    let a=NSAlert();a.messageText="Select these exact new tool origins?";a.informativeText="Only these verified new-slot origins are included. No installation or publication."
+                    let pane=ParadiseExactReviewPane(text:details)
+                    a.addButton(withTitle:"Use these origins");let cancel=a.addButton(withTitle:"Cancel")
+                    ParadiseExactReviewPane.configure(a,pane:pane,cancel:cancel)
+                    guard a.runModal() == .alertFirstButtonReturn,self.boardRevision==revision else{return}
+                }
+                self.canvasExportSelection=nil;self.exportReceiptLabel.stringValue=""
+                self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":source,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true,"addedOrigins":added.map{$0.wire}],title:"Save exact private arrangement remix?"){ok in
+                    if ok{self.status.stringValue="Attributed remix saved privately. Original signed proofs preserved.";self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportReveal)}
+                }
             }
         }
     }

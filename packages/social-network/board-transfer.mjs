@@ -7,7 +7,7 @@ import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {sha256,inspectPackage} from '../app-framework/protocol.mjs';
 import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE_ARTIFACT,MAX_ANCESTORS} from './creation-capsule.mjs';
 export const BOARD_PROOF_FORMAT='paradise.board-proof.v1',MAX_BOARD_PROOF=MAX_RECORD_BYTES,MAX_BOARD_NODES=16;
-export const BOARD_REMIX_FORMAT='paradise.board-remix.v1',SIGNED_BOARD_FORMAT='paradise.signed-board.v1',SIGNED_REMIX_FORMAT='paradise.signed-board-remix.v1',COMPACT_HISTORY_FORMAT='paradise.signed-board-history.v2',MAX_PRIOR_ARRANGEMENTS=4;
+export const BOARD_REMIX_FORMAT='paradise.board-remix.v1',SIGNED_BOARD_FORMAT='paradise.signed-board.v1',SIGNED_REMIX_FORMAT='paradise.signed-board-remix.v1',COMPACT_HISTORY_FORMAT='paradise.signed-board-history.v2',ADDED_HISTORY_FORMAT='paradise.signed-board-history.v3',MAX_PRIOR_ARRANGEMENTS=4;
 const check=(ok,m='invalid verified board proof')=>{if(!ok)throw Error(m)};
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const H=/^[a-f0-9]{64}$/,S=/^[a-f0-9]{32}$/;
@@ -73,15 +73,16 @@ export function makeBoardProof(boardBytes,origins){
  return verify({format:BOARD_PROOF_FORMAT,board:board.bytes,placements:placements.sort((a,b)=>a.slotId.localeCompare(b.slotId)),nodes:[...nodes.values()].sort((a,b)=>a.creationId.localeCompare(b.creationId))});
 }
 // A bounded, independently verified arrangement claim, not a board signature.
-function changedArrangement(source,child){
+function changedArrangement(source,child,allowAdded=false){
  check(!child.source&&!child.publication,'nested child arrangement is not supported');
- const src=new Map(source.placements.map(p=>[p.slotId,p]));
+ const src=new Map(source.placements.map(p=>[p.slotId,p])),historical=new Set();for(let p=source;p;p=p.source)for(const x of p.placements)historical.add(x.slotId);
  for(const p of child.placements){
   const old=src.get(p.slotId);
-  check(old&&old.widgetDigest===p.widgetDigest&&old.creationId===p.creationId&&old.capsuleDigest===p.capsuleDigest,'remix placement must preserve exact source slot and signed origin');
+  if(!old){check(allowAdded&&!historical.has(p.slotId),'unknown or removed source slot; new origin required');continue}
+  check(old.widgetDigest===p.widgetDigest&&old.creationId===p.creationId&&old.capsuleDigest===p.capsuleDigest,'remix placement must preserve exact source slot and signed origin');
  }
  const before=source.board.recipe.widgets,after=child.board.recipe.widgets;
- check(after.length<before.length||after.some(w=>{const old=before.find(x=>x.id===w.id);return old.size!==w.size||canonical(old.rect)!==canonical(w.rect)}),'arrangement unchanged');
+ check(after.length<before.length||after.some(w=>{const old=before.find(x=>x.id===w.id);return !old||old.size!==w.size||canonical(old.rect)!==canonical(w.rect)}),'arrangement unchanged');
 }
 function remix(source,child){
  check(!source.source&&!source.publication,'only one exact unsigned arrangement source is supported');changedArrangement(source,child);
@@ -120,8 +121,35 @@ function compactRemix(source,child){
  const bytes=Buffer.from(enc(value));check(bytes.length<=MAX_BOARD_PROOF,'compact signed arrangement history cap');
  return {...child,bytes,digest:sha256(bytes),source,signedSource:source,child,compactHistory:true,rootCapsules:[...new Map([...source.rootCapsules,...child.rootCapsules].map(c=>[c.digest,c])).values()]};
 }
-export function makeSignedBoardRemix(sourceBytes,childBytes){
- const source=inspectBoardProof(sourceBytes),child=inspectBoardProof(childBytes);
+export function addedBoardOrigins(source,child){
+ const known=new Set(source.placements.map(p=>p.slotId));
+ return child.placements.filter(p=>!known.has(p.slotId)).map(p=>({slotId:p.slotId,widgetDigest:p.widgetDigest,creationId:p.creationId,capsuleDigest:p.capsuleDigest}));
+}
+function unionNodes(capsules){
+ const nodes=new Map(),origins=new Map();
+ for(const cap of capsules){
+  for(const item of [{creationId:cap.creationId,widgetDigest:cap.widgetDigest},...(cap.ancestry??[])]){
+   const old=origins.get(item.widgetDigest);check(!old||old===item.creationId,'ambiguous signed origin across arrangement history');origins.set(item.widgetDigest,item.creationId);
+  }
+  for(const n of capsuleNodes(cap)){const r=node(n.proof,n.artifact),old=nodes.get(r.creationId);check(!old||enc(old)===enc(r),'conflicting exact historical node');nodes.set(r.creationId,r);check(nodes.size<=MAX_BOARD_NODES,'historical proof node cap')}
+ }
+ return nodes;
+}
+function extendedRemix(source,child){
+ check(isBoardRemixSource(source),'bounded signed arrangement source required');
+ changedArrangement(source,child,true);
+ const [base,...prior]=signedArrangementHistory(source),original=base.transfer.source??base.transfer,added=addedBoardOrigins(source,child);
+ check(added.length>0||source.transfer.extendedHistory,'added-slot history requires an explicit new origin');
+ const rootCapsules=[...new Map([...source.rootCapsules,...child.rootCapsules].map(c=>[c.digest,c])).values()],union=unionNodes(rootCapsules),baseNodes=unionNodes(original.rootCapsules);
+ const history=prior.map(p=>({format:JSON.parse(p.transfer.bytes).format,proof:p.publication,board:p.board.bytes,...(p.transfer.extendedHistory?{added:p.transfer.addedOrigins}:{})}));
+ const value={format:ADDED_HISTORY_FORMAT,base:{proof:base.publication,root:JSON.parse(original.bytes),childBoard:base.transfer.source?base.board.bytes:null},history,board:child.board.bytes,added,nodes:[...union.values()].filter(n=>!baseNodes.has(n.creationId)).sort((a,b)=>a.creationId.localeCompare(b.creationId))};
+ const bytes=Buffer.from(enc(value));check(bytes.length<=MAX_BOARD_PROOF,'added-slot history cap');
+ return {...child,bytes,digest:sha256(bytes),source,signedSource:source,child,compactHistory:true,extendedHistory:true,addedOrigins:added,historyProofCount:union.size,rootCapsules};
+}
+export function makeSignedBoardRemix(sourceBytes,childBytes,approvedAdded){
+ const source=inspectBoardProof(sourceBytes),child=inspectBoardProof(childBytes),added=addedBoardOrigins(source,child);
+ check(added.length===0?approvedAdded===undefined||Array.isArray(approvedAdded)&&approvedAdded.length===0:canonical(approvedAdded??null)===canonical(added),'explicit exact source slot origin selection required for added slot');
+ if(added.length||source.transfer?.extendedHistory)return extendedRemix(source,child);
  return source.transfer?.signedSource?compactRemix(source,child):signedRemix(source,child);
 }
 function reconstructChild(source,boardBytes){
@@ -143,6 +171,32 @@ function verifiedPublication(proof,transfer){
  const result={...transfer,bytes,digest:sha256(bytes),transfer,publication:e,descriptor,creationId:recordId(e),publisher:e.actor};signedArrangementHistory(result);return result;
 }
 export function makeSignedBoardPublication(proof,artifact){return verifiedPublication(proof,unsignedBoardTransfer(artifact))}
+function reconstructExtendedChild(source,boardBytes,added,nodes){
+ const b=boardRecipe(boardBytes);check(Array.isArray(added)&&added.length<=4,'bounded added slot origins required');
+ const known=new Map(source.placements.map(p=>[p.slotId,p])),newSlots=b.recipe.widgets.filter(w=>!known.has(w.id));
+ check(newSlots.length===added.length,'every added slot requires exactly one origin');
+ let last='';for(const p of added){check(exact(p,['slotId','widgetDigest','creationId','capsuleDigest'])&&typeof p.slotId==='string'&&S.test(p.slotId)&&p.slotId>last&&H.test(p.widgetDigest)&&H.test(p.creationId)&&H.test(p.capsuleDigest)&&newSlots.some(w=>w.id===p.slotId&&w.digest===p.widgetDigest),'exact sorted added slot origin required');last=p.slotId}
+ const origins=b.recipe.widgets.map(w=>{
+  const old=known.get(w.id);
+  if(old){const cap=source.rootCapsules.find(c=>c.digest===old.capsuleDigest);check(cap&&old.widgetDigest===w.digest,'changed inherited slot');return {slotId:w.id,capsule:cap.bytes}}
+  const p=added.find(x=>x.slotId===w.id),cap=resolveRoot(p.creationId,nodes,new Set());check(cap.digest===p.capsuleDigest&&cap.widgetDigest===w.digest,'added creator proof differs');return {slotId:w.id,capsule:cap.bytes};
+ });
+ const child=makeBoardProof(b.bytes,origins);check(canonical(addedBoardOrigins(source,child))===canonical(added),'added slot proof mismatch');return child;
+}
+function inspectExtended(v){
+ check(exact(v,['format','base','history','board','added','nodes'])&&exact(v.base,['proof','root','childBoard'])&&v.base.root?.format===BOARD_PROOF_FORMAT&&Array.isArray(v.history)&&v.history.length<MAX_PRIOR_ARRANGEMENTS&&Array.isArray(v.nodes)&&v.nodes.length<=MAX_BOARD_NODES,'closed bounded added-slot history');
+ const root=verify(v.base.root),nodes=new Map(v.base.root.nodes.map(n=>[n.creationId,decodeNode(n)]));let last='';
+ for(const n of v.nodes){const decoded=decodeNode(n);check(n.creationId>last&&!nodes.has(n.creationId)&&nodes.size<MAX_BOARD_NODES,'duplicate or excessive historical node');last=n.creationId;nodes.set(n.creationId,decoded)}
+ const baseTransfer=v.base.childBoard===null?root:remix(root,reconstructChild(root,v.base.childBoard));
+ let source=verifiedPublication(v.base.proof,baseTransfer);
+ for(let i=0;i<v.history.length;i++){
+  const stage=v.history[i],extended=stage?.format===ADDED_HISTORY_FORMAT;
+  check(exact(stage,['format','proof','board',...(extended?['added']:[])])&&(extended||(!source.transfer.extendedHistory&&stage.format===(i===0?SIGNED_REMIX_FORMAT:COMPACT_HISTORY_FORMAT))),'ordered reconstructible extended history required');
+  const child=extended?reconstructExtendedChild(source,stage.board,stage.added,nodes):reconstructChild(source,stage.board);
+  source=verifiedPublication(stage.proof,extended?extendedRemix(source,child):i===0?signedRemix(source,child):compactRemix(source,child));
+ }
+ return extendedRemix(source,reconstructExtendedChild(source,v.board,v.added,nodes));
+}
 function inspectCompact(v){
  check(exact(v,['format','base','history','board'])&&exact(v.base,['proof','root','childBoard'])&&v.base.root?.format===BOARD_PROOF_FORMAT&&Array.isArray(v.history)&&v.history.length>=1&&v.history.length<MAX_PRIOR_ARRANGEMENTS,'closed bounded flat signed history required');
  const root=verify(v.base.root),baseTransfer=v.base.childBoard===null?root:remix(root,reconstructChild(root,v.base.childBoard));
@@ -153,7 +207,7 @@ function inspectCompact(v){
 export function unsignedBoardTransfer(input){
  const b=Buffer.from(input);check(b.length>0&&b.length<=MAX_BOARD_PROOF,'board proof cap');
  const format=JSON.parse(decoder.decode(b))?.format;
- check(format===BOARD_PROOF_FORMAT||format===BOARD_REMIX_FORMAT||format===SIGNED_REMIX_FORMAT||format===COMPACT_HISTORY_FORMAT,'unsigned verified board transfer required');
+ check(format===BOARD_PROOF_FORMAT||format===BOARD_REMIX_FORMAT||format===SIGNED_REMIX_FORMAT||format===COMPACT_HISTORY_FORMAT||format===ADDED_HISTORY_FORMAT,'unsigned verified board transfer required');
  return inspectBoardProof(b);
 }
 export function inspectBoardProof(input){
@@ -162,6 +216,7 @@ export function inspectBoardProof(input){
  const v=JSON.parse(decoder.decode(b));let verified;
  if(v?.format===SIGNED_BOARD_FORMAT){
   check(exact(v,['format','proof','artifactChunks'])&&Array.isArray(v.artifactChunks)&&v.artifactChunks.length>=1&&v.artifactChunks.length<=6&&v.artifactChunks.every(x=>typeof x==='string'&&x.length>0&&x.length<=16384),'closed signed board publication schema');const b64=v.artifactChunks.join(''),artifact=Buffer.from(b64,'base64');check(artifact.toString('base64')===b64,'exact board artifact encoding required');verified=makeSignedBoardPublication(v.proof,artifact);
+ }else if(v?.format===ADDED_HISTORY_FORMAT){verified=inspectExtended(v);
  }else if(v?.format===COMPACT_HISTORY_FORMAT){verified=inspectCompact(v);
  }else if(v?.format===SIGNED_REMIX_FORMAT){
   check(exact(v,['format','sourceProof','sourceTransfer','board'])&&[BOARD_PROOF_FORMAT,BOARD_REMIX_FORMAT].includes(v.sourceTransfer?.format),'closed one-generation signed arrangement history required');
@@ -179,7 +234,9 @@ function arrangementSummary(v){
 }
 function compactReview(v){
  const prior=signedArrangementHistory(v.signedSource),base=prior[0].transfer,original=base.source??base;
- return 'Private multi-generation remix · '+prior.length+' prior signed arrangements; current child unsigned. Original tool creator proofs are verified once, unchanged.\nExact immediate signed source: '+v.signedSource.digest+'\nExact child transfer SHA-256: '+v.digest+'\n\nNEW ARRANGEMENT\n'+arrangementSummary(v)+'\n\nSIGNED ARRANGEMENT HISTORY (oldest first)\n'+prior.map((p,i)=>'Generation '+(i+1)+' · publisher key '+p.publisher+'\nCreation ID '+p.creationId+'\nSigned artifact SHA-256 '+p.descriptor.digest+'\nSigned capsule SHA-256 '+p.digest+'\n'+arrangementSummary(p)).join('\n\n')+'\n\nORIGINAL CREATOR PROOFS AND ORIGINAL ARRANGEMENT\n'+boardProofReview(original);
+ const initial=new Set(original.rootCapsules.map(c=>c.digest)),extra=v.rootCapsules.filter(c=>!initial.has(c.digest));
+ const addedReview=v.extendedHistory?'\n\nADDED SLOT ORIGINS (exact original proofs)\n'+extra.map(c=>'Creation '+c.creationId+' · publisher key '+c.publisher+' · capsule '+c.digest+' · artifact '+c.descriptor.digest+' · widget '+c.widgetDigest+' · CC0\nExact literal: '+inspectPackage(c.portable.recipe.widget).manifest.title+'\n'+inspectPackage(c.portable.recipe.widget).widget.blocks.map(b=>b.text).join('\n')+'\n'+(c.ancestry??[]).map(a=>'Ancestor '+a.creationId+' · key '+a.publisherKeyFingerprint+' · artifact '+a.artifactDigest+' · widget '+a.widgetDigest+' · '+a.license).join('\n')).join('\n\n'):'';
+ return 'Private multi-generation remix · '+prior.length+' prior signed arrangements; current child unsigned. Original tool creator proofs are verified once, unchanged.\nExact immediate signed source: '+v.signedSource.digest+'\nExact child transfer SHA-256: '+v.digest+'\n\nNEW ARRANGEMENT\n'+arrangementSummary(v)+'\n\nSIGNED ARRANGEMENT HISTORY (oldest first)\n'+prior.map((p,i)=>'Generation '+(i+1)+' · publisher key '+p.publisher+'\nCreation ID '+p.creationId+'\nSigned artifact SHA-256 '+p.descriptor.digest+'\nSigned capsule SHA-256 '+p.digest+'\n'+arrangementSummary(p)).join('\n\n')+'\n\nORIGINAL CREATOR PROOFS AND ORIGINAL ARRANGEMENT\n'+boardProofReview(original)+addedReview;
 }
 export function boardProofReview(v){
  if(v.publication)return 'Signed board publication · arrangement publisher key: '+v.publisher+'\nSigned creation ID: '+v.creationId+'\nSigned exact artifact SHA-256: '+v.descriptor.digest+'\nSigned board capsule SHA-256: '+v.digest+'\nThe publisher signs the arrangement and attribution, not the original tools or their authorship.\n\n'+boardProofReview(v.transfer);
