@@ -82,7 +82,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  }
  async function guardUnsignedExport(digests,remix=null){
   const {records,origins:s}=await draftMarkers();
-  check(!s.values.some(r=>digests.some(d=>containsWidget(r,d))),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
+  check(!s.values.some(r=>digests.some(d=>containsWidget(r,d))),"Signed recipient ancestry cannot be preserved in this unsigned export. Use Remix signed file or share the original signed capsule.");
   check(!records.some(r=>digests.includes(r.widgetDigest)&&(!remix||r.parentCreationId!==remix.creationId||r.parentCapsuleDigest!==remix.digest)),"Signed remix child must retain its exact admitted parent; unsigned export held.");
  }
  async function guardDraftInstall(digests){const raw=await privateRead(draftMarkerPath,MAX_REMIX_DRAFT_MARKERS,true),records=inspectRemixDraftMarkers(raw);check(!records.some(r=>digests.includes(r.widgetDigest)),"known signed remix child requires signed publication and reviewed transfer before install")}
@@ -109,7 +109,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const lineage=r=>r.ancestors?.length?"\nVerified ancestors (immediate to original):\n"+r.ancestors.map(a=>"Publisher key: "+a.publisherKeyFingerprint+"\nCreation ID: "+a.creationId+"\nArtifact: "+a.artifactDigest+"\nWidget: "+a.widgetDigest+" · "+a.license+(a.widgetDigest===digest?" · matches selected widget":"")).join("\n"):"";
   const all=rows.map(r=>base(r)+(r.widgetDigest===digest?"":"\nSelected version is a verified ancestor in this capsule.")+lineage(r)).join("\n\n");
   const detail=Buffer.byteLength(all)<=34000?all:rows.map(r=>base(r)+"\nVerified ancestor count: "+(r.ancestors?.length??0)).join("\n\n")+"\nFull chain detail exceeds this panel; explicitly reopen the retained signed files to review complete ancestry.";
-  return {text:"Verified signed origins · "+rows.length+" retained proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local; attributed recipient remix export is held.\n\n"+detail,status:"verified",count:rows.length};
+  return {text:"Verified signed origins · "+rows.length+" retained proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local. Use Remix signed file and separately admit the parent in Community; unsigned export is held.\n\n"+detail,status:"verified",count:rows.length};
  }
  async function exportBoard(bytes,digest){
   const entries=(await readdir(root)).filter(x=>/^board-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;

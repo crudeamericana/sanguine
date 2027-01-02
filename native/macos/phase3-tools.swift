@@ -1182,7 +1182,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         outer.reflectScrolledClipView(outer.contentView)
     }
     private func libraryOriginText(_ status:String,count:Int)->String{
-        if status=="verified",count>0,count<=128{return "Signed provenance · \(count) verified retained "+(count==1 ? "proof":"proofs")+" · recipient remix export held"}
+        if status=="verified",count>0,count<=128{return "Signed provenance · \(count) verified retained "+(count==1 ? "proof":"proofs")+" · unsigned export held"}
         if status=="none"{return "No retained signed origin for this exact version"}
         return "Signed provenance unavailable · export held"
     }
