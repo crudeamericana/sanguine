@@ -1765,7 +1765,16 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             guard alert.runModal() == .alertFirstButtonReturn,items.indices.contains(picker.indexOfSelectedItem) else{return}
             if self.canvasReview != nil || self.hasUnsavedLiteral || !self.canvasSource.isEmpty{guard self.confirm("Replace current private preview?","The unsaved preview is discarded only by this explicit review.") else{return}}
             self.reviewedBoardRequest(["kind":"canvas-board-proof-place-review","digest":items[picker.indexOfSelectedItem].digest],title:"Place this exact retained board?"){ok in
-                if ok{self.status.stringValue="Verified board placed. Original signed proofs retained.";self.revealWorkflow(self.arrangeWorkflow)}
+                if ok{
+                    // Re-read the installed declarations and authoritative board.
+                    // Return directly to the placed spatial content, not an empty stale tool menu.
+                    self.loadBoard{ready in
+                        self.status.stringValue=ready ? "Verified board placed. Original signed proofs retained.":"Board placement completed. Refresh to verify the installed tool list."
+                        guard ready,self.hosted,self.contentSurface.window===self.window else{return}
+                        self.createWorkflow?.setExpanded(false);self.arrangeWorkflow?.setExpanded(false)
+                        self.contentSurface.layoutSubtreeIfNeeded();_=self.spatialBoard.scrollToVisible(self.spatialBoard.bounds);_=self.window.makeFirstResponder(self.spatialBoard)
+                    }
+                }
             }
         }
     }

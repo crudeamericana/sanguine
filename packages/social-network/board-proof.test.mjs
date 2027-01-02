@@ -142,5 +142,5 @@ test('locked missing-tool install plan never activates a different/disabled inst
 test('native verified board Keep and Place are distinct explicit reviews, no publication handoff',async()=>{
  const src=await readFile(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8'),keep=src.slice(src.indexOf('@objc private func keepVerifiedBoard()'),src.indexOf('@objc private func reviewRetainedBoard()')),place=src.slice(src.indexOf('@objc private func reviewRetainedBoard()'),src.indexOf('@objc private func stageSignedRemix()'));
  assert.match(keep,/reviewedBoardRequest\(\["kind":"canvas-board-proof-retain-review"/);assert.doesNotMatch(keep,/canvas-board-proof-place-review|offerCanvasExport/);
- assert.match(place,/request\(\["kind":"publication-retained-boards"\]\)/);assert.match(place,/reviewedBoardRequest\(\["kind":"canvas-board-proof-place-review"/);assert.doesNotMatch(place,/offerCanvasExport/);
+ assert.match(place,/request\(\["kind":"publication-retained-boards"\]\)/);assert.match(place,/reviewedBoardRequest\(\["kind":"canvas-board-proof-place-review"/);assert.doesNotMatch(place,/offerCanvasExport/);assert.match(place,/self\.loadBoard\{ready in/);assert.match(place,/makeFirstResponder\(self\.spatialBoard\)/);
 });
