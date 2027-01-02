@@ -58,7 +58,7 @@ function verify(value){
  }
  check(placements.every(p=>allOrigins.get(p.widgetDigest)?.size===1),'ambiguous signed widget origin');
  const bytes=Buffer.from(enc(value));check(bytes.length<=MAX_BOARD_PROOF,'board proof cap');
- return {bytes,digest:sha256(bytes),board,placements,proofCount:nodes.size};
+ return {bytes,digest:sha256(bytes),board,placements,proofCount:nodes.size,rootCapsules:[...cache.values()].sort((a,b)=>a.creationId.localeCompare(b.creationId))};
 }
 export function makeBoardProof(boardBytes,origins){
  const board=boardRecipe(boardBytes);check(Array.isArray(origins)&&origins.length===board.recipe.widgets.length,'one verified origin per placement required');
@@ -77,5 +77,5 @@ export function inspectBoardProof(input){
 }
 export function boardProofReview(v){
  const lines=v.placements.map(p=>{const w=v.board.recipe.widgets.find(w=>w.id===p.slotId),widget=inspectPackage(w.widget);return p.title+' · slot '+p.slotId+'\nWidget: '+p.widgetDigest+'\nOriginal signed creation: '+p.creationId+'\nPublisher key: '+p.publisherKeyFingerprint+'\nArtifact: '+p.artifactDigest+'\nExact source capsule: '+p.capsuleDigest+'\nCC0 · '+p.ancestors.length+' ancestors\n'+'Placement: '+w.size+(w.rect?' · '+JSON.stringify(w.rect):'')+'\nExact literal: '+widget.manifest.title+'\n'+widget.widget.blocks.map(b=>b.text).join('\n')+'\n'+p.ancestors.map(a=>'Ancestor '+a.creationId+' · key '+a.publisherKeyFingerprint+' · artifact '+a.artifactDigest+' · widget '+a.widgetDigest+' · '+a.license).join('\n')});
- return 'Verified board: '+v.board.recipe.title+'\nDescription: '+v.board.recipe.description+'\nUnsigned arrangement attribution claim: '+v.board.recipe.author+'\n'+v.placements.length+' slots · '+v.proofCount+' unique signed proofs · CC0\nEvery placement verifies against the exact original signed literal bytes. Arrangement itself is not signed; a key is not verified personhood. No placement, installation, publication, execution, network or seeding.\n\n'+lines.join('\n\n')+'\n\nExact board SHA-256: '+v.board.digest+'\nExact transfer SHA-256: '+v.digest+'\nBytes: '+v.bytes.length;
+ return 'Verified board: '+v.board.recipe.title+'\nDescription: '+v.board.recipe.description+'\nUnsigned arrangement attribution claim: '+v.board.recipe.author+'\n'+v.placements.length+' slots · '+v.proofCount+' unique signed proofs · CC0\nEvery placement verifies against the exact original signed literal bytes. Arrangement itself is not signed; a key is not verified personhood. Verification alone does not authorize placement, installation, publication, execution, network or seeding.\n\n'+lines.join('\n\n')+'\n\nExact board SHA-256: '+v.board.digest+'\nExact transfer SHA-256: '+v.digest+'\nBytes: '+v.bytes.length;
 }

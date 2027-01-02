@@ -8,7 +8,7 @@ import {canonical} from '../app-framework/protocol.mjs';
 import {checkedRect,defaultRect} from '../app-framework/board-geometry.mjs';
 import {applyBoardActions,inspectBoardProposal} from '../app-framework/board-actions.mjs';
 import {createBoardHistory} from './board-history.mjs';
-import {boardProofReview} from '../social-network/board-transfer.mjs';
+import {boardProofReview,inspectBoardProof,MAX_BOARD_PROOF} from '../social-network/board-transfer.mjs';
 const HEADER='paradise-canvas-board-v2\n',HEADER3='paradise-canvas-board-v3\n', SEP='\x1e', MAX=5000, H=/^[a-f0-9]{64}$/, SLOT=/^[a-f0-9]{32}$/;
 const check=(ok,m='invalid canvas board')=>{if(!ok)throw Error(m)};
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -25,7 +25,7 @@ export function decodeBoard(raw){
  const body=raw.slice((v3?HEADER3:HEADER).length);if(!body){check(!v3,'empty v3 board is not canonical');return []}
  check(body.endsWith(SEP));const rows=body.slice(0,-1).split(SEP).map(s=>{const a=s.indexOf('\n'),b=s.indexOf('\n',a+1),c=s.indexOf('\n',b+1);check(a>0&&b>a&&c>b);let start=c+1,rect;if(v3){const d=s.indexOf('\n',start);check(d>start);const parts=s.slice(start,d).split(',');check(parts.length===4&&parts.every(x=>/^(0|[1-9][0-9]{0,3})$/.test(x)));const [x,y,w,h]=parts.map(Number);rect=checkedRect({x,y,w,h});start=d+1}return {id:s.slice(0,a),digest:s.slice(a+1,b),size:s.slice(b+1,c),text:s.slice(start),...(rect?{rect}:{})}});check(encodeBoard(rows)===raw);return rows;
 }
-export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,buildVerifiedBoard,guardUnsignedExport=async()=>{},guardDraftInstall=async()=>{},now=Date.now}){
+export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,buildVerifiedBoard,preflightRetention,retainVerifiedBoard,readRetainedBoard,guardUnsignedExport=async()=>{},guardDraftInstall=async()=>{},now=Date.now}){
  const path=workspace&&join(workspace,'canvas-board.txt');let ticket=null,remix=null;
  const reply=(message,extra={})=>({ok:true,count:0,text:message,...extra});
  async function current(){check(path,'workspace unavailable');const raw=await privateRead(path,MAX,true);return {raw,rows:raw===null?[]:decodeBoard(raw)}}
@@ -116,6 +116,18 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    if(verified){check(typeof buildVerifiedBoard==='function','verified board proof unavailable');const v=await buildVerifiedBoard(portable);return review(c.raw,c.raw,boardProofReview(v)+'\nSave an inert transfer file only.',{verifiedBoard:portable.bytes,proofDigest:v.digest},{actor:'human',kind:'batch',undoOf:null},c.revision)}
    return review(c.raw,c.raw,'Export only the selected CC0 widgets as a portable board file. Nothing published.\n'+portable.bytes,{export:portable.bytes,digest:portable.digest},{actor:'human',kind:'batch',undoOf:null},c.revision);
   }
+  if(m.kind==='canvas-board-proof-retain-review'){
+   ticket=null;check(!remix&&exact(m,['kind','path']),'select exact verified board transfer');
+   const {c}=await checked(),v=inspectBoardProof(await readSelected(m.path,MAX_BOARD_PROOF));await preflightRetention(v);
+   return review(c.raw,c.raw,'Keep exact verified transfer and original signed proofs privately. No tool installation or placement.\n\n'+boardProofReview(v),{retainPath:m.path,proofDigest:v.digest},{actor:'human',kind:'batch',undoOf:null},c.revision);
+  }
+  if(m.kind==='canvas-board-proof-place-review'){
+   ticket=null;check(!remix&&exact(m,['kind','digest']),'select exact retained board');
+   const {c}=await checked();check(c.rows.length===0,'Canvas already contains tools; no board overwrite. Keep this transfer for later.');
+   const v=await readRetainedBoard(m.digest),items=v.board.recipe.widgets.map(w=>({bytes:w.widget,approval:{digest:w.digest,resources:[]}})),plan=store.planMissingBatch(items);
+   const after=encodeBoard(draftRows(v.board));
+   return review(c.raw,after,'Place this exact retained board into the empty Canvas. Original legacy view is preserved. Install absent inert tools: '+(plan.missing.join(', ')||'none')+'; reuse exact active tools: '+(plan.reused.join(', ')||'none')+'. If interrupted, approved tools may remain saved; no automatic placement resumes.\n\n'+boardProofReview(v),{placeDigest:v.digest,storeRevision:plan.revision},{actor:'human',kind:'import',undoOf:null},c.revision);
+  }
   if(m.kind==='canvas-board-import-review'){
    ticket=null;const {c}=await checked();check(exact(m,['kind','path']));
    const portable=inspectPortableBoard(await readSelected(m.path,128*1024));
@@ -124,6 +136,20 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
   }
   if(m.kind==='canvas-board-apply'){
    const p=ticket;ticket=null;const t=now();check(exact(m,['kind','reviewTicket','reviewDigest','licenseReviewed'])&&p&&m.licenseReviewed===true&&m.reviewTicket===p.id&&m.reviewDigest===p.digest&&Number.isSafeInteger(t)&&t>=p.issued&&t<=p.issued+120000,'fresh board review required');const {c}=await checked();check(c.raw===p.before&&c.revision===p.observedRevision,'board changed; review again');
+   if(p.extra.retainPath){
+    const v=inspectBoardProof(await readSelected(p.extra.retainPath,MAX_BOARD_PROOF));check(v.digest===p.extra.proofDigest,'selected board transfer changed; review again');
+    const retainedPath=await retainVerifiedBoard(v);return reply('Verified board and original proofs kept privately. Nothing installed or placed.',{retainedBoardDigest:v.digest,retainedBoardPath:retainedPath});
+   }
+   let placedBoardItems=null;
+   if(p.extra.placeDigest){
+    check(c.rows.length===0,'Canvas already contains tools; no board overwrite');
+    const v=await readRetainedBoard(p.extra.placeDigest);check(encodeBoard(draftRows(v.board))===p.after,'retained board placement changed');
+    placedBoardItems=v.board.recipe.widgets.map(w=>({bytes:w.widget,approval:{digest:w.digest,resources:[]}}));
+    // Original proof bytes and index must already be durable and verified.
+    // Store transaction rejects all existing-ID conflicts under its own lock.
+    store.installMissingBatch(placedBoardItems,p.extra.storeRevision);
+    const plan=store.planMissingBatch(placedBoardItems);check(plan.missing.length===0,'approved exact tools unavailable');
+   }
    if(p.extra.verifiedBoard){
     const portable=inspectPortableBoard(p.extra.verifiedBoard);
     // Confirm verifies package bytes, exact board revision, origin index and
@@ -142,6 +168,9 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    if(pending){
     // Revalidate immediately before the guarded private projection write.
     verifyAdded(p.extra.added);
+    if(placedBoardItems){
+     const v=await readRetainedBoard(p.extra.placeDigest);check(encodeBoard(draftRows(v.board))===after&&store.planMissingBatch(placedBoardItems).missing.length===0,'retained board proofs or tools changed');
+    }
     if(after===null)await remove(workspace,path,c.raw);else await atomic(workspace,path,after,MAX,c.raw);
     const actual=await current();await history.commit(pending,actual.raw);
     return status(actual,await history.read(actual.raw));

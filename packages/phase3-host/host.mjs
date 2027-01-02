@@ -66,6 +66,10 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
   try{await verifyWorkspace();
    if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
+   if(m.kind==="publication-retained-boards"){
+    if(Object.keys(m).length!==2)throw Error("invalid retained board list request");
+    const retainedBoards=await canvas.retainedBoards();return {...result("Verified retained boards",retainedBoards.length),retainedBoards};
+   }
    if(m.kind==="publication-board-proof-preview"){
     if(Object.keys(m).length!==3||typeof m.path!=="string")throw Error("explicit verified board selection required");
     const v=inspectBoardProof(await readSelected(m.path,MAX_BOARD_PROOF));

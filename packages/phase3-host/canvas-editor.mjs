@@ -11,7 +11,7 @@ import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExp
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
-import {makeBoardProof} from "../social-network/board-transfer.mjs";
+import {makeBoardProof,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -136,6 +136,46 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   }
   return makeBoardProof(portable.bytes,result);
  }
+ // Provenance-first retained transfer, never a placement or social import.
+ const retainedName=/^retained-board-([a-f0-9]{64})\.json$/,RETAINED_CAP=32;
+ async function retainedPath(digest){check(typeof digest==="string"&&hex.test(digest),"exact retained board digest required");return join(root,"retained-board-"+digest+".json")}
+ async function readRetainedBoard(digest){
+  const v=inspectBoardProof(await privateRead(await retainedPath(digest),MAX_BOARD_PROOF));check(v.digest===digest,"retained board changed");
+  const rebuilt=await buildVerifiedBoard(v.board);check(rebuilt.digest===v.digest,"retained board provenance changed");return v
+ }
+ async function preflightRetention(v){
+  const {records,origins}=await draftMarkers();
+  for(const p of v.placements){
+   check(!records.some(r=>r.widgetDigest===p.widgetDigest),"Reviewed remix draft conflicts with retained board origin.");
+   for(const r of origins.values){
+    if(r.widgetDigest===p.widgetDigest)check(r.creationId===p.creationId,"Existing signed creator conflict; board retention held.");
+    for(const a of r.ancestors??[])if(a.widgetDigest===p.widgetDigest)check(a.creationId===p.creationId,"Existing signed ancestor conflict; board retention held.");
+   }
+  }
+  const names=(await readdir(root)).filter(n=>retainedName.test(n));
+  check(names.length<=RETAINED_CAP&&(names.includes("retained-board-"+v.digest+".json")||names.length<RETAINED_CAP),"retained board quota");
+  const receipts=(await readdir(root)).filter(n=>receiptName.test(n)),newCaps=v.rootCapsules.filter(c=>!receipts.includes("signed-creation-"+c.digest+".json"));
+  let used=0;for(const n of receipts){const s=await lstat(join(root,n));check(s.isFile()&&s.nlink===1&&s.uid===process.getuid?.()&&(s.mode&0o077)===0,"unsafe receipt file");used+=s.size}
+  check(receipts.length+newCaps.length<=128&&used+newCaps.reduce((n,c)=>n+c.bytes.length,0)<=8*1024*1024,"signed receipt quota");
+  const old=await privateRead(await retainedPath(v.digest),MAX_BOARD_PROOF,true);check(old===null||old===v.bytes.toString(),"retained board collision");
+ }
+ async function retainVerifiedBoard(v){
+  await preflightRetention(v);
+  // Existing receipt path is idempotent. If interrupted, orphan valid original
+  // proofs are safe and scanned at startup; no tool or board was installed.
+  for(const cap of v.rootCapsules)await keepSignedProof(cap);
+  const rebuilt=await buildVerifiedBoard(v.board);check(rebuilt.digest===v.digest,"retained board provenance differs");
+  const dest=await retainedPath(v.digest),old=await privateRead(dest,MAX_BOARD_PROOF,true);
+  if(old!==null){check(old===v.bytes.toString(),"retained board collision");return dest}
+  const tmp=join(root,".retained-board-"+randomBytes(16).toString("hex"));
+  try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+  return dest
+ }
+ async function retainedBoards(){
+  const names=(await readdir(root)).filter(n=>retainedName.test(n)).sort();check(names.length<=RETAINED_CAP,"retained board quota");
+  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length})}
+  return result
+ }
  async function exportBoard(bytes,digest,verified=false){
   const entries=(await readdir(root)).filter(x=>/^(?:board|verified-board)-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
   for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}
@@ -143,7 +183,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const dest=join(root,(verified?"verified-board-":"board-")+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
   try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return dest
  }
- const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,buildVerifiedBoard,guardUnsignedExport,guardDraftInstall,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
+ const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,buildVerifiedBoard,preflightRetention,retainVerifiedBoard,readRetainedBoard,guardUnsignedExport,guardDraftInstall,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
  const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
  const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
  async function history(){
@@ -307,5 +347,5 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    default:fail("unsupported canvas editor action");
   }
  }
- return {perform,initializeProvenance,enrichLibrary,signedOriginDetails,cancel(){pending=null;candidate=null;board.cancel()}}
+ return {perform,retainedBoards,initializeProvenance,enrichLibrary,signedOriginDetails,cancel(){pending=null;candidate=null;board.cancel()}}
 }

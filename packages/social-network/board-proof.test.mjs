@@ -12,6 +12,7 @@ import {createPortableBoard} from '../app-framework/portable-board.mjs';
 import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
 import {inspectCreation} from './creation-artifact.mjs';
 import {createWorkspaceHost} from '../phase3-host/host.mjs';
+import {AppStore} from '../app-framework/store.mjs';
 const enc=v=>canonical(v)+'\n';
 const key=()=>generateKeyPairSync('ed25519').privateKey;
 const widget=n=>makePackage({id:'board-proof-'+n,version:'1.0.0',title:'Signed tool '+n,license:'CC0-1.0',blocks:[{type:'text',text:'Synthetic literal '+n}]});
@@ -82,7 +83,64 @@ test('actual host: exact board review, all-signed export, tampered/missing/ambig
 test('native verified board export and recipient preview do not create a publication handoff or install action',async()=>{
  const src=await readFile(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8');
  assert.match(src,/reviewedBoardRequest\(\["kind":"canvas-board-proof-export-review"/);
- const preview=src.slice(src.indexOf('@objc private func previewVerifiedBoard()'),src.indexOf('@objc private func stageSignedRemix()'));
+ const preview=src.slice(src.indexOf('@objc private func previewVerifiedBoard()'),src.indexOf('@objc private func keepVerifiedBoard()'));
  assert.match(preview,/request\(\["kind":"publication-board-proof-preview","path":url.path\]\)/);
  assert.doesNotMatch(preview,/canvas-board-apply|canvas-keep|publish|install\(/);
+});
+
+test('recipient retention is provenance-first, restart-safe, exact separate empty-board placement; stale/tampered/cancel/replay and populated overwrite held',async t=>{
+ const d=await realpath(await mkdtemp(join(tmpdir(),'retained-board-'))),root=join(d,'host'),work=join(d,'workspace'),appStoreRoot=join(d,'store'),a=signed('retain-alpha'),b=signed('retain-beta',key(),a),v=makeBoardProof(board([a.cap,b.cap]).bytes,origins([a.cap,b.cap])),selected=join(d,'received.json');
+ await writeFile(selected,v.bytes,{mode:0o600});
+ let h=await createWorkspaceHost(root,{workspaceRoot:work,appStoreRoot});t.after(async()=>{await h.close();await rm(d,{recursive:true,force:true})});
+ const call=(kind,extra={})=>h.perform({kind,approved:true,...extra}),apply=p=>call('canvas-board-apply',{reviewTicket:p.reviewTicket,reviewDigest:p.reviewDigest,licenseReviewed:true});
+ const retain=()=>call('canvas-board-proof-retain-review',{path:selected}),place=()=>call('canvas-board-proof-place-review',{digest:v.digest}),list=async()=>(await call('publication-retained-boards')).retainedBoards;
+ const status=()=>call('canvas-board-status'),file=join(root,'retained-board-'+v.digest+'.json'),capPath=c=>join(root,'signed-creation-'+c.digest+'.json');
+ await assert.rejects(place());let p=await retain();await call('canvas-board-cancel');await assert.rejects(apply(p),/fresh board review/);assert.deepEqual(await list(),[]);
+ p=await retain();await writeFile(selected,'changed',{mode:0o600});await assert.rejects(apply(p));await writeFile(selected,v.bytes,{mode:0o600});
+ // Interrupted earlier retention may leave authentic original proof bytes only.
+ // Startup verifies them, then a FRESH explicit review completes retention.
+ await h.close();await writeFile(capPath(a.cap),a.cap.bytes,{mode:0o600});h=await createWorkspaceHost(root,{workspaceRoot:work,appStoreRoot});
+ assert.deepEqual(await list(),[]);assert.deepEqual((await call('publication-library')).library,[]);
+ p=await retain();const kept=await apply(p);assert.equal(kept.retainedBoardDigest,v.digest);assert.equal(kept.retainedBoardPath,file);
+ await assert.rejects(apply(p));assert.deepEqual(await readFile(file),v.bytes);assert.equal((await stat(file)).mode&0o777,0o600);
+ for(const c of [a.cap,b.cap])assert.deepEqual(await readFile(capPath(c)),c.bytes);
+ assert.equal((await status()).boardItems.length,0);assert.deepEqual((await call('publication-library')).library,[]);
+ await h.close();h=await createWorkspaceHost(root,{workspaceRoot:work,appStoreRoot});assert.deepEqual(await list(),[{digest:v.digest,title:v.board.recipe.title,slots:2}]);
+ // Retention is immutable/idempotent and still never places.
+ await apply(await retain());assert.equal((await status()).boardItems.length,0);
+ const index=join(root,'signed-origin-index.json');assert.equal((await stat(index)).mode&0o777,0o600);
+ p=await place();await call('canvas-board-cancel');await assert.rejects(apply(p),/fresh board review/);
+ p=await place();await writeFile(file,'changed',{mode:0o600});await assert.rejects(apply(p));await writeFile(file,v.bytes,{mode:0o600});
+ p=await place();await writeFile(capPath(b.cap),'changed',{mode:0o600});await assert.rejects(apply(p),/provenance unavailable/);await writeFile(capPath(b.cap),b.cap.bytes,{mode:0o600});
+ const store=new AppStore(appStoreRoot),unrelated=inspectPackage(widget('unrelated-store'));p=await place();store.install(unrelated.bytes,{digest:unrelated.digest,resources:[]});await assert.rejects(apply(p),/installed tools changed/);
+ assert.equal((await status()).boardItems.length,0);assert.equal((await call('publication-library')).library.length,1);
+ p=await place();assert.match(p.text,/Install absent inert tools: board-proof-retain-alpha, board-proof-retain-beta/);const placed=await apply(p);
+ assert.deepEqual(placed.boardItems.map(w=>({id:w.id,digest:w.digest,rect:w.rect})),v.board.recipe.widgets.map(w=>({id:w.id,digest:w.digest,rect:w.rect})));
+ assert.equal((await call('publication-library')).library.length,3);await assert.rejects(apply(p));
+ const before=await readFile(join(work,'canvas-board.txt'));await assert.rejects(place(),/no board overwrite/);
+ // Keeping another board is safe even with a populated board and library.
+ const c=signed('retain-gamma'),other=makeBoardProof(board([c.cap]).bytes,origins([c.cap])),otherPath=join(d,'other.json');await writeFile(otherPath,other.bytes,{mode:0o600});
+ await apply(await call('canvas-board-proof-retain-review',{path:otherPath}));assert.deepEqual(await readFile(join(work,'canvas-board.txt')),before);assert.equal((await call('publication-library')).library.length,3);
+ assert.equal((await list()).length,2);await assert.rejects(call('canvas-board-proof-place-review',{digest:other.digest}),/no board overwrite/);
+ // No unsigned downgrade, even after reopening exact board and store.
+ await h.close();h=await createWorkspaceHost(root,{workspaceRoot:work,appStoreRoot});assert.deepEqual(await readFile(join(work,'canvas-board.txt')),before);
+ const args={ids:(await status()).boardItems.map(w=>w.id),title:'Re-export',description:'Exact retained board',author:'Local',rightsConfirmed:true};
+ await assert.rejects(call('canvas-board-export-review',args),/Signed recipient ancestry/);
+ const exported=await apply(await call('canvas-board-proof-export-review',args));assert.equal(inspectBoardProof(await readFile(exported.exportPath)).proofCount,2);
+});
+
+test('locked missing-tool install plan never activates a different/disabled installed version and rejects stale plans atomically',async t=>{
+ const d=await realpath(await mkdtemp(join(tmpdir(),'missing-store-')));t.after(()=>rm(d,{recursive:true,force:true}));
+ const s=new AppStore(d),a=inspectPackage(widget('unique')),b=inspectPackage(widget('second')),item=p=>({bytes:p.bytes,approval:{digest:p.digest,resources:[]}});
+ let plan=s.planMissingBatch([item(a),item(a),item(b)]);assert.deepEqual(plan.missing,[a.manifest.id,b.manifest.id]);
+ s.install(a.bytes,item(a).approval);assert.throws(()=>s.installMissingBatch([item(a),item(b)],plan.revision),/changed/);assert.equal(s.list().length,1);
+ plan=s.planMissingBatch([item(a),item(b)]);assert.deepEqual(plan.reused,[a.manifest.id]);s.installMissingBatch([item(a),item(b)],plan.revision);assert.equal(s.list().length,2);
+ s.disable(a.manifest.id);const before=await readFile(join(d,'state.json'));assert.throws(()=>s.planMissingBatch([item(a)]),/conflicts/);assert.deepEqual(await readFile(join(d,'state.json')),before);
+ const v=inspectPackage(makePackage({id:b.manifest.id,version:'2.0.0',title:'Different version',license:'CC0-1.0',blocks:[{type:'text',text:'New version'}]}));assert.throws(()=>s.planMissingBatch([item(v)]),/conflicts/);assert.deepEqual(await readFile(join(d,'state.json')),before);
+});
+
+test('native verified board Keep and Place are distinct explicit reviews, no publication handoff',async()=>{
+ const src=await readFile(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8'),keep=src.slice(src.indexOf('@objc private func keepVerifiedBoard()'),src.indexOf('@objc private func reviewRetainedBoard()')),place=src.slice(src.indexOf('@objc private func reviewRetainedBoard()'),src.indexOf('@objc private func stageSignedRemix()'));
+ assert.match(keep,/reviewedBoardRequest\(\["kind":"canvas-board-proof-retain-review"/);assert.doesNotMatch(keep,/canvas-board-proof-place-review|offerCanvasExport/);
+ assert.match(place,/request\(\["kind":"publication-retained-boards"\]\)/);assert.match(place,/reviewedBoardRequest\(\["kind":"canvas-board-proof-place-review"/);assert.doesNotMatch(place,/offerCanvasExport/);
 });

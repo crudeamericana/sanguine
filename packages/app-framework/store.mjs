@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {inspectPackage,approvedPackage,renderWidget,canonical} from './protocol.mjs';
+import {inspectPackage,approvedPackage,renderWidget,canonical,sha256} from './protocol.mjs';
 const MAX_STATE=4*1024*1024, MAX_APPS=16, MAX_VERSIONS=4;
 function check(ok,m){if(!ok)throw new Error(m);}
 const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
@@ -97,6 +97,40 @@ export class AppStore {
    const record={bytes:p.bytes,approval:{digest:p.digest,resources:p.resources}};packages.set(record,p);a.versions.push(record);
    a.active=a.versions.length-1;a.enabled=true;return p.digest;
   }));
+ }
+ // Verified board placement can only add absent IDs or reuse exact enabled
+ // active declarations; never switch versions, revive disabled tools, or
+ // overwrite an existing app. Recheck the complete store under its own lock.
+ #missingValues(items){
+  check(Array.isArray(items)&&items.length>0&&items.length<=4,'invalid exact install batch');
+  const unique=new Map();
+  for(const {bytes,approval} of items){
+   const p=approvedPackage(inspectPackage(bytes),approval),old=unique.get(p.manifest.id);
+   check(p.resources.length===0&&p.manifest.toolchain==='data-v1'&&p.bytes.source===p.bytes.artifact&&p.widget.blocks.every(b=>b.type==='text'),'only inert literal tools');
+   check(!old||old.digest===p.digest&&canonical(old.bytes)===canonical(p.bytes),'conflicting board app ID');unique.set(p.manifest.id,p);
+  }
+  return [...unique.values()];
+ }
+ #missingPlan(state,values,packages=null){
+  const missing=[],reused=[];
+  for(const p of values){
+   const a=state.apps.find(x=>x.id===p.manifest.id);
+   if(!a){missing.push(p.manifest.id);continue}
+   const record=a.versions[a.active],active=packages?.get(record)??this.#verified(record);
+   check(a.enabled&&active.digest===p.digest&&canonical(active.bytes)===canonical(p.bytes),'Existing tool conflicts; no version activation or overwrite.');
+   reused.push(p.manifest.id);
+  }
+  check(state.apps.length+missing.length<=MAX_APPS,'app count cap');
+  return {revision:sha256(canonical(state)),missing,reused};
+ }
+ planMissingBatch(items){return this.#missingPlan(this.#read(),this.#missingValues(items))}
+ installMissingBatch(items,revision){
+  const values=this.#missingValues(items);check(typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision),'exact store review required');
+  return this.#update((s,packages)=>{
+   const plan=this.#missingPlan(s,values,packages);check(plan.revision===revision,'installed tools changed; review again');
+   for(const p of values){if(!plan.missing.includes(p.manifest.id))continue;const record={bytes:p.bytes,approval:{digest:p.digest,resources:[]}};packages.set(record,p);s.apps.push({id:p.manifest.id,enabled:true,active:0,versions:[record]})}
+   return plan;
+  });
  }
  list(){return this.#read().apps.map(a=>({id:a.id,enabled:a.enabled,version:this.#verified(a.versions[a.active]).manifest.version,versions:a.versions.length}));}
  // Only verified enabled metadata, never widget bodies, source, grants or paths.
