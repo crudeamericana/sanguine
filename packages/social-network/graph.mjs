@@ -8,13 +8,14 @@ import {createCosmetics} from './cosmetics.mjs';
 import {createLivingProfiles} from './living-profile.mjs';
 import {createRecapState} from './recap.mjs';
 import {validateCreationDescriptor} from './creation-artifact.mjs';
+import {inspectBoardProof} from './board-transfer.mjs';
 import {admittedCapsule,capsuleNodes} from './creation-capsule.mjs';
 const H=/^[0-9a-f]{64}$/;
 const fields=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 
 const MAX_EVENTS=768, MAX_BYTES=4*1024*1024;
 const scopeFor=kind=>{
- if(kind.startsWith('repo.')||(kind==='publish.release'||kind==='publish.creation'||kind==='creation.admit'))return 'publish';
+ if(kind.startsWith('repo.')||(kind==='publish.release'||kind==='publish.creation'||kind==='creation.admit'||kind==='creation.board-admit'))return 'publish';
  if(kind.startsWith('room.'))return 'room';
  if(kind.startsWith('seed.'))return 'seed';
  return ({'feed.reply':'comment','feed.repost':'repost','feed.follow':'follow','feed.like':'like'})[kind]??'post';
@@ -38,7 +39,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   const identity=createIdentityState({verifyPersonhood});
   const publication=createPublicationState({hasIdentity:id=>identity.has(id)});
   const publicRelease=id=>{const r=publication.publicRelease(id);return r&&r.share===true?{id:r.id,author:r.actor,projectId:r.repo,title:r.title,description:r.description,version:r.version,visibility:'public',share:true}:null};
-  const creations=new Map(),profileMedia=new Map(),admissions=new Map();
+  const creations=new Map(),profileMedia=new Map(),admissions=new Map(),boardAdmissions=new Map();
   const publicCreation=id=>{const c=creations.get(id);if(!c||!identity.has(c.actor))return null;const {title,description,version,kind,digest,size,license,previous}=c.descriptor;return {id,actor:c.actor,title,description,version,kind,digest,size,license,previous,visibility:'public',postType:c.postType}};
   const feed=createFeedState({hasIdentity:id=>identity.has(id),publicRelease,publicProject:id=>publication.publicProject?.(id)??null,publicCreation});
   function admittedParent(id,actor,viewer=actor){
@@ -55,10 +56,23 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
    for(const n of capsuleNodes(cap)){const cid=recordId(n.proof);if(creations.has(cid)&&!creationView(cid,actor))throw Error('known signed ancestor unavailable')}
    return cap;
   }
+  function boardSourceVisibility(cap,actor){
+   if(creations.has(cap.creationId)&&!creationView(cap.creationId,actor))throw Error('known signed arrangement unavailable');
+   for(const root of cap.rootCapsules)for(const n of capsuleNodes(root)){const cid=recordId(n.proof);if(creations.has(cid)&&!creationView(cid,actor))throw Error('known signed creator unavailable')}
+  }
+  function previewBoardAdmission(actor,capsule){
+   const cap=inspectBoardProof(Buffer.from(canonical(capsule)+'\n'));
+   if(!cap.publication||cap.transfer.signedSource)throw Error('one prior signed arrangement required');
+   boardSourceVisibility(cap,actor);
+   if(boardAdmissions.has(actor+':'+cap.creationId)||boardAdmissions.size>=16)throw Error('signed board source already admitted or quota');
+   return cap;
+  }
+  function admittedBoard(id,actor,viewer=actor){const cap=boardAdmissions.get(actor+':'+id);if(!cap)return null;boardSourceVisibility(cap,actor);if(viewer!==actor)boardSourceVisibility(cap,viewer);return cap}
   function creationInput(actor,p){
    if(!fields(p,['postType','descriptor'])||!['publish','photo','video'].includes(p.postType))throw Error('invalid creation');
    const d=validateCreationDescriptor(p.descriptor);if(d.kind==='board'&&(p.postType!=='publish'||[...creations.values()].some(c=>c.actor===actor&&c.descriptor.kind==='board'&&c.descriptor.digest===d.digest)))throw Error('board Publish required or exact arrangement already published');if(p.postType==='photo'&&d.kind!=='image'||p.postType==='video'&&d.kind!=='video')throw Error('media mismatch');
-   if(d.previous!==null){
+   if(d.kind==='board'&&d.previous!==null){const cap=admittedBoard(d.previous,actor);if(!cap||cap.digest!==d.preview.sourceDigest||cap.creationId!==d.preview.sourceCreationId||cap.descriptor.digest===d.digest)throw Error('explicit exact signed board source admission required')}
+   else if(d.previous!==null){
     const parent=creations.get(d.previous);
     if(parent){if(parent.descriptor.kind==='board'||!feed.profile(parent.actor,actor)||parent.descriptor.license!==d.license||parent.actor===actor&&parent.descriptor.version===d.version)throw Error('prior creation unavailable or version unchanged')}
     else{
@@ -74,6 +88,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
   function dispatch(e){
    if(e.kind.startsWith('identity.'))return identity.apply(e);
    if(!identity.has(e.actor)||!identity.authorize(e.actor,scopeFor(e.kind)))throw Error('scope denied');
+   if(e.kind==='creation.board-admit'){const p=e.payload;if(!fields(p,['capsule']))throw Error('invalid signed board source admission');const cap=previewBoardAdmission(e.actor,p.capsule);boardAdmissions.set(e.actor+':'+cap.creationId,cap);return recordId(e)}
    if(e.kind==='creation.admit'){const p=e.payload;if(!fields(p,['capsule']))throw Error('invalid ancestry admission');const cap=previewAdmission(e.actor,p.capsule);admissions.set(e.actor+':'+cap.creationId,cap);return recordId(e)}
    if(e.kind==='publish.creation'){const p=creationInput(e.actor,e.payload),id=recordId(e);if(creations.size>=128)throw Error('creation bound');creations.set(id,{...p,actor:e.actor});feed.addCreation(id);return id}
    if(e.kind==='profile.media'){const p=e.payload;if(!fields(p,['slot','creationId'])||!['avatar','banner','audio'].includes(p.slot)||p.creationId!==null&&(!H.test(p.creationId)||creations.get(p.creationId)?.actor!==e.actor||creations.get(p.creationId)?.descriptor.kind!==(p.slot==='audio'?'audio':'image')))throw Error('invalid profile media');const m=profileMedia.get(e.actor)??{};profileMedia.set(e.actor,{...m,[p.slot]:p.creationId});return recordId(e)}
@@ -87,7 +102,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
    throw Error('unknown event');
   }
   for(const e of records)dispatch(e);
-  return {identity,publication,feed,living,profilePreview,dispatch,publicCreation,creationView,creationInput,profileMedia,previewAdmission,admittedParent};
+  return {identity,publication,feed,living,profilePreview,dispatch,publicCreation,creationView,creationInput,profileMedia,previewAdmission,admittedParent,previewBoardAdmission,admittedBoard};
  }
  let state=build(history);
  function retainedProfile(s,id){const e=s.living.publicRecord(id);if(!e||!s.feed.profile(e.actor,null))return null;const bytes=Buffer.from(canonical(e),'utf8');return {actor:e.actor,id,digest:hash(e),size:bytes.length,bytes};}
@@ -173,6 +188,7 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
  function viewer(id){if(id!==null&&id!==undefined&&!state.identity.has(id))throw Error('unknown viewer');return id??null}
  return Object.freeze({submit,refreshPrivate,registrationEvidence,reviewEvidence,publicDisclosure,creationProof,recordInstalled,setRecognitionDisplay,achievementProfile:(actor,v=null)=>awards.a.profile(actor,viewer(v)),earned:id=>awards.a.earned(viewer(id)),recognitionDisplay:id=>recognition.display.includes(viewer(id)),cosmeticsCatalog:()=>awards.c.catalog(),cosmeticsProfile:(id,v=null)=>awards.c.profile(id,viewer(v)),selectCosmetics,recapAction,recapView,identity:id=>state.identity.view(id),
   feed:(id=null,opts)=>state.feed.feed(viewer(id),opts),post:(id,v=null)=>state.feed.post(id,viewer(v)),
+  previewBoardAdmission:(actor,capsule)=>{viewer(actor);if(!state.identity.authorize(actor,'publish'))throw Error('scope denied');return state.previewBoardAdmission(actor,capsule)},admittedBoard:(id,actor)=>{viewer(actor);return state.admittedBoard(id,actor)},admittedBoardForCreation:(child,v)=>{v=viewer(v);const card=state.creationView(child,v);return card?state.admittedBoard(card.descriptor.previous,card.actor,v):null},
   previewAdmission:(actor,capsule)=>{viewer(actor);if(!state.identity.authorize(actor,'publish'))throw Error('scope denied');return state.previewAdmission(actor,capsule)},admittedParent:(id,actor)=>{viewer(actor);return state.admittedParent(id,actor)},admittedParentForCreation:(child,v)=>{v=viewer(v);const card=state.creationView(child,v);if(!card)return null;return state.admittedParent(card.descriptor.previous,card.actor,v)},
   thread:(id,v=null,opts)=>state.feed.thread(id,viewer(v),opts),portfolio:(id,v=null,opts)=>({profile:state.feed.profile(id,viewer(v)),portfolio:state.feed.portfolio(id,viewer(v),opts)}),creation:(id,v=null)=>state.creationView(id,viewer(v)),creationRetention:(id,v,stop=false)=>{v=viewer(v);const c=state.creationView(id,v);if(c)return {id,digest:c.digest,size:c.size};if(stop&&collaboration.readRetained(id,v)){const m=state.publicCreation(id);return m?{id,digest:m.digest,size:m.size}:null}return null},previewCreation:(id,p)=>{viewer(id);if(!state.identity.authorize(id,'publish'))throw Error('scope denied');return state.creationInput(id,p)},profileMedia:(id,v=null)=>state.feed.profile(id,viewer(v))?structuredClone(state.profileMedia.get(id)??{}):null,relations:id=>state.feed.relations(viewer(id)),profile:(id,v=null)=>state.feed.profile(id,viewer(v)),
   livingProfile:(id,v=null)=>{v=viewer(v);if(!state.feed.profile(id,v))return null;const p=state.living.view(id,v);return p?{...p,availability:p.visibility==='public'?collaboration.availability(p.id,v):null,cosmetics:awards.c.profile(id,v),achievements:awards.a.profile(id,v)}:null},

@@ -76,7 +76,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   }finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}
   return {ready:true,parent:r.id,digest:r.descriptor.digest,expiresAt:record.expiresAt};
  }
- function creationDetails(id,a){const card=graph.creation(id,a);check(card,'public creation unavailable');let available=false,preview=card.descriptor.preview;try{if(creationStore){const b=creationStore.read({descriptor:card.descriptor});available=true;if(card.kind==='board'){const v=makeSignedBoardPublication(graph.creationProof(card.id,a),b);preview={...preview,publisher:v.publisher,transferDigest:v.digest,widgets:v.board.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),rect:w.rect}})}}else if(card.kind==='layout'){if(preview.kind==='board-layout'){const p=inspectPortableBoard(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,widgets:p.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),...(w.rect?{rect:w.rect}:{})}})}}else{const p=inspectPortableLayout(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,provenance:p.recipe.provenance,text:p.recipe.widget?inspectPackage(p.recipe.widget).widget.blocks.map(x=>x.text).join('\n'):null}}}}}catch{available=false}return {...card,available,preview,availability:graph.availability(id,a),seedEligible:card.kind!=='board'&&card.size<=32768};}
+ function creationDetails(id,a){const card=graph.creation(id,a);check(card,'public creation unavailable');let available=false,preview=card.descriptor.preview;try{if(creationStore){const b=creationStore.read({descriptor:card.descriptor});available=true;if(card.kind==='board'){const v=verifiedCreationCapsule(card,a,b);preview={...preview,publisher:v.publisher,transferDigest:v.digest,widgets:v.board.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),rect:w.rect}})}}else if(card.kind==='layout'){if(preview.kind==='board-layout'){const p=inspectPortableBoard(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,widgets:p.recipe.widgets.map(w=>{const x=inspectPackage(w.widget);return {id:w.id,size:w.size,title:x.manifest.title,text:x.widget.blocks.map(b=>b.text).join('\n'),...(w.rect?{rect:w.rect}:{})}})}}else{const p=inspectPortableLayout(b);preview={...preview,title:p.recipe.title,description:p.recipe.description,provenance:p.recipe.provenance,text:p.recipe.widget?inspectPackage(p.recipe.widget).widget.blocks.map(x=>x.text).join('\n'):null}}}}}catch{available=false}return {...card,available,preview,availability:graph.availability(id,a),seedEligible:card.kind!=='board'&&card.size<=32768};}
  // No synthetic download ledger. Discover only a verified owner-private
  // export whose generated basename, size and digest match the visible signed
  // descriptor. This may come from Download, Use or Remix; never say who saved it.
@@ -118,7 +118,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
  }
  function verifiedCreationCapsule(card,a,selectedBytes=null){
   check(card&&creationStore,'visible signed creation required');const artifact=selectedBytes??creationStore.read({descriptor:card.descriptor}),proof=graph.creationProof(card.id,a);
-  if(card.kind==='board')return makeSignedBoardPublication(proof,artifact);
+  if(card.kind==='board'){const cap=makeSignedBoardPublication(proof,artifact);if(cap.signedSource){const admitted=graph.admittedBoardForCreation(card.id,a);check(admitted&&admitted.digest===cap.signedSource.digest,'admitted signed board source unavailable')}return cap}
   if(card.descriptor.previous===null)return makeCreationCapsule(proof,artifact);
   const ancestors=[],seen=new Set([card.id]);let next=card.descriptor.previous,current=card.id;
   while(next!==null){
@@ -163,15 +163,24 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   if(marker)check(cap.creationId===marker.parentCreationId&&cap.digest===marker.parentCapsuleDigest,'retained parent changed');
   return {parsed,cap,review:{...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false,...(marker?{reviewedChildDigest:x.canvasExport.digest}: {})}};
  }
+ function boardAdmissionInput(a,x){
+  exact(x,['command','path','selectedBoardDigest','licenseReviewed']);check(x.licenseReviewed===true,'explicit board source rights review required');
+  const v=unsignedBoardTransfer(selectedBytes(x.path,MAX_BOARD_PROOF));check(v.digest===x.selectedBoardDigest&&v.signedSource,'exact reviewed child with signed board source required');
+  const parsed=JSON.parse(v.signedSource.bytes),cap=graph.previewBoardAdmission(a,parsed);
+  check(cap.digest===v.signedSource.digest,'exact prior signed board changed');
+  const placeholder={version:1,actor:a,publicKey:'0'.repeat(64),kind:'creation.board-admit',payload:{capsule:parsed},nonce:'0'.repeat(32),signature:'0'.repeat(128)};check(Buffer.byteLength(canonical(placeholder))<=MAX_BOARD_PROOF,'board admission cap');
+  return {parsed,cap,review:{descriptor:cap.descriptor,creationId:cap.creationId,priorArrangementPublisher:cap.publisher,selectedLocalActor:a,sourceCapsuleDigest:cap.digest,reviewedChildDigest:v.digest,exactProofReview:boardProofReview(cap),admitOnly:true,importsIdentity:false,importsFeed:false}};
+ }
  function creationInput(a,x){
   check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,selectedBoardDigest,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);
   if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');
   const descriptor=inspectCreation({...metadata,bytes});check(selectedBoardDigest===undefined||descriptor.kind==='board','board selection requires typed publication');let ancestry=null;
   if(descriptor.kind==='board'){
    const v=unsignedBoardTransfer(bytes);check(postType==='publish'&&!direct&&(selectedBoardDigest===undefined||selectedBoardDigest===v.digest),'explicit exact verified board publication required');
+   if(v.signedSource){const cap=graph.admittedBoard(v.signedSource.creationId,a);check(cap&&cap.digest===v.signedSource.digest,'explicit exact signed board source admission required')}
    const placeholder={version:1,actor:a,publicKey:'0'.repeat(64),kind:'publish.creation',payload:{postType,descriptor},nonce:'0'.repeat(32),signature:'0'.repeat(128)};check(boardPublicationCapacity(placeholder,bytes).length<=MAX_BOARD_PROOF,'signed board capsule cap');
    const detail=boardProofReview(v);check(Buffer.byteLength(detail)<=24000,'complete board publication review too large');
-   ancestry={boardPublication:true,arrangementPublisher:a,originalCreatorProofs:v.proofCount,exactProofReview:detail};
+   ancestry={boardPublication:true,arrangementPublisher:a,originalCreatorProofs:v.proofCount,exactProofReview:detail,...(v.signedSource?{priorArrangementPublisher:v.signedSource.publisher,priorCreationId:v.signedSource.creationId,priorCapsuleDigest:v.signedSource.digest}:{})};
   }else if(descriptor.kind==='layout'&&descriptor.preview.kind==='layout'){
    const recipe=inspectPortableLayout(bytes).recipe,marker=recipe.widget?knownRemixMarker(inspectPackage(recipe.widget).digest):null;
    if(marker)check(descriptor.previous===marker.parentCreationId,"known signed remix child requires its exact parent");
@@ -234,6 +243,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
   check(a!==null,'active local identity required');
   switch(c){
+   case 'creation-board-admit':return boardAdmissionInput(a,action).review;
    case 'creation-admit':{
     return admissionInput(a,action).review;
    }
@@ -348,6 +358,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   check(actor()===a,'local actor changed');
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
+   case 'creation-board-admit':{const {parsed,cap,review}=boardAdmissionInput(a,x);check(canonical(review)===canonical(approvedReview),'board source admission changed');const r=await signed('creation.board-admit',{capsule:parsed});return {...r,creationId:cap.creationId,capsuleDigest:cap.digest,admittedOnly:true,localOnly:true}}
    case 'creation-admit':{
     const {parsed,cap,review}=admissionInput(a,x);
     check(canonical(review)===canonical(approvedReview),'admitted capsule changed');
@@ -432,7 +443,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
    case 'community-creator':exact(x,['command','actor'],['limit','cursor']);return graph.portfolio(id(x.actor),a,opts(x,['limit','cursor']));
    case 'board-publication-selection':{
     exact(x,['command','path']);let v;try{v=unsignedBoardTransfer(selectedBytes(x.path,MAX_BOARD_PROOF))}catch{return {verifiedBoard:false}}
-    return {verifiedBoard:true,title:v.board.recipe.title,description:v.board.recipe.description,digest:v.digest,selectedActor:a};
+    return {verifiedBoard:true,title:v.board.recipe.title,description:v.board.recipe.description,digest:v.digest,selectedActor:a,...(v.signedSource?{sourceCreationId:v.signedSource.creationId,sourcePublisher:v.signedSource.publisher,sourceAdmitted:graph.admittedBoard(v.signedSource.creationId,a)?.digest===v.signedSource.digest}:{})};
    }
    case 'community-creation':exact(x,['command','creationId']);return creationDetails(id(x.creationId),a);
    // Native-only reads. Not exposed via the scoped community protocol endpoint:

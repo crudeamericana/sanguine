@@ -292,7 +292,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct RetainedBoard:Decodable {let digest:String;let title:String;let slots:Int;let arrangementRemix:Bool?}
+struct RetainedBoard:Decodable {let digest:String;let title:String;let slots:Int;let arrangementRemix:Bool?;let signedSource:Bool?}
 struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedAncestorCount:Int?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String?;let retainedBoards:[RetainedBoard]?;let retainedBoardDigest:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
@@ -1740,14 +1740,14 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard !ids.isEmpty,let form=canvasExportForm(),!form.description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{status.stringValue="Enter board title, description and attribution in Share.";revealWorkflow(shareWorkflow);_=window.makeFirstResponder(exportTitle);return}
         request(["kind":"publication-retained-boards"]){r in
             guard r.ok,let all=r.retainedBoards,all.count<=32,Set(all.map{$0.digest}).count==all.count,all.allSatisfy({$0.digest.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil&&(1...4).contains($0.slots)}) else{self.status.stringValue="Retained original boards unavailable.";return}
-            let items=all.filter{$0.arrangementRemix != true};guard !items.isEmpty else{self.status.stringValue="Keep the exact original board before saving a remix. Chained arrangement remixes are not supported yet.";return}
+            let items=all.filter{$0.arrangementRemix != true || $0.signedSource == true};guard !items.isEmpty else{self.status.stringValue="Keep the exact original board before saving a remix. Only one prior signed arrangement is supported.";return}
             let picker=NSPopUpButton(frame:NSRect(x:0,y:0,width:460,height:32));picker.setAccessibilityLabel("Original retained board")
             for item in items{picker.addItem(withTitle:item.title+" · "+String(item.slots)+" tools · "+String(item.digest.prefix(12)))}
-            let alert=NSAlert();alert.messageText="Choose the original arrangement";alert.informativeText="Save the changed placement or subset with original signed creator proofs. No added slots, board signature or publication. Both arrangements remain unsigned."
+            let alert=NSAlert();alert.messageText="Choose the original arrangement";alert.informativeText="Save the changed placement or subset with original signed creator proofs. No added slots or automatic publication. A signed source is preserved; the new arrangement remains unsigned."
             alert.accessoryView=picker;let review=alert.addButton(withTitle:"Review remix");let cancel=alert.addButton(withTitle:"Cancel");review.keyEquivalent="";cancel.keyEquivalent="\r"
             guard alert.runModal() == .alertFirstButtonReturn,items.indices.contains(picker.indexOfSelectedItem),self.boardRevision==revision else{return}
             self.canvasExportSelection=nil;self.exportReceiptLabel.stringValue=""
-            self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":items[picker.indexOfSelectedItem].digest,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true],title:"Save exact unsigned arrangement remix?"){ok in
+            self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":items[picker.indexOfSelectedItem].digest,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true],title:"Save exact private arrangement remix?"){ok in
                 if ok{self.status.stringValue="Attributed remix saved privately. Original signed proofs preserved.";self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportReveal)}
             }
         }

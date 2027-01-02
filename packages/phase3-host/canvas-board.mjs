@@ -8,7 +8,7 @@ import {canonical} from '../app-framework/protocol.mjs';
 import {checkedRect,defaultRect} from '../app-framework/board-geometry.mjs';
 import {applyBoardActions,inspectBoardProposal} from '../app-framework/board-actions.mjs';
 import {createBoardHistory} from './board-history.mjs';
-import {boardProofReview,inspectBoardProof,makeBoardRemix,MAX_BOARD_PROOF} from '../social-network/board-transfer.mjs';
+import {boardProofReview,inspectBoardProof,makeBoardRemix,makeSignedBoardRemix,MAX_BOARD_PROOF} from '../social-network/board-transfer.mjs';
 const HEADER='paradise-canvas-board-v2\n',HEADER3='paradise-canvas-board-v3\n', SEP='\x1e', MAX=5000, H=/^[a-f0-9]{64}$/, SLOT=/^[a-f0-9]{32}$/;
 const check=(ok,m='invalid canvas board')=>{if(!ok)throw Error(m)};
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -25,7 +25,7 @@ export function decodeBoard(raw){
  const body=raw.slice((v3?HEADER3:HEADER).length);if(!body){check(!v3,'empty v3 board is not canonical');return []}
  check(body.endsWith(SEP));const rows=body.slice(0,-1).split(SEP).map(s=>{const a=s.indexOf('\n'),b=s.indexOf('\n',a+1),c=s.indexOf('\n',b+1);check(a>0&&b>a&&c>b);let start=c+1,rect;if(v3){const d=s.indexOf('\n',start);check(d>start);const parts=s.slice(start,d).split(',');check(parts.length===4&&parts.every(x=>/^(0|[1-9][0-9]{0,3})$/.test(x)));const [x,y,w,h]=parts.map(Number);rect=checkedRect({x,y,w,h});start=d+1}return {id:s.slice(0,a),digest:s.slice(a+1,b),size:s.slice(b+1,c),text:s.slice(start),...(rect?{rect}:{})}});check(encodeBoard(rows)===raw);return rows;
 }
-export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,buildVerifiedBoard,preflightRetention,retainVerifiedBoard,readRetainedBoard,guardUnsignedExport=async()=>{},guardDraftInstall=async()=>{},now=Date.now}){
+export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,buildVerifiedBoard,preflightRetention,retainVerifiedBoard,readRetainedBoard,guardSignedArrangement=async()=>{},guardUnsignedExport=async()=>{},guardDraftInstall=async()=>{},now=Date.now}){
  const path=workspace&&join(workspace,'canvas-board.txt');let ticket=null,remix=null;
  const reply=(message,extra={})=>({ok:true,count:0,text:message,...extra});
  async function current(){check(path,'workspace unavailable');const raw=await privateRead(path,MAX,true);return {raw,rows:raw===null?[]:decodeBoard(raw)}}
@@ -114,7 +114,8 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    // Exact literal displayed text must match the immutable package before export.
    for(const r of selected){const p=inspectPackage(portable.recipe.widgets.find(w=>w.id===r.id).widget);check(r.text===p.manifest.title+'\n'+p.widget.blocks.map(b=>b.text).join('\n'),'board snapshot differs from recipe')}
    if(verified){check(typeof buildVerifiedBoard==='function','verified board proof unavailable');let v=await buildVerifiedBoard(portable);
-    if(attributed){check(m.expectedRevision===c.revision,'board revision changed; refresh before remix review');const source=await readRetainedBoard(m.sourceDigest);v=makeBoardRemix(source.bytes,v.bytes)}
+    if(!attributed)await guardSignedArrangement(selected);
+    if(attributed){check(m.expectedRevision===c.revision,'board revision changed; refresh before remix review');const source=await readRetainedBoard(m.sourceDigest);await guardSignedArrangement(selected,source);v=source.publication?makeSignedBoardRemix(source.bytes,v.bytes):makeBoardRemix(source.bytes,v.bytes)}
     return review(c.raw,c.raw,boardProofReview(v)+'\nSave an inert transfer file only.',{verifiedBoard:portable.bytes,proofDigest:v.digest,...(attributed?{remixSource:m.sourceDigest}:{})},{actor:'human',kind:attributed?'remix':'batch',undoOf:null},c.revision)}
    return review(c.raw,c.raw,'Export only the selected CC0 widgets as a portable board file. Nothing published.\n'+portable.bytes,{export:portable.bytes,digest:portable.digest},{actor:'human',kind:'batch',undoOf:null},c.revision);
   }
@@ -157,7 +158,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
     // Confirm verifies package bytes, exact board revision, origin index and
     // all proofs again rather than accepting the reviewed transfer blindly.
     for(const w of portable.recipe.widgets)check(canonical(store.packageByDigest(w.digest))===canonical(w.widget),'reviewed installed widget changed');
-    let v=await buildVerifiedBoard(portable);if(p.extra.remixSource){const source=await readRetainedBoard(p.extra.remixSource);v=makeBoardRemix(source.bytes,v.bytes)}check(v.digest===p.extra.proofDigest,'verified board origin changed; review again');
+    let v=await buildVerifiedBoard(portable);if(p.extra.remixSource){const source=await readRetainedBoard(p.extra.remixSource);await guardSignedArrangement(portable.recipe.widgets.map(w=>({id:w.id,digest:w.digest})),source);v=source.publication?makeSignedBoardRemix(source.bytes,v.bytes):makeBoardRemix(source.bytes,v.bytes)}else await guardSignedArrangement(portable.recipe.widgets.map(w=>({id:w.id,digest:w.digest})));check(v.digest===p.extra.proofDigest,'verified board origin changed; review again');
     const exportPath=await exportPrivate(v.bytes,v.digest,true);return reply('Verified board transfer saved locally. Nothing installed, published, seeded or executed.',{exportPath});
    }
    if(p.extra.export){const portable=inspectPortableBoard(p.extra.export);check(portable.digest===p.extra.digest,'export changed');await guardUnsignedExport(portable.recipe.widgets.map(w=>w.digest));const exportPath=await exportPrivate(portable.bytes,portable.digest);return reply('Selected board saved locally. Nothing published.',{exportPath,canvasExport:canvasExportReceipt(portable,{exportPath,reviewDigest:p.digest,sourceRevision:p.observedRevision,previous:p.extra.previous??null})})}

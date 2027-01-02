@@ -42,7 +42,7 @@ export function createFeedState({ hasIdentity, publicRelease, publicProject, pub
     try {
       exact(row,['id','actor','title','description','version','visibility','kind','digest','size','license','previous','postType']);
       if (!['publish','photo','video'].includes(row.postType)||!['layout','file','image','video','audio','board'].includes(row.kind)
-        ||row.kind==='board'&&(row.postType!=='publish'||row.previous!==null)||row.postType==='photo'&&row.kind!=='image'||row.postType==='video'&&row.kind!=='video'
+        ||row.kind==='board'&&row.postType!=='publish'||row.postType==='photo'&&row.kind!=='image'||row.postType==='video'&&row.kind!=='video'
         ||!Number.isSafeInteger(row.size)||row.size<1||row.size>4194304
         ||!(/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/).test(row.version)||row.license!=='CC0-1.0'
         ||typeof row.title!=='string'||Buffer.byteLength(row.title)>128||typeof row.description!=='string'||Buffer.byteLength(row.description)>1024

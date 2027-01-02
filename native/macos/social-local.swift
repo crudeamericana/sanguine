@@ -1180,7 +1180,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard r["ok"] as? Bool == true,let token=r["token"] as? String,let digest=r["digest"] as? String else{self.show(r);return}
             guard let data=r["data"],JSONSerialization.isValidJSONObject(data),
                 let bytes=try? JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys]),
-                bytes.count<=((action["kind"] as? String=="board" || command=="creation-capsule-export") ? 28000:12000),let preview=String(data:bytes,encoding:.utf8) else{
+                bytes.count<=((action["kind"] as? String=="board" || command=="creation-capsule-export" || command=="creation-board-admit") ? 28000:12000),let preview=String(data:bytes,encoding:.utf8) else{
                 self.call(["command":"cancel"]){_ in self.status.stringValue="Exact review unavailable or too large. Nothing approved."};return
             }
             let dataMap=data as? [String:Any]
@@ -1189,16 +1189,17 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             let ancestry=dataMap?["verifiedAncestry"] as? [String:Any]
             let count=ancestry?["ancestorCount"] as? Int ?? dataMap?["ancestorCount"] as? Int ?? 0
             let signedBoard=descriptor?["kind"] as? String=="board"
-            let admission=command=="creation-admit",publication=command=="creation-publish"
-            let heading=admission ? "Review signed parent" : publication ? "Review creation publication" : "Review local action"
-            let summary:String? = admission ? "“"+title+"” · CC0 · "+String(count+1)+" signed creation proof(s). A signed key does not prove personhood. Admit only for the selected local key. No feed item, identity import or publication." : publication ? (signedBoard ? "“"+title+"” · CC0 · Your selected key signs the arrangement only. Original tool creators retain their signed attribution. Local feed only." : "“"+title+"” · CC0 · "+String(count)+" verified ancestor(s). This signs a post in your local feed only, not a network upload.") : nil
-            guard self.confirm(heading,preview+"\nExact review digest: "+digest,summary:summary,approveTitle:admission ? "Admit exact parent" : publication ? "Publish locally" : "Approve") else{self.call(["command":"cancel"]);return}
+            let admission=command=="creation-admit",boardAdmission=command=="creation-board-admit",publication=command=="creation-publish"
+            let heading=boardAdmission ? "Review prior signed arrangement" : admission ? "Review signed parent" : publication ? "Review creation publication" : "Review local action"
+            let summary:String? = boardAdmission ? "Admit the exact prior arrangement for your selected local key. Original publisher and tool proofs stay intact. No feed item or imported identity." : admission ? "“"+title+"” · CC0 · "+String(count+1)+" signed creation proof(s). A signed key does not prove personhood. Admit only for the selected local key. No feed item, identity import or publication." : publication ? (signedBoard ? "“"+title+"” · CC0 · Your selected key signs the arrangement only. Original tool creators retain their signed attribution. Local feed only." : "“"+title+"” · CC0 · "+String(count)+" verified ancestor(s). This signs a post in your local feed only, not a network upload.") : nil
+            guard self.confirm(heading,preview+"\nExact review digest: "+digest,summary:summary,approveTitle:boardAdmission ? "Admit exact arrangement" : admission ? "Admit exact parent" : publication ? "Publish locally" : "Approve") else{self.call(["command":"cancel"]);return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
                 self.show(result)
                 guard result["ok"] as? Bool == true else{return}
                 let data=result["data"] as? [String:Any]
                 switch action["command"] as? String {
                 case "post":self.message.stringValue="";self.feed()
+                case "creation-board-admit":self.status.stringValue="Prior signed arrangement admitted privately. Choose Publish a creation and select your same remix for separate publication review.";self.setTechnicalDetails(false)
                 case "creation-admit":
                     self.setTechnicalDetails(false);self.status.stringValue="Signed parent admitted for this local key only. No creator identity or feed item imported; publication is a separate review."
                     if action["canvasExport"] != nil,self.pendingCanvasActor==self.selectedActor,
@@ -1560,6 +1561,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             guard self.presentationReady,self.unlocked,self.selectedActor==owner else{return}
             let data=r["data"] as? [String:Any]
             let board=(r["ok"] as? Bool==true && data?["verifiedBoard"] as? Bool==true && data?["selectedActor"] as? String==owner) ? data:nil
+            if let board=board,let source=board["sourceCreationId"] as? String,board["sourceAdmitted"] as? Bool==false,let digest=board["digest"] as? String{
+                guard self.confirm("Admit prior signed arrangement first?","The selected private remix refers to original creation "+source+". Review and retain its signed source for your selected local key. This does not publish anything.") else{return}
+                self.mutate(["command":"creation-board-admit","path":url.path,"selectedBoardDigest":digest,"licenseReviewed":true]);return
+            }
             self.presentPublishComposer(url,canvasExport:nil,actor:owner,boardSelection:board)
         }
     }
@@ -1571,9 +1576,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let version=NSTextField(string:"1.0.0")
         let previous=NSTextField(string:canvasExport == nil ? (communityRemixSource ?? ""):(canvasExport?.previous ?? ""));previous.placeholderString="Previous creation ID, only for an attributed remix/version"
         if canvasExport != nil{popup.selectItem(at:0);popup.isEnabled=false;previous.isEditable=false;previous.isSelectable=true}
-        if boardSelection != nil{popup.selectItem(at:5);popup.isEnabled=false;title.isEditable=false;description.isEditable=false;previous.stringValue="";previous.isEditable=false}
+        if boardSelection != nil{popup.selectItem(at:5);popup.isEnabled=false;title.isEditable=false;description.isEditable=false;previous.stringValue=(boardSelection?["sourceCreationId"] as? String) ?? "";previous.isEditable=false}
         let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
-        let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label(canvasExport?.previous != nil ? "Verified parent creation (fixed)" : "Previous exact creation (optional)"),previous]
+        let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label(canvasExport?.previous != nil || boardSelection?["sourceCreationId"] != nil ? "Verified parent creation (fixed)" : "Previous exact creation (optional)"),previous]
         form.frame=NSRect(x:0,y:0,width:560,height:380)
         for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:560).isActive=true}}
         for (field,name) in [(title,"Creation title"),(description,"Creation description"),(version,"Creation version"),(previous,"Previous exact creation ID")]{
@@ -1711,7 +1716,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             var lines:[String]=[title,actualKind+" · "+version+" · "+license]
             if self.communityAvailable==false{lines.append("Exact local bytes are not available.")}
             if let preview=data["preview"] as? [String:Any]{
-                if actualKind=="board",preview["kind"] as? String=="verified-board"{
+                if actualKind=="board",["verified-board","signed-board-remix"].contains(preview["kind"] as? String ?? ""){
                     lines.append("Signed arrangement publisher: "+String((preview["publisher"] as? String ?? "unverified local bytes")))
                     if self.communityAvailable==true,let widgets=preview["widgets"] as? [[String:Any]]{self.showCreationPreviewWidgets(widgets,id:id)}
                 }else if actualKind=="layout",preview["kind"] as? String=="board-layout"{
