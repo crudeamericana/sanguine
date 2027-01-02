@@ -1,0 +1,81 @@
+// Inert all-signed board transfer. The layout/arrangement has an unsigned local
+// claim, NOT a signed board publication. Each placed widget is attributed by
+// independently verified original literal Publish proofs.
+import {canonical,recordId,MAX_RECORD_BYTES} from './core.mjs';
+import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
+import {sha256,inspectPackage} from '../app-framework/protocol.mjs';
+import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE_ARTIFACT,MAX_ANCESTORS} from './creation-capsule.mjs';
+export const BOARD_PROOF_FORMAT='paradise.board-proof.v1',MAX_BOARD_PROOF=MAX_RECORD_BYTES,MAX_BOARD_NODES=16;
+const check=(ok,m='invalid verified board proof')=>{if(!ok)throw Error(m)};
+const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const H=/^[a-f0-9]{64}$/,S=/^[a-f0-9]{32}$/;
+const decoder=new TextDecoder('utf8',{fatal:true,ignoreBOM:true});
+const enc=v=>canonical(v)+'\n';
+function boardRecipe(raw){
+ check(typeof raw==='string'&&Buffer.byteLength(raw)<=32*1024,'board recipe cap');
+ const b=inspectPortableBoard(raw);check(b.recipe.format==='paradise.layout.v3','explicit spatial board geometry required');
+ check(!b.recipe.provenance?.parents.length,'unsigned inherited board ancestry cannot be verified');
+ return b;
+}
+function node(proof,artifact){return {creationId:recordId(proof),proof,artifactBase64:artifact.toString('base64')}}
+function decodeNode(n){
+ check(exact(n,['creationId','proof','artifactBase64'])&&typeof n.creationId==='string'&&H.test(n.creationId)&&typeof n.artifactBase64==='string'&&n.artifactBase64.length<=Math.ceil(MAX_CAPSULE_ARTIFACT/3)*4,'closed board proof node');
+ const artifact=Buffer.from(n.artifactBase64,'base64');check(artifact.length>0&&artifact.toString('base64')===n.artifactBase64&&recordId(n.proof)===n.creationId,'exact signed node required');return {proof:n.proof,artifact};
+}
+// Reconstruct the original canonical v1/v2 capsule for a particular root,
+// including every signed previous edge. Never treat unrelated nodes as proof.
+function resolveRoot(root,nodes,used){
+ const chain=[],seen=new Set();let id=root;
+ while(id!==null){
+  check(typeof id==='string'&&H.test(id)&&nodes.has(id)&&!seen.has(id)&&chain.length<=MAX_ANCESTORS,'unknown, cyclic or excessive board ancestry');
+  seen.add(id);used.add(id);const n=nodes.get(id);chain.push(n);id=n.proof.payload?.descriptor?.previous;
+ }
+ const [first,...rest]=chain;
+ return rest.length?makeCreationChainCapsule(first.proof,first.artifact,rest):makeCreationCapsule(first.proof,first.artifact);
+}
+function verify(value){
+ check(exact(value,['format','board','placements','nodes'])&&value.format===BOARD_PROOF_FORMAT&&Array.isArray(value.placements)&&Array.isArray(value.nodes)&&value.nodes.length>0&&value.nodes.length<=MAX_BOARD_NODES,'closed board proof schema');
+ const board=boardRecipe(value.board);check(value.placements.length===board.recipe.widgets.length,'every board placement requires a proof');
+ const nodes=new Map();let last='';
+ for(const n of value.nodes){const decoded=decodeNode(n);check(n.creationId>last,'duplicate or unsorted proof node');nodes.set(n.creationId,decoded);last=n.creationId}
+ const used=new Set(),placements=[],cache=new Map();
+ last='';
+ for(const x of value.placements){
+  check(exact(x,['slotId','widgetDigest','creationId'])&&typeof x.slotId==='string'&&S.test(x.slotId)&&x.slotId>last&&typeof x.widgetDigest==='string'&&H.test(x.widgetDigest)&&typeof x.creationId==='string'&&H.test(x.creationId),'closed unique placement proof');
+  const w=board.recipe.widgets.find(w=>w.id===x.slotId);check(w&&w.digest===x.widgetDigest,'unknown or changed placement');
+  let cap=cache.get(x.creationId);if(!cap){cap=resolveRoot(x.creationId,nodes,used);cache.set(x.creationId,cap)}
+  check(cap.widgetDigest===w.digest&&cap.descriptor.license==='CC0-1.0'&&canonical(cap.portable.recipe.widget)===canonical(w.widget),'signed origin differs from exact placed widget');
+  placements.push({...x,title:cap.descriptor.title,publisherKeyFingerprint:cap.publisher,artifactDigest:cap.descriptor.digest,capsuleDigest:cap.digest,ancestors:cap.ancestry??[]});
+  last=x.slotId;
+ }
+ check(used.size===nodes.size,'unrelated proof node');
+ const allOrigins=new Map();
+ for(const cap of cache.values()){
+  for(const item of [{creationId:cap.creationId,widgetDigest:cap.widgetDigest},...(cap.ancestry??[])]){
+   if(!allOrigins.has(item.widgetDigest))allOrigins.set(item.widgetDigest,new Set());
+   allOrigins.get(item.widgetDigest).add(item.creationId);
+  }
+ }
+ check(placements.every(p=>allOrigins.get(p.widgetDigest)?.size===1),'ambiguous signed widget origin');
+ const bytes=Buffer.from(enc(value));check(bytes.length<=MAX_BOARD_PROOF,'board proof cap');
+ return {bytes,digest:sha256(bytes),board,placements,proofCount:nodes.size};
+}
+export function makeBoardProof(boardBytes,origins){
+ const board=boardRecipe(boardBytes);check(Array.isArray(origins)&&origins.length===board.recipe.widgets.length,'one verified origin per placement required');
+ const nodes=new Map(),placements=[];
+ for(const x of origins){
+  check(exact(x,['slotId','capsule'])&&typeof x.slotId==='string'&&S.test(x.slotId),'closed board origin');
+  const cap=inspectCreationCapsule(x.capsule);placements.push({slotId:x.slotId,widgetDigest:cap.widgetDigest,creationId:cap.creationId});
+  for(const n of capsuleNodes(cap)){const r=node(n.proof,n.artifact),old=nodes.get(r.creationId);check(!old||enc(old)===enc(r),'conflicting signed node');nodes.set(r.creationId,r);check(nodes.size<=MAX_BOARD_NODES,'board node cap')}
+ }
+ return verify({format:BOARD_PROOF_FORMAT,board:board.bytes,placements:placements.sort((a,b)=>a.slotId.localeCompare(b.slotId)),nodes:[...nodes.values()].sort((a,b)=>a.creationId.localeCompare(b.creationId))});
+}
+export function inspectBoardProof(input){
+ check(typeof input==='string'||Buffer.isBuffer(input)||input instanceof Uint8Array,'board proof bytes required');
+ const b=Buffer.from(input);check(b.length>0&&b.length<=MAX_BOARD_PROOF,'board proof cap');
+ const v=JSON.parse(decoder.decode(b)),verified=verify(v);check(verified.bytes.equals(b),'canonical exact board proof required');return verified;
+}
+export function boardProofReview(v){
+ const lines=v.placements.map(p=>{const w=v.board.recipe.widgets.find(w=>w.id===p.slotId),widget=inspectPackage(w.widget);return p.title+' · slot '+p.slotId+'\nWidget: '+p.widgetDigest+'\nOriginal signed creation: '+p.creationId+'\nPublisher key: '+p.publisherKeyFingerprint+'\nArtifact: '+p.artifactDigest+'\nExact source capsule: '+p.capsuleDigest+'\nCC0 · '+p.ancestors.length+' ancestors\n'+'Placement: '+w.size+(w.rect?' · '+JSON.stringify(w.rect):'')+'\nExact literal: '+widget.manifest.title+'\n'+widget.widget.blocks.map(b=>b.text).join('\n')+'\n'+p.ancestors.map(a=>'Ancestor '+a.creationId+' · key '+a.publisherKeyFingerprint+' · artifact '+a.artifactDigest+' · widget '+a.widgetDigest+' · '+a.license).join('\n')});
+ return 'Verified board: '+v.board.recipe.title+'\nDescription: '+v.board.recipe.description+'\nUnsigned arrangement attribution claim: '+v.board.recipe.author+'\n'+v.placements.length+' slots · '+v.proofCount+' unique signed proofs · CC0\nEvery placement verifies against the exact original signed literal bytes. Arrangement itself is not signed; a key is not verified personhood. No placement, installation, publication, execution, network or seeding.\n\n'+lines.join('\n\n')+'\n\nExact board SHA-256: '+v.board.digest+'\nExact transfer SHA-256: '+v.digest+'\nBytes: '+v.bytes.length;
+}

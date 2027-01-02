@@ -10,7 +10,8 @@ import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExportReceipt} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
-import {inspectCreationCapsule,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
+import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
+import {makeBoardProof} from "../social-network/board-transfer.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -111,14 +112,38 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const detail=Buffer.byteLength(all)<=34000?all:rows.map(r=>base(r)+"\nVerified ancestor count: "+(r.ancestors?.length??0)).join("\n\n")+"\nFull chain detail exceeds this panel; explicitly reopen the retained signed files to review complete ancestry.";
   return {text:"Verified signed origins · "+rows.length+" retained proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local. Use Remix signed file and separately admit the parent in Community; unsigned export is held.\n\n"+detail,status:"verified",count:rows.length};
  }
- async function exportBoard(bytes,digest){
-  const entries=(await readdir(root)).filter(x=>/^board-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
+ // Resolve each slot independently from the verified owner-private index.
+ // A digest may occur in several retained capsules, but only one exact
+ // signed creation ID may attribute a slot; never silently choose a signer.
+ async function buildVerifiedBoard(portable){
+  const {records,origins}=await draftMarkers(),capsules=new Map(),result=[];
+  for(const widget of portable.recipe.widgets){
+   check(!records.some(r=>r.widgetDigest===widget.digest),"Reviewed remix draft is not a transferable signed board origin.");
+   const choices=new Map();
+   for(const r of origins.values.filter(r=>containsWidget(r,widget.digest))){
+    let cap=capsules.get(r.capsuleDigest);
+    if(!cap){cap=inspectCreationCapsule(await privateRead(join(root,"signed-creation-"+r.capsuleDigest+".json"),MAX_CAPSULE));check(cap.digest===r.capsuleDigest,"Retained signed origin changed");capsules.set(r.capsuleDigest,cap)}
+    const nodes=capsuleNodes(cap),matches=[cap.widgetDigest,...(cap.ancestry??[]).map(a=>a.widgetDigest)];
+    for(let i=0;i<nodes.length;i++){
+     if(matches[i]!==widget.digest)continue;
+     const n=nodes[i],suffix=nodes.slice(i+1),source=suffix.length?makeCreationChainCapsule(n.proof,n.artifact,suffix):makeCreationCapsule(n.proof,n.artifact);
+     check(source.widgetDigest===widget.digest,"Signed index widget mismatch");
+     const old=choices.get(source.creationId);check(!old||old.digest===source.digest,"Conflicting exact signed origin");choices.set(source.creationId,source);
+    }
+   }
+   check(choices.size===1,choices.size?"Ambiguous signed widget origin; explicit origin selection is not supported yet.":"Missing verified signed origin for a board widget.");
+   result.push({slotId:widget.id,capsule:[...choices.values()][0].bytes});
+  }
+  return makeBoardProof(portable.bytes,result);
+ }
+ async function exportBoard(bytes,digest,verified=false){
+  const entries=(await readdir(root)).filter(x=>/^(?:board|verified-board)-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
   for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}
   check(entries.length<128&&used+Buffer.byteLength(bytes)<=16*1024*1024,"board export quota");
-  const dest=join(root,"board-"+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
+  const dest=join(root,(verified?"verified-board-":"board-")+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
   try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return dest
  }
- const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,guardUnsignedExport,guardDraftInstall,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
+ const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,buildVerifiedBoard,guardUnsignedExport,guardDraftInstall,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
  const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
  const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
  async function history(){

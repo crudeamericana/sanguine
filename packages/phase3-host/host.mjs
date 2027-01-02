@@ -13,6 +13,7 @@ import {canonical,inspectPackage} from "../app-framework/protocol.mjs";
 import {resolveTheme,listTemplates,createTemplatePackage} from "../app-framework/design.mjs";
 import {AppStore} from "../app-framework/store.mjs";
 import {createBrowserWorkspace} from "../browser-host/workspace.mjs";
+import {inspectBoardProof,boardProofReview,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
 import {createCanvasEditor} from "./canvas-editor.mjs";
 const digest=b=>createHash("sha256").update(b).digest("hex");
 async function privateDir(p){try{await mkdir(p,{mode:0o700})}catch(e){if(e.code!=="EEXIST")throw e}const s=await lstat(p);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077)!==0||await realpath(p)!==p||(typeof process.getuid==="function"&&s.uid!==process.getuid()))throw Error("private directory required");return s}
@@ -65,6 +66,11 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
   if(closed||busy)throw Error("workspace operation in progress or closed");busy=true;
   try{await verifyWorkspace();
    if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
+   if(m.kind==="publication-board-proof-preview"){
+    if(Object.keys(m).length!==3||typeof m.path!=="string")throw Error("explicit verified board selection required");
+    const v=inspectBoardProof(await readSelected(m.path,MAX_BOARD_PROOF));
+    return result(boardProofReview(v)+"\nPreview only. The selected file is unchanged; no tools installed or imported.");
+   }
    // Library browsing is read-only and must not cancel a separately staged Canvas review.
    if(m.kind==="publication-library"){
     if(Object.keys(m).length!==2)throw Error("invalid library request");const library=await canvas.enrichLibrary(store.library());return {...result("Verified offline installed tools",library.length),library}
