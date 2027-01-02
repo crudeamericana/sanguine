@@ -20,7 +20,7 @@ contract = ["freenet-stdlib/contract"]
 capsule-core = ["dep:sha2"]
 capsule-contract = ["freenet-stdlib/contract", "capsule-core"]
 encrypted-capsule-core = ["capsule-core"]
-encrypted-capsule-contract = ["freenet-stdlib/contract", "encrypted-capsule-core"]
+encrypted-capsule-contract = ["freenet-stdlib/contract", "encrypted-capsule-core", "freenet-main-contract"]
 network-proof = ["freenet-stdlib/net", "dep:tokio", "dep:tokio-tungstenite", "dep:anyhow", "dep:sha2"]
 
 [dependencies.tokio]

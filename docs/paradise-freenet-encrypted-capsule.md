@@ -55,7 +55,7 @@ production networking or recipient installation.
 
 Run existing exact pinned Rust toolchain with `--locked --offline`, use
 `encrypted-capsule-core` for native CLI/library tests and
-`encrypted-capsule-contract` for separate WASM build. Run the operator
+`encrypted-capsule-contract` for separate WASM build (explicitly enables the pinned Freenet macro's main-contract exports even with default features disabled). Run the operator
 `scripts/prove-freenet-encrypted-capsule.sh` with exact binary, CLI and WASM
 SHA-256 values, pinned Node, clean exact source commit and a fresh canonical
 owner-only proof directory. The wrapper denies network egress except localhost,
