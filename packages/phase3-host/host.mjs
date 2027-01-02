@@ -36,7 +36,7 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
  async function verifyWorkspace(){await verifyLease();if(workspace){const s=await lstat(workspace);if(!s.isDirectory()||!same(s,workspaceIdentity)||s.uid!==workspaceIdentity.uid||(s.mode&0o077)!==0||await realpath(workspace)!==workspace)throw Error("workspace root changed")}}
  const projection=workspace?join(workspace,"selected-widget.txt"):null;
  const themeFile=workspace?join(workspace,"selected-theme.txt"):null;
- const canvas=createCanvasEditor({root,workspace,store,readSelected});
+ const canvas=createCanvasEditor({root,workspace,store,readSelected});await canvas.initializeProvenance();
  async function themeAppearance(){if(!themeFile)throw Error("workspace theme unavailable");try{const t=await lstat(themeFile);if(!t.isFile()||t.nlink!==1||t.isSymbolicLink()||t.uid!==process.getuid?.()||(t.mode&0o077)!==0||t.size>32)throw Error("invalid private theme file");const v=(await readSelected(themeFile,32)).toString("utf8");if(v==="sanguine-theme-v1:dark\n")return "dark";if(v==="sanguine-theme-v1:light\n")return "light";throw Error("invalid theme projection")}catch(e){if(e.code==="ENOENT")return "dark";throw e}}
  async function applyTheme(appearance){await themeAppearance();const t=resolveTheme({appearance,accent:"#8C1D2C"});const temp=join(workspace,".theme-"+randomBytes(12).toString("hex"));try{await writeFile(temp,"sanguine-theme-v1:"+t.appearance+"\n",{flag:"wx",mode:0o600});await rename(temp,themeFile)}finally{await unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e})}return t}
  async function existingProjection(){if(!projection)throw Error("workspace projection unavailable");try{const s=await lstat(projection);if(!s.isFile()||s.nlink!==1||s.isSymbolicLink()||s.uid!==process.getuid?.()||(s.mode&0o077)!==0||s.size>1024)throw Error("invalid selected projection");return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
@@ -67,7 +67,12 @@ export async function createWorkspaceHost(root,{browserRuntime=null,appStoreRoot
    if(typeof m.kind==="string"&&m.kind.startsWith("canvas-"))return await canvas.perform(m);
    // Library browsing is read-only and must not cancel a separately staged Canvas review.
    if(m.kind==="publication-library"){
-    if(Object.keys(m).length!==2)throw Error("invalid library request");const library=store.library();return {...result("Verified offline installed tools",library.length),library}
+    if(Object.keys(m).length!==2)throw Error("invalid library request");const library=await canvas.enrichLibrary(store.library());return {...result("Verified offline installed tools",library.length),library}
+   }
+   if(m.kind==="publication-signed-origin"){
+    if(Object.keys(m).length!==4||typeof m.id!=="string"||typeof m.expectedDigest!=="string"||!/^[a-f0-9]{64}$/.test(m.expectedDigest))throw Error("exact library selection required");
+    const selected=store.projection(m.id);if(selected.digest!==m.expectedDigest)throw Error("installed version changed; refresh library");
+    const details=await canvas.signedOriginDetails(selected.digest);return {...result(details.text),selectedDigest:selected.digest,signedOriginStatus:details.status,signedOriginCount:details.count}
    }
    if(m.kind==="publication-library-preview"){
     if(Object.keys(m).length!==4||typeof m.id!=="string"||typeof m.expectedDigest!=="string"||!/^[a-f0-9]{64}$/.test(m.expectedDigest))throw Error("exact library selection required");

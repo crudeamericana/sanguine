@@ -10,7 +10,8 @@ private func canonicalPath(_ path:String)->String? {
 }
 
 struct InstalledTool:Decodable {let id:String;let version:String}
-struct LibraryTool:Decodable,Equatable {let id:String;let title:String;let version:String;let license:String;let digest:String;let previewable:Bool}
+struct LibraryProvenance:Decodable,Equatable {let status:String;let count:Int}
+struct LibraryTool:Decodable,Equatable {let id:String;let title:String;let version:String;let license:String;let digest:String;let previewable:Bool;let signedProvenance:LibraryProvenance?}
 struct StarterSection:Decodable {let key:String;let label:String;let example:String}
 struct StarterTemplate:Decodable {let id:String;let title:String;let description:String;let sections:[StarterSection]}
 struct StarterForm:Equatable {let templateId:String;let id:String;let version:String;let title:String;let license:String;let values:[String:String]}
@@ -291,7 +292,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -504,6 +505,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var libraryItems:[LibraryTool]=[]
     private var libraryLoaded=false
     private var libraryButtons:[NSButton]=[]
+    private var libraryOriginLabels:[Int:NSTextField]=[:]
     private var libraryPreviews:[Int:NSTextField]=[:]
     private let boardSummary=NSTextField(labelWithString:"Private Canvas")
     private let newLiteral=NSButton(title:"New tool",target:nil,action:nil)
@@ -1080,7 +1082,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func request(_ m:[String:Any],done:@escaping(ToolReply)->Void={_ in}){
         guard !busy && !closing && !reviewModalActive else{return};invalidateCanvasSearch();busy=true;last=nil;status.stringValue="Working locally…";refresh()
         let kind=m["kind"] as? String ?? ""
-        if hosted,visibleTab==WorkspaceRoute.catalog.index,kind != "publication-library",kind != "publication-library-preview"{clearLibraryPresentation()}
+        if hosted,visibleTab==WorkspaceRoute.catalog.index,kind != "publication-library",kind != "publication-library-preview",kind != "publication-signed-origin"{clearLibraryPresentation()}
         // Only the complete paired list/status sequence may repopulate installed
         // tool results. Hide it conservatively after other bridge operations.
         if kind != "canvas-board-status"{searchToolsReady=false}
@@ -1123,7 +1125,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     private var libraryCanRead:Bool{hosted && searchVisible && !busy && !closing && !reviewModalActive && !boardDraftMode && !canvasCandidate && canvasReview==nil && templateReview==nil && canvasSource.isEmpty && visibleTab==WorkspaceRoute.catalog.index}
     private func clearLibraryPresentation(){
-        libraryLoaded=false;libraryItems=[];libraryButtons=[];libraryPreviews=[:]
+        libraryLoaded=false;libraryItems=[];libraryButtons=[];libraryPreviews=[:];libraryOriginLabels=[:]
         if hosted{tabOutput[WorkspaceRoute.catalog.index]="";if visibleTab==WorkspaceRoute.catalog.index{output.string=""}}
         for view in libraryRows.arrangedSubviews{libraryRows.removeArrangedSubview(view);view.removeFromSuperview()}
         libraryStatus.stringValue="Refresh to see your local tools."
@@ -1143,17 +1145,51 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                 let title=NSTextField(wrappingLabelWithString:item.title);title.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);title.textColor=ParadiseTheme.text
                 let meta=NSTextField(wrappingLabelWithString:item.id+" · v"+item.version+" · "+item.license);meta.textColor=ParadiseTheme.secondary
                 var views:[NSView]=[title,meta]
+                if let origin=item.signedProvenance{
+                    let label=NSTextField(wrappingLabelWithString:self.libraryOriginText(origin.status,count:origin.count));label.textColor=ParadiseTheme.secondary
+                    self.libraryOriginLabels[index]=label;views.append(label)
+                }
                 if item.previewable{
                     let preview=NSButton(title:"Preview",target:self,action:#selector(self.previewLibraryTool(_:)));preview.tag=index;preview.setAccessibilityLabel("Preview "+item.title);self.libraryButtons.append(preview)
                     let place=NSButton(title:"Find in Arrange",target:self,action:#selector(self.arrangeLibraryTool(_:)));place.tag=index;place.setAccessibilityLabel("Find "+item.title+" in Arrange");self.libraryButtons.append(place)
-                    let row=NSStackView(views:[preview,place]);row.orientation = .horizontal;row.spacing=ParadiseTheme.spaceSM;views.append(row)
+                    var actions:[NSView]=[preview,place]
+                    if item.signedProvenance != nil{
+                        let origin=NSButton(title:"Signed origins",target:self,action:#selector(self.reviewLibraryOrigin(_:)));origin.tag=index;origin.setAccessibilityLabel("Review signed origins of "+item.title);self.libraryButtons.append(origin);actions.append(origin)
+                    }
+                    let row=NSStackView(views:actions);row.orientation = .horizontal;row.spacing=ParadiseTheme.spaceSM;views.append(row)
                     let literal=NSTextField(wrappingLabelWithString:"");literal.font = .systemFont(ofSize:ParadiseTheme.bodySize);literal.textColor=ParadiseTheme.text;literal.isSelectable=true;literal.isHidden=true;literal.setAccessibilityLabel("Exact local preview of "+item.title);self.libraryPreviews[index]=literal;views.append(literal)
                 }else{views.append(NSTextField(wrappingLabelWithString:"No literal preview or placement available."))}
                 let card=NSStackView(views:views);card.orientation = .vertical;card.alignment = .leading;card.spacing=ParadiseTheme.spaceXS;card.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceSM,left:ParadiseTheme.spaceMD,bottom:ParadiseTheme.spaceSM,right:ParadiseTheme.spaceMD)
                 self.libraryRows.addArrangedSubview(card);card.widthAnchor.constraint(equalTo:self.libraryRows.widthAnchor).isActive=true
-                for field in [title,meta]+(self.libraryPreviews[index].map{[$0]} ?? []){field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
+                for field in [title,meta]+(self.libraryOriginLabels[index].map{[$0]} ?? [])+(self.libraryPreviews[index].map{[$0]} ?? []){field.widthAnchor.constraint(equalTo:card.widthAnchor,constant:-2*ParadiseTheme.spaceMD).isActive=true}
                 let divider=NSBox();divider.boxType = .separator;self.libraryRows.addArrangedSubview(divider);divider.widthAnchor.constraint(equalTo:self.libraryRows.widthAnchor).isActive=true
             }
+        }
+    }
+    private func revealActionDetails(){
+        refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded()
+        _=window.makeFirstResponder(output);output.scrollRangeToVisible(NSRange(location:0,length:0))
+        guard hosted,let inner=output.enclosingScrollView,let outer=inner.superview?.enclosingScrollView,
+              let document=outer.documentView,document.isFlipped else{return}
+        let top=document.convert(inner.bounds,from:inner).minY
+        outer.contentView.scroll(to:NSPoint(x:0,y:max(0,top-ParadiseTheme.spaceLG)))
+        outer.reflectScrolledClipView(outer.contentView)
+    }
+    private func libraryOriginText(_ status:String,count:Int)->String{
+        if status=="verified",count>0,count<=128{return "Signed provenance · \(count) verified original "+(count==1 ? "proof":"proofs")+" · remix export held"}
+        if status=="none"{return "No retained signed origin for this exact version"}
+        return "Signed provenance unavailable · export held"
+    }
+    @objc private func reviewLibraryOrigin(_ sender:NSButton){
+        guard libraryCanRead,libraryLoaded,libraryItems.indices.contains(sender.tag) else{return}
+        let item=libraryItems[sender.tag],index=sender.tag
+        request(["kind":"publication-signed-origin","id":item.id,"expectedDigest":item.digest]){r in
+            guard self.visibleTab==WorkspaceRoute.catalog.index,self.searchVisible,!self.closing else{return}
+            guard r.ok,r.selectedDigest==item.digest,let state=r.signedOriginStatus,let count=r.signedOriginCount,["verified","held","none"].contains(state),(0...128).contains(count) else{self.clearLibraryPresentation();self.libraryStatus.stringValue="Signed origin unavailable. Refresh the library.";return}
+            self.libraryOriginLabels[index]?.stringValue=self.libraryOriginText(state,count:count)
+            if state=="held"{for label in self.libraryOriginLabels.values{label.stringValue=self.libraryOriginText("held",count:0)}}
+            self.output.string=r.text;self.status.stringValue=state=="verified" ? "Exact original signed proofs verified. No changes made.":"Signed origin not verified. No changes made."
+            self.revealActionDetails()
         }
     }
     private func exactLibraryTool(_ sender:NSButton,after:@escaping(LibraryTool,ToolReply)->Void){
@@ -1646,12 +1682,13 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private func reviewedBoardRequest(_ q:[String:Any],title:String="Review this exact portable board?",after:@escaping(Bool)->Void={_ in}){
         invalidateCanvasReview();request(q){r in
             self.output.string=r.text
-            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{after(false);return}
+            guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{self.revealActionDetails();after(false);return}
             guard self.confirmCanvasReview(title,r) else{self.request(["kind":"canvas-board-cancel"]){_ in after(false)};return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
                 if result.ok,q["kind"] as? String == "canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
                 self.displayBoard(result)
                 if result.ok,let path=result.exportPath{self.canvasExportPath=path;self.acceptCanvasExport(result,reviewDigest:digest)}
+                if !result.ok{self.revealActionDetails()}
                 after(result.ok)
             }
         }
@@ -1827,7 +1864,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let action:[String:Any]=["kind":"canvas-export-review","title":form.title,"description":form.description,"author":form.author,"license":form.license,"rightsConfirmed":true,"layout":layout,"includeCandidate":form.includeCandidate]
         request(action){r in
             self.output.string=r.text
-            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.canvasReview=r;self.canvasReviewKind="export";self.reviewedExport=form}
+            if r.ok,r.reviewTicket != nil,r.reviewDigest != nil{self.canvasReview=r;self.canvasReviewKind="export";self.reviewedExport=form}else if !r.ok{self.revealActionDetails()}
         }
     }
     @objc func approveCanvasExport(){
@@ -1838,7 +1875,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             self.output.string=v.text
             if v.ok,let path=v.exportPath,let base=canonicalPath(self.root.path),canonicalPath(path)==path,path.hasPrefix(base+"/"){
                 self.canvasExportPath=path;self.acceptCanvasExport(v,reviewDigest:digest)
-            }
+            }else if !v.ok{self.revealActionDetails()}
         }
     }
     private func acceptCanvasExport(_ result:ToolReply,reviewDigest:String){

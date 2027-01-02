@@ -24,7 +24,7 @@ export function decodeBoard(raw){
  const body=raw.slice((v3?HEADER3:HEADER).length);if(!body){check(!v3,'empty v3 board is not canonical');return []}
  check(body.endsWith(SEP));const rows=body.slice(0,-1).split(SEP).map(s=>{const a=s.indexOf('\n'),b=s.indexOf('\n',a+1),c=s.indexOf('\n',b+1);check(a>0&&b>a&&c>b);let start=c+1,rect;if(v3){const d=s.indexOf('\n',start);check(d>start);const parts=s.slice(start,d).split(',');check(parts.length===4&&parts.every(x=>/^(0|[1-9][0-9]{0,3})$/.test(x)));const [x,y,w,h]=parts.map(Number);rect=checkedRect({x,y,w,h});start=d+1}return {id:s.slice(0,a),digest:s.slice(a+1,b),size:s.slice(b+1,c),text:s.slice(start),...(rect?{rect}:{})}});check(encodeBoard(rows)===raw);return rows;
 }
-export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,now=Date.now}){
+export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,guardUnsignedExport=async()=>{},now=Date.now}){
  const path=workspace&&join(workspace,'canvas-board.txt');let ticket=null,remix=null;
  const reply=(message,extra={})=>({ok:true,count:0,text:message,...extra});
  async function current(){check(path,'workspace unavailable');const raw=await privateRead(path,MAX,true);return {raw,rows:raw===null?[]:decodeBoard(raw)}}
@@ -75,7 +75,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    ticket=null;check(remix,'open a shared board draft');const {c}=await checked();
    const exporting=m.kind==='canvas-board-remix-export-review';
    let selected,portable;
-   if(exporting){check(exact(m,['kind','ids','title','description','author','rightsConfirmed'])&&m.rightsConfirmed===true&&Array.isArray(m.ids)&&m.ids.length>0&&m.ids.length<=4&&new Set(m.ids).size===m.ids.length);selected=remix.rows.filter(r=>m.ids.includes(r.id));check(selected.length===m.ids.length);portable=childRecipe(m,selected)}
+   if(exporting){check(exact(m,['kind','ids','title','description','author','rightsConfirmed'])&&m.rightsConfirmed===true&&Array.isArray(m.ids)&&m.ids.length>0&&m.ids.length<=4&&new Set(m.ids).size===m.ids.length);selected=remix.rows.filter(r=>m.ids.includes(r.id));check(selected.length===m.ids.length);await guardUnsignedExport(selected.map(r=>r.digest));portable=childRecipe(m,selected)}
    else{check(exact(m,['kind']));selected=remix.rows;portable=childRecipe({title:remix.portable.recipe.title,description:remix.portable.recipe.description,author:remix.portable.recipe.author},selected)}
    return review(c.raw,exporting?c.raw:encodeBoard(selected),'Review original source '+remix.parent+'; exact attributed board recipe. Nothing publishes automatically.\n'+portable.bytes,exporting?{export:portable.bytes,digest:portable.digest,previous:remix.parent}:{import:portable.bytes,digest:portable.digest},{actor:'human',kind:'remix',undoOf:null},c.revision)
   }
@@ -108,7 +108,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
   }
   if(m.kind==='canvas-board-export-review'){
    ticket=null;const {c}=await checked();check(exact(m,['kind','ids','title','description','author','rightsConfirmed'])&&m.rightsConfirmed===true&&Array.isArray(m.ids)&&m.ids.length>0&&m.ids.length<=4&&new Set(m.ids).size===m.ids.length);
-   const selected=c.rows.filter(r=>m.ids.includes(r.id));check(selected.length===m.ids.length,'unknown selected board tool');
+   const selected=c.rows.filter(r=>m.ids.includes(r.id));check(selected.length===m.ids.length,'unknown selected board tool');await guardUnsignedExport(selected.map(r=>r.digest));
    const spatial=selected.some(r=>r.rect);const portable=createPortableBoard({format:spatial?'paradise.layout.v3':'paradise.layout.v2',title:m.title,description:m.description,author:m.author,license:'CC0-1.0',rightsConfirmed:true,widgets:selected.map(r=>({id:r.id,size:r.size,digest:r.digest,widget:store.packageByDigest(r.digest),...(spatial?{rect:r.rect}:{})})),...(spatial?{provenance:{kind:'unsigned-local-claim',parents:[]}}:{})});
    // Exact literal displayed text must match the immutable package before export.
    for(const r of selected){const p=inspectPackage(portable.recipe.widgets.find(w=>w.id===r.id).widget);check(r.text===p.manifest.title+'\n'+p.widget.blocks.map(b=>b.text).join('\n'),'board snapshot differs from recipe')}
@@ -122,7 +122,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
   }
   if(m.kind==='canvas-board-apply'){
    const p=ticket;ticket=null;const t=now();check(exact(m,['kind','reviewTicket','reviewDigest','licenseReviewed'])&&p&&m.licenseReviewed===true&&m.reviewTicket===p.id&&m.reviewDigest===p.digest&&Number.isSafeInteger(t)&&t>=p.issued&&t<=p.issued+120000,'fresh board review required');const {c}=await checked();check(c.raw===p.before&&c.revision===p.observedRevision,'board changed; review again');
-   if(p.extra.export){const portable=inspectPortableBoard(p.extra.export);check(portable.digest===p.extra.digest,'export changed');const exportPath=await exportPrivate(portable.bytes,portable.digest);return reply('Selected board saved locally. Nothing published.',{exportPath,canvasExport:canvasExportReceipt(portable,{exportPath,reviewDigest:p.digest,sourceRevision:p.observedRevision,previous:p.extra.previous??null})})}
+   if(p.extra.export){const portable=inspectPortableBoard(p.extra.export);check(portable.digest===p.extra.digest,'export changed');await guardUnsignedExport(portable.recipe.widgets.map(w=>w.digest));const exportPath=await exportPrivate(portable.bytes,portable.digest);return reply('Selected board saved locally. Nothing published.',{exportPath,canvasExport:canvasExportReceipt(portable,{exportPath,reviewDigest:p.digest,sourceRevision:p.observedRevision,previous:p.extra.previous??null})})}
    // Review consumes one exact candidate. Verify live active installed
    // versions again; a stale or disabled tool cannot silently enter Canvas.
    verifyAdded(p.extra.added);

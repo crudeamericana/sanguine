@@ -29,8 +29,59 @@ async function atomic(root,path,text,max,expected=undefined){
  try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(text);await fd.sync()}finally{await fd.close()}check(await privateRead(path,max,true)===before,'canvas changed before atomic write');await rename(tmp,path);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}
 }
 export function createCanvasEditor({root,workspace,store,readSelected,now=Date.now}){
- const journal=join(root,"canvas-history.json");const projection=workspace&&join(workspace,"selected-widget.txt");const arrangement=workspace&&join(workspace,"shared-arrangement.txt");
+ const originIndex=join(root,"signed-origin-index.json");const journal=join(root,"canvas-history.json");const projection=workspace&&join(workspace,"selected-widget.txt");const arrangement=workspace&&join(workspace,"shared-arrangement.txt");
  let pending=null,candidate=null;
+ // The append-only receipt index is separate from the AppStore schema. Missing
+ // proof never converts a previously indexed signed widget to an unsigned one.
+ const hex=/^[a-f0-9]{64}$/, receiptName=/^signed-creation-([a-f0-9]{64})\.json$/;
+ const indexRecord=c=>({capsuleDigest:c.digest,widgetDigest:c.widgetDigest,creationId:c.creationId,publisherKeyFingerprint:c.publisher});
+ async function scanOrigins(write=false){
+  const raw=await privateRead(originIndex,65536,true),records=new Map();
+  if(raw!==null){
+   const v=JSON.parse(raw);
+   check(exact(v,["format","records"])&&v.format==="paradise.signed-origins.v1"&&Array.isArray(v.records)&&v.records.length<=128&&raw===enc(v),"invalid signed origin index");
+   let previous="";
+   for(const r of v.records){check(exact(r,["capsuleDigest","widgetDigest","creationId","publisherKeyFingerprint"])&&Object.values(r).every(x=>typeof x==="string"&&hex.test(x))&&r.capsuleDigest>previous,"invalid signed origin record");records.set(r.capsuleDigest,r);previous=r.capsuleDigest}
+  }
+  const names=(await readdir(root)).filter(n=>receiptName.test(n)).sort();
+  check(names.length<=128,"signed origin receipt quota");
+  const verified=new Set();let unsafe=false,bytes=0;
+  for(const n of names){
+   try{
+    const id=receiptName.exec(n)[1],raw=await privateRead(join(root,n),MAX_CAPSULE);
+    bytes+=Buffer.byteLength(raw);check(bytes<=8*1024*1024,"signed proof quota");
+    const c=inspectCreationCapsule(raw),r=indexRecord(c);check(c.digest===id,"signed proof filename mismatch");
+    if(records.has(id))check(enc(records.get(id))===enc(r),"signed proof index mismatch");
+    else records.set(id,r);
+    verified.add(id);
+   }catch{unsafe=true}
+  }
+  check(records.size<=128,"signed origin index quota");
+  const values=[...records.values()].sort((a,b)=>a.capsuleDigest.localeCompare(b.capsuleDigest));
+  const held=unsafe||values.some(r=>!verified.has(r.capsuleDigest));
+  if(write&&!held&&values.length){const next=enc({format:"paradise.signed-origins.v1",records:values});if(next!==raw)await atomic(root,originIndex,next,65536,raw)}
+  return {values,verified,held};
+ }
+ async function safeOrigins(){try{return await scanOrigins()}catch{return {values:[],verified:new Set(),held:true}}}
+ async function initializeProvenance(){try{await scanOrigins(true)}catch{/* retain existing files; exports fail closed */}}
+ async function guardUnsignedExport(digests){
+  const s=await safeOrigins();check(!s.held,"Signed provenance unavailable; export held until original proof is restored.");
+  check(!s.values.some(r=>digests.includes(r.widgetDigest)),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
+ }
+ async function enrichLibrary(items){
+  const s=await safeOrigins();
+  return items.map(item=>{
+   const rows=s.values.filter(r=>r.widgetDigest===item.digest);
+   return s.held||rows.length?{...item,signedProvenance:{status:s.held?"held":"verified",count:rows.length}}:item
+  })
+ }
+ async function signedOriginDetails(digest){
+  const s=await safeOrigins(),rows=s.values.filter(r=>r.widgetDigest===digest);
+  if(s.held)return {text:"Signed provenance unavailable. A retained proof or its private index is missing or invalid; export held until restored. No identity or rights inferred.",status:"held",count:rows.length};
+  if(!rows.length)return {text:"No retained signed origin for this exact installed version. This does not establish authorship.",status:"none",count:0};
+  const detail=rows.map(r=>"Publisher key fingerprint: "+r.publisherKeyFingerprint+"\nSigned creation ID: "+r.creationId+"\nExact capsule SHA-256: "+r.capsuleDigest).join("\n\n");
+  return {text:"Verified signed origins · "+rows.length+" original proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local; attributed remix export is held.\n\n"+detail,status:"verified",count:rows.length};
+ }
  async function exportBoard(bytes,digest){
   const entries=(await readdir(root)).filter(x=>/^board-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
   for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}
@@ -38,7 +89,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const dest=join(root,"board-"+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
   try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return dest
  }
- const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
+ const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,guardUnsignedExport,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
  const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
  const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
  async function history(){
@@ -91,13 +142,13 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  async function keepSignedProof(signed){
   const file=join(root,"signed-creation-"+signed.digest+".json");
   const old=await privateRead(file,MAX_CAPSULE,true);
-  if(old!==null){check(old===signed.bytes.toString(),"signed receipt collision");return file}
+  if(old!==null){check(old===signed.bytes.toString(),"signed receipt collision");const index=await scanOrigins(true);check(!index.held&&index.verified.has(signed.digest),"signed origin index held");return file}
   const existing=(await readdir(root)).filter(x=>/^signed-creation-[a-f0-9]{64}\.json$/.test(x));let used=0;
   for(const n of existing){const s=await lstat(join(root,n));check(s.isFile()&&s.nlink===1&&s.uid===process.getuid?.()&&(s.mode&0o077)===0,"unsafe receipt file");used+=s.size}
   check(existing.length<128&&used+signed.bytes.length<=8*1024*1024,"signed receipt quota");
   const tmp=join(root,".signed-creation-"+randomBytes(16).toString("hex"));
   try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(signed.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,file);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}
-  return file
+  const index=await scanOrigins(true);check(!index.held&&index.verified.has(signed.digest),"signed origin index held");return file
  }
  async function perform(m){
   if(m.kind.startsWith("canvas-board-")){
@@ -183,16 +234,16 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    }
    case "canvas-export-review":{
     pending=null;check(!candidate?.source?.startsWith("signed-file:"),"signed recipient draft cannot be re-exported without verified ancestry");check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
-    let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
+    let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;await guardUnsignedExport([p.digest]);check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
     const opts={title:m.title,description:m.description,author:m.author,license:m.license,rightsConfirmed:true,layout:m.layout,widget};
     const out=candidate?.portable?remixPortableLayout(candidate.portable.bytes,opts):createPortableLayout(opts);
     return review("export",{bytes:out.bytes.toString(),digest:out.digest,previous:candidate?.source?.startsWith("community:")?candidate.source.slice(10):null},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
    }
    case "canvas-export":{
-    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath,canvasExport:canvasExportReceipt(v,{exportPath,reviewDigest:m.reviewDigest,previous:d.previous})})
+    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");if(v.recipe.widget)await guardUnsignedExport([inspectPackage(v.recipe.widget).digest]);const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath,canvasExport:canvasExportReceipt(v,{exportPath,reviewDigest:m.reviewDigest,previous:d.previous})})
    }
    default:fail("unsupported canvas editor action");
   }
  }
- return {perform,cancel(){pending=null;candidate=null;board.cancel()}}
+ return {perform,initializeProvenance,enrichLibrary,signedOriginDetails,cancel(){pending=null;candidate=null;board.cancel()}}
 }

@@ -8,6 +8,7 @@ import {createNativeLocalService} from './native-local-bridge.mjs';
 import {createWorkspaceHost} from '../phase3-host/host.mjs';
 import {createPortableLayout,remixPortableLayout} from '../app-framework/portable-layout.mjs';
 import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
+import {AppStore} from '../app-framework/store.mjs';
 import {makeCreationCapsule,inspectCreationCapsule,capsuleReview} from './creation-capsule.mjs';
 import {inspectCreation} from './creation-artifact.mjs';
 import {canonical,signEnvelope} from './core.mjs';
@@ -78,4 +79,73 @@ test('two unrelated private roots: exact reviewed export, inert recipient stage,
  assert.match(native,/stageCanvas\(\["kind":"canvas-stage-signed-creation","path":url.path\],source:"signed"\)/);
  assert.match(native,/if canvasSource=="signed"\{\s*if canvasReviewChoice\("Save exact signed tool and original proof\?",review,primaryTitle:"Save to Tools"\) == .alertFirstButtonReturn\{confirmedTemplateInstall\(place:false\)\}\s*return/);
  assert.match(native,/private func canvasExportForm\(\)->CanvasExportForm\?\{\s*guard canvasSource != "signed" else\{return nil\}/);
+});
+
+
+test('durable signed origin migration, multiple independent signers, restart, exact version and missing/tampered proofs fail closed',async t=>{
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'signed-origin-qa-'))),root=join(dir,'host'),workspaceRoot=join(dir,'workspace'),appStoreRoot=join(dir,'store');
+ await mkdir(root,{mode:0o700});
+ const v=fixture(),pack=inspectPackage(v.recipe.widget),make=()=>makeCreationCapsule(signEnvelope(generateKeyPairSync('ed25519').privateKey,'publish.creation',{postType:'publish',descriptor:inspectCreation({...metadata,bytes:Buffer.from(v.bytes)})}),Buffer.from(v.bytes)),first=make(),second=make();
+ const file=c=>join(root,'signed-creation-'+c.digest+'.json'),index=join(root,'signed-origin-index.json');
+ // Simulate legacy prior version: valid existing proof and installed exact widget, no index.
+ await writeFile(file(first),first.bytes,{mode:0o600});
+ const store=new AppStore(appStoreRoot);store.install(pack.bytes,{digest:pack.digest,resources:[]});
+ let h=await createWorkspaceHost(root,{workspaceRoot,appStoreRoot});
+ t.after(async()=>{await h.close();await rm(dir,{recursive:true,force:true})});
+ const call=(kind,extra={})=>h.perform({kind,approved:true,...extra}),library=async()=>(await call('publication-library')).library;
+ const sel={id:pack.manifest.id,expectedDigest:pack.digest},origins=()=>call('publication-signed-origin',sel);
+ assert.deepEqual((await library())[0].signedProvenance,{status:'verified',count:1});
+ assert.equal((await stat(index)).mode&0o777,0o600);
+ assert.match((await origins()).text,new RegExp(first.publisher));
+ const received=join(dir,'received.json');await writeFile(received,second.bytes,{mode:0o600});
+ await apply(h,'canvas-keep',await call('canvas-stage-signed-creation',{path:received}));
+ assert.deepEqual((await library())[0].signedProvenance,{status:'verified',count:2});
+ let detail=await origins();assert.match(detail.text,new RegExp(first.publisher));assert.match(detail.text,new RegExp(second.publisher));assert.match(detail.text,new RegExp(first.digest));assert.match(detail.text,new RegExp(second.digest));
+ assert.doesNotMatch(detail.text,/PRIVATE BODY|\/signed-creation-/);
+ await h.close();h=await createWorkspaceHost(root,{workspaceRoot,appStoreRoot});
+ assert.deepEqual((await library())[0].signedProvenance,{status:'verified',count:2});
+ const added=await call('canvas-board-review',{action:'add',appId:pack.manifest.id});const board=await apply(h,'canvas-board-apply',added),ids=board.boardItems.map(x=>x.id);
+ const args={ids,title:'Board',description:'Selected tool',author:'Local',rightsConfirmed:true};
+ await assert.rejects(call('canvas-board-export-review',args),/Signed recipient ancestry/);
+ await rm(file(first));assert.deepEqual((await library())[0].signedProvenance,{status:'held',count:2});
+ assert.equal((await origins()).signedOriginStatus,'held');
+ await assert.rejects(call('canvas-board-export-review',args),/provenance unavailable/);
+ // Missing proof cannot be silently unsigned after restart.
+ await h.close();h=await createWorkspaceHost(root,{workspaceRoot,appStoreRoot});
+ assert.deepEqual((await library())[0].signedProvenance,{status:'held',count:2});
+ await writeFile(file(first),Buffer.from(first.bytes.toString().replace(first.publisher,'a'.repeat(64))),{mode:0o600});
+ assert.equal((await origins()).signedOriginStatus,'held');
+ await writeFile(file(first),first.bytes,{mode:0o600});
+ assert.deepEqual((await library())[0].signedProvenance,{status:'verified',count:2});
+ const old=await readFile(index);await writeFile(index,'{}',{mode:0o600});
+ assert.equal((await origins()).signedOriginStatus,'held');await assert.rejects(call('canvas-board-export-review',args),/provenance unavailable/);
+ await writeFile(index,old,{mode:0o600});
+ const changed=inspectPackage(makePackage({id:pack.manifest.id,version:'2.0.0',title:'New original',license:'CC0-1.0',blocks:[{type:'text',text:'Different exact version'}]}));store.install(changed.bytes,{digest:changed.digest,resources:[]});
+ assert.equal((await library())[0].signedProvenance,undefined);
+ await assert.rejects(origins(),/changed/);
+ // Old board digest remains protected even when active library version changed.
+ await assert.rejects(call('canvas-board-export-review',args),/Signed recipient ancestry/);
+});
+
+test('ordinary board export is still reviewed but newly discovered signed proof revokes a pending unsigned export',async t=>{
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'signed-origin-revision-'))),root=join(dir,'host'),workspaceRoot=join(dir,'workspace'),appStoreRoot=join(dir,'store'),v=fixture(),p=inspectPackage(v.recipe.widget),h=await createWorkspaceHost(root,{workspaceRoot,appStoreRoot});
+ t.after(async()=>{await h.close();await rm(dir,{recursive:true,force:true})});
+ const call=(kind,extra={})=>h.perform({kind,approved:true,...extra});new AppStore(appStoreRoot).install(p.bytes,{digest:p.digest,resources:[]});
+ const board=await apply(h,'canvas-board-apply',await call('canvas-board-review',{action:'add',appId:p.manifest.id})),args={ids:board.boardItems.map(x=>x.id),title:'Board',description:'Selected tool',author:'Local',rightsConfirmed:true};
+ const ordinary=await apply(h,'canvas-board-apply',await call('canvas-board-export-review',args));assert.ok(ordinary.exportPath);
+ const pending=await call('canvas-board-export-review',args),c=makeCreationCapsule(signEnvelope(generateKeyPairSync('ed25519').privateKey,'publish.creation',{postType:'publish',descriptor:inspectCreation({...metadata,bytes:Buffer.from(v.bytes)})}),Buffer.from(v.bytes));
+ await writeFile(join(root,'signed-creation-'+c.digest+'.json'),c.bytes,{mode:0o600});
+ await assert.rejects(apply(h,'canvas-board-apply',pending),/Signed recipient ancestry/);
+ assert.deepEqual((await call('publication-library')).library[0].signedProvenance,{status:'verified',count:1});
+ const untrusted=join(dir,'unsigned.json');await writeFile(untrusted,v.bytes,{mode:0o600});await call('canvas-stage-layout',{path:untrusted});
+ await assert.rejects(call('canvas-export-review',{rightsConfirmed:true,includeCandidate:true,license:'CC0-1.0'}),/Signed recipient ancestry/);
+});
+
+test('native durable provenance uses exact version and independent read-only review; board export guard repeats at confirm',async()=>{
+ const src=await readFile(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8'),board=await readFile(new URL('../phase3-host/canvas-board.mjs',import.meta.url),'utf8');
+ assert.match(src,/signedProvenance:LibraryProvenance\?/);
+ assert.match(src,/request\(\["kind":"publication-signed-origin","id":item.id,"expectedDigest":item.digest\]\)/);
+ assert.match(src,/guard r.ok,r.selectedDigest==item.digest,let state=r.signedOriginStatus/);
+ assert.match(board,/await guardUnsignedExport\(selected.map\(r=>r.digest\)\)/);
+ assert.match(board,/await guardUnsignedExport\(portable.recipe.widgets.map\(w=>w.digest\)\);const exportPath/);
 });
