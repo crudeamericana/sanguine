@@ -3,6 +3,10 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use freenet_stdlib::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(feature = "capsule-core")]
+pub mod capsule;
+#[cfg(all(feature = "contract", feature = "capsule-contract"))]
+compile_error!("build board and capsule WASM contracts separately");
 
 pub const MAX_WRITERS: usize = 8;
 pub const SLOTS: u16 = 32;

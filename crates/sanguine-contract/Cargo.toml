@@ -17,6 +17,8 @@ ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["all
 default = ["freenet-main-contract"]
 freenet-main-contract = []
 contract = ["freenet-stdlib/contract"]
+capsule-core = ["dep:sha2"]
+capsule-contract = ["freenet-stdlib/contract", "capsule-core"]
 network-proof = ["freenet-stdlib/net", "dep:tokio", "dep:tokio-tungstenite", "dep:anyhow", "dep:sha2"]
 
 [dependencies.tokio]
@@ -40,3 +42,8 @@ optional = true
 name = "sanguine-board-cli"
 path = "src/bin/board.rs"
 required-features = ["network-proof"]
+
+[[bin]]
+name = "sanguine-capsule-cli"
+path = "src/bin/capsule.rs"
+required-features = ["network-proof", "capsule-core"]
