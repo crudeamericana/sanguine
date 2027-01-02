@@ -10,7 +10,7 @@ import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExportReceipt} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
-import {inspectCreationCapsule,MAX_CAPSULE,MAX_ANCESTORS} from "../social-network/creation-capsule.mjs";
+import {inspectCreationCapsule,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -73,10 +73,27 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  }
  async function safeOrigins(){try{return await scanOrigins()}catch{return {values:[],verified:new Set(),held:true}}}
  async function initializeProvenance(){try{await scanOrigins(true)}catch{/* retain existing files; exports fail closed */}}
- async function guardUnsignedExport(digests){
-  const s=await safeOrigins();check(!s.held,"Signed provenance unavailable; export held until original proof is restored.");
-  check(!s.values.some(r=>digests.some(d=>containsWidget(r,d))),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
+ const draftMarkerPath=join(root,REMIX_DRAFT_MARKERS);
+ async function draftMarkers(){
+  const raw=await privateRead(draftMarkerPath,MAX_REMIX_DRAFT_MARKERS,true);
+  const records=inspectRemixDraftMarkers(raw),origins=await safeOrigins();check(!origins.held,"Signed provenance unavailable; export held until original proof is restored.");
+  for(const r of records)check(origins.values.some(o=>o.capsuleDigest===r.parentCapsuleDigest&&o.creationId===r.parentCreationId),"signed remix source proof unavailable");
+  return {records,raw,origins};
  }
+ async function guardUnsignedExport(digests,remix=null){
+  const {records,origins:s}=await draftMarkers();
+  check(!s.values.some(r=>digests.some(d=>containsWidget(r,d))),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
+  check(!records.some(r=>digests.includes(r.widgetDigest)&&(!remix||r.parentCreationId!==remix.creationId||r.parentCapsuleDigest!==remix.digest)),"Signed remix child must retain its exact admitted parent; unsigned export held.");
+ }
+ async function guardDraftInstall(digests){const raw=await privateRead(draftMarkerPath,MAX_REMIX_DRAFT_MARKERS,true),records=inspectRemixDraftMarkers(raw);check(!records.some(r=>digests.includes(r.widgetDigest)),"known signed remix child requires signed publication and reviewed transfer before install")}
+ async function rememberRemix(digest,cap){
+  const {records,raw}=await draftMarkers();const r={widgetDigest:digest,parentCreationId:cap.creationId,parentCapsuleDigest:cap.digest},old=records.find(x=>x.widgetDigest===digest);
+  if(old){check(enc(old)===enc(r),"conflicting signed remix source");return}
+  check(records.length<128,"signed remix marker quota");
+  const next=enc({format:"paradise.signed-remix-drafts.v1",records:[...records,r].sort((a,b)=>a.widgetDigest.localeCompare(b.widgetDigest))});
+  check(Buffer.byteLength(next)<=MAX_REMIX_DRAFT_MARKERS,"signed remix marker cap");await atomic(root,draftMarkerPath,next,MAX_REMIX_DRAFT_MARKERS,raw)
+ }
+
  async function enrichLibrary(items){
   const s=await safeOrigins();
   return items.map(item=>{
@@ -101,7 +118,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const dest=join(root,"board-"+digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".board-"+randomBytes(16).toString("hex"));
   try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}await link(tmp,dest);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return dest
  }
- const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,guardUnsignedExport,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
+ const board=createCanvasBoard({root,workspace,store,privateRead,atomic,readSelected,exportPrivate:exportBoard,guardUnsignedExport,guardDraftInstall,now,remove:async(dir,path,expected)=>{check(await privateRead(path,5000,true)===expected,"board changed before removal");await unlink(path);await syncDir(dir)}});
  const reply=(text,rest={})=>({ok:true,text,count:0,...rest});
  const current=async()=>{check(projection,"workspace unavailable");return snap(await privateRead(projection,1024,true))};
  async function history(){
@@ -143,14 +160,14 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   check(p&&p.kind===kind&&Number.isSafeInteger(t)&&t>=p.issued&&p.expires>=t&&m.reviewTicket===p.ticket&&m.reviewDigest===p.digest&&m.licenseReviewed===true,"fresh exact canvas review required");return p.data
  }
  function summary(p){return p?("Candidate: "+p.manifest.title+" · "+p.manifest.id+"@"+p.manifest.version+"\nLicense: "+p.manifest.license+"\nSource: "+p.manifest.source.sha256+"\nArtifact: "+p.manifest.artifact.sha256+"\nManifest: "+p.digest+"\nRequired dependencies, permissions and network: none\nSize: "+Buffer.byteLength(enc(p.bytes))+" bytes\nNew literal content:\n"+literal(p)):"No widget included; current widget stays unchanged."}
- async function stage(bytes,portable=null,source="scratch",signed=null){
+ async function stage(bytes,portable=null,source="scratch",signed=null,remixProof=null,remixEdited=false){
   const p=bytes?inspectPackage(bytes):null;if(p)literal(p);
   const {c}=await prior();
-  const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source,...(signed?{signedCapsule:signed.bytes.toString()}: {})};
+  const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source,...(signed?{signedCapsule:signed.bytes.toString()}: {}),...(remixProof?{remixCapsule:remixProof.bytes.toString(),remixEdited}: {})};
   const layout=portable?"\nPortable title: "+portable.recipe.title+"\nDescription: "+portable.recipe.description+"\nLicense: "+portable.recipe.license+"\nUnsigned attribution: "+portable.recipe.provenance.author+"\nParents: "+enc(portable.recipe.provenance.parents)+"\nShared arrangement: "+enc(portable.recipe.layout)+"Theme and arrangement are not applied automatically.": "";
   const signedAncestry=signed?.ancestry?.length?"Verified signed ancestors (immediate to original): "+signed.ancestry.length+"\n"+signed.ancestry.map(a=>"Publisher key: "+a.publisherKeyFingerprint+"\nCreation ID: "+a.creationId+"\nArtifact: "+a.artifactDigest+"\nWidget: "+a.widgetDigest+" · "+a.license).join("\n")+"\n":"";
   const signedDetails=signed?"Verified signed creation file · Ed25519 signature valid; identity is a public key, not verified personhood.\nPublisher fingerprint: "+signed.publisher+"\nSigned creation ID: "+signed.creationId+"\nSigned artifact digest: "+signed.descriptor.digest+"\nCapsule digest: "+signed.digest+"\nSigned title: "+signed.descriptor.title+"\nSigned description: "+signed.descriptor.description+"\nSigned license: "+signed.descriptor.license+"\n"+signedAncestry+"Save only after review. Original signed proof(s) retained, no graph import, execution, network, or automatic placement.\n":"";
-  const result=review("promote",data,signedDetails+"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p,...(signed?{signedAncestorCount:signed.ancestry?.length??0}: {})}
+  const result=review("promote",data,signedDetails+"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source,remixProof,remixEdited};return {...result,candidateHasWidget:!!p,...(signed?{signedAncestorCount:signed.ancestry?.length??0}: {})}
  }
  async function keepSignedProof(signed){
   const file=join(root,"signed-creation-"+signed.digest+".json");
@@ -211,10 +228,16 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     return {...result,text:"From Community · signed source "+h.parent+"\n"+result.text,draftTitle:portable.recipe.widget?inspectPackage(portable.recipe.widget).manifest.title:null,draftText:portable.recipe.widget?inspectPackage(portable.recipe.widget).widget.blocks.map(x=>x.text).join("\n"):null};
    }
    case "canvas-edit-remix":{
-    check(candidate?.portable&&candidate.source.startsWith("community:"),"open a shared draft before editing");
-    const original=candidate.portable,source=candidate.source;pending=null;
+    check(candidate?.portable&&(candidate.source.startsWith("community:")||candidate.source.startsWith("signed-remix:")),"open a shared draft before editing");
+    const original=candidate.portable,source=candidate.source,remixProof=candidate.remixProof;pending=null;
     check(typeof m.text==="string"&&Buffer.byteLength(m.text)<=900&&m.license==="CC0-1.0","owned CC0 remix edits required");
-    return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license,blocks:[{type:"text",text:m.text}]}),original,source);
+    return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license,blocks:[{type:"text",text:m.text}]}),original,source,null,remixProof,!!remixProof);
+   }
+   case "canvas-stage-signed-remix":{
+    pending=null;candidate=null;check(exact(m,["kind","approved","path"]),"explicit signed remix file selection required");
+    const signed=inspectCreationCapsule(await readSelected(m.path,MAX_ADMITTED_CAPSULE));check((signed.ancestry?.length??0)<MAX_ANCESTORS,"parent chain cannot accept another generation");
+    const p=inspectPackage(signed.portable.recipe.widget),r=await stage(p.bytes,signed.portable,"signed-remix:"+signed.creationId,null,signed,false);
+    return {...r,text:"Private signed remix source · "+signed.creationId+"\nVerified publisher key: "+signed.publisher+"\nExact parent capsule: "+signed.digest+"\nAncestors: "+(signed.ancestry?.length??0)+" · separate Community parent admission and child publication required.\n"+r.text,draftTitle:p.manifest.title,draftText:p.widget.blocks.map(x=>x.text).join("\n")};
    }
    case "canvas-stage-signed-creation":{
     pending=null;candidate=null;check(exact(m,["kind","approved","path"]),"explicit signed file selection required");
@@ -224,15 +247,15 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     pending=null;candidate=null;const portable=inspectPortableLayout(await readSelected(m.path,128*1024));return stage(portable.recipe.widget,portable,"selected-layout")
    }
    case "canvas-keep":{
-    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);
+    const d=consume(m,"promote");check(!d.remixCapsule,"signed remix requires reviewed export and separate publication");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);
     let receipt=null;if(d.signedCapsule){const signed=inspectCreationCapsule(d.signedCapsule);check(d.source==="signed-file:"+signed.creationId&&p.digest===signed.widgetDigest&&d.portable===signed.portable.bytes,"signed receipt changed");const path=await keepSignedProof(signed);receipt={signedReceiptPath:path,signedReceiptDigest:signed.digest,signedSourceId:signed.creationId,signedAncestorCount:signed.ancestry?.length??0}}
-    store.install(p.bytes,{digest:p.digest,resources:[]});if(receipt)candidate=null;
+    if(!receipt)await guardDraftInstall([p.digest]);store.install(p.bytes,{digest:p.digest,resources:[]});if(receipt)candidate=null;
     return reply(receipt?"Exact signed tool saved to Tools, original signed proof preserved. Your Canvas stays as it is.":"Saved to Tools. Your Canvas stays as it is.",{installedId:p.manifest.id,placement:"kept",...(receipt??{})});
    }
    case "canvas-promote":{
-    const d=consume(m,"promote");check(!d.signedCapsule,"save signed receipt and tool before separate placement");check((await current()).digest===d.before.digest,"canvas changed; review again");
+    const d=consume(m,"promote");check(!d.signedCapsule&&!d.remixCapsule,"save signed receipt and tool before separate placement or export signed remix");check((await current()).digest===d.before.digest,"canvas changed; review again");
     let placed=false,installedId=null,selectedDigest=null,selectedVersion=null;
-    if(d.bytes){const p=inspectPackage(d.bytes);const text=literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});installedId=p.manifest.id;
+    if(d.bytes){const p=inspectPackage(d.bytes);const text=literal(p);await guardDraftInstall([p.digest]);store.install(p.bytes,{digest:p.digest,resources:[]});installedId=p.manifest.id;
      try{const selected=store.projection(p.manifest.id);check(selected.digest===p.digest&&selected.text===text,"installed version changed");await switchView(d.before,snap(text));placed=true;selectedDigest=p.digest;selectedVersion=p.manifest.version}
      catch{const actual=await current();if(actual.digest!==d.before.digest)throw Error("canvas write outcome uncertain; inspect status before retry");return reply("Installed locally, but canvas did not change. Review again.",{installedId,placement:"installed-not-placed"})}
     }
@@ -247,13 +270,14 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    }
    case "canvas-export-review":{
     pending=null;check(!candidate?.source?.startsWith("signed-file:"),"signed recipient draft cannot be re-exported without verified ancestry");check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
-    let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;await guardUnsignedExport([p.digest]);check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
+    const remix=candidate?.remixProof; if(remix)check(candidate.remixEdited&&m.includeCandidate===true,"review new signed remix edits and include exact child widget");
+    let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;await guardUnsignedExport([p.digest],remix);check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
     const opts={title:m.title,description:m.description,author:m.author,license:m.license,rightsConfirmed:true,layout:m.layout,widget};
     const out=candidate?.portable?remixPortableLayout(candidate.portable.bytes,opts):createPortableLayout(opts);
-    return review("export",{bytes:out.bytes.toString(),digest:out.digest,previous:candidate?.source?.startsWith("community:")?candidate.source.slice(10):null},"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n"+out.bytes.toString())
+    return review("export",{bytes:out.bytes.toString(),digest:out.digest,previous:remix?remix.creationId:(candidate?.source?.startsWith("community:")?candidate.source.slice(10):null),...(remix?{remixCapsule:remix.bytes.toString()}: {})},(remix?"Export exact private remix with signed parent "+remix.creationId+" and capsule "+remix.digest+". Original proof retained. Separate actor admission and publication required. No signing or publishing.\n":"Export a local, unsigned portable layout file. No publication, private state, keys or permissions. Author label is unverified.\n")+out.bytes.toString())
    }
    case "canvas-export":{
-    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");if(v.recipe.widget)await guardUnsignedExport([inspectPackage(v.recipe.widget).digest]);const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath,canvasExport:canvasExportReceipt(v,{exportPath,reviewDigest:m.reviewDigest,previous:d.previous})})
+    const d=consume(m,"export"),v=inspectPortableLayout(Buffer.from(d.bytes));check(v.digest===d.digest,"export changed");if(d.remixCapsule){const cap=inspectCreationCapsule(d.remixCapsule),parents=[{digest:cap.portable.digest,author:cap.portable.recipe.provenance.author},...cap.portable.recipe.provenance.parents];check(d.previous===cap.creationId&&v.recipe.widget&&enc(v.recipe.provenance.parents)===enc(parents),"signed remix ancestry changed");const childDigest=inspectPackage(v.recipe.widget).digest;await keepSignedProof(cap);await guardUnsignedExport([childDigest],cap);await rememberRemix(childDigest,cap)}else if(v.recipe.widget)await guardUnsignedExport([inspectPackage(v.recipe.widget).digest]);const entries=(await readdir(root)).filter(x=>/^layout-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe layout export item");used+=st.size}check(entries.length<128&&used+Buffer.byteLength(v.bytes)<=16*1024*1024,"layout export quota");const exportPath=join(root,"layout-"+v.digest+"-"+randomBytes(6).toString("hex")+".json"),tmp=join(root,".canvas-export-"+randomBytes(16).toString("hex"));try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(v.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,exportPath);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}return reply("Layout saved to a local file. Nothing was published: "+exportPath,{exportPath,canvasExport:canvasExportReceipt(v,{exportPath,reviewDigest:m.reviewDigest,previous:d.previous})})
    }
    default:fail("unsupported canvas editor action");
   }

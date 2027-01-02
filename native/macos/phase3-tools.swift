@@ -489,6 +489,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var arrangeWorkflow:CanvasWorkflowSection?
     private var shareWorkflow:CanvasWorkflowSection?
     private let signedImport=NSButton(title:"Preview signed creation file…",target:nil,action:nil)
+    private let signedRemix=NSButton(title:"Remix signed file…",target:nil,action:nil)
     private let signedReceiptReveal=NSButton(title:"Reveal original signed proof",target:nil,action:nil)
     private let signedReceiptLabel=NSTextField(wrappingLabelWithString:"")
     private var signedReceiptPath:String?,signedReceiptDigest:String?
@@ -869,6 +870,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             heading("Installed tools"),line([boardApps,boardAdd,boardRefresh]),line([popBoard,boardLegacy,boardImport])]
         findSavedTool.target=self;findSavedTool.action=#selector(revealSavedTool);findSavedTool.isHidden=true
         signedImport.target=self;signedImport.action=#selector(stageSignedCreation)
+        signedRemix.target=self;signedRemix.action=#selector(stageSignedRemix)
         signedReceiptReveal.target=self;signedReceiptReveal.action=#selector(revealSignedReceipt)
         signedReceiptReveal.isHidden=true;signedReceiptLabel.isHidden=true;signedReceiptLabel.textColor=ParadiseTheme.secondary
         let createViews:[NSView]=[heading("Your new tool"),note("Write a private literal tool. No account, code execution or network access needed."),canvasState,
@@ -876,7 +878,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             line([installTemplate,applyLegacyLayout]),findSavedTool,signedReceiptLabel,signedReceiptReveal,note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
             heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
-            heading("Import or remix"),signedImport,note("Verify the original signed key and exact creation before saving a received file."),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
+            heading("Import or remix"),line([signedImport,signedRemix]),note("Verify the original signed key and exact creation before saving a received file."),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
             line([canvasRefresh,canvasCancel]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
             note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
         exportPublish.target=self;exportPublish.action=#selector(offerCanvasExport);exportPublish.isHidden=true
@@ -1017,7 +1019,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         return output.string==review.text
     }
     func refresh(){
-        editSharedDraft.isEnabled = !busy && !closing && canvasSource=="community"
+        editSharedDraft.isEnabled = !busy && !closing && (canvasSource=="community" || canvasSource=="signed-remix")
         spatialBoard.enabled = !busy && !closing && boardRevision != nil
         let selectedBoard=boardItems.selectedItem?.representedObject as? String
         let hasSelection=selectedBoard.map{visibleBoard[$0] != nil} ?? false
@@ -1061,10 +1063,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if hosted{installTemplate.title=canvasSource=="signed" ? "Review signed creation…":(canvasReview?.candidateHasWidget==false ? "Review Blood layout…":"Review creation…")}
         applyLegacyLayout.isHidden = !hosted || (canvasSource != "layout" && canvasSource != "community") || canvasReview?.candidateHasWidget != true
         applyLegacyLayout.isEnabled=installTemplate.isEnabled && !applyLegacyLayout.isHidden
-        canvasStage.title=canvasSource=="community" ? "Preview remix edits":"Preview tool"
+        canvasStage.title=(canvasSource=="community" || canvasSource=="signed-remix") ? "Preview remix edits":"Preview tool"
         canvasStage.setAccessibilityLabel(canvasStage.title)
-        canvasStage.isEnabled = !busy && canvasLiteralForm() != nil && (canvasSource != "community" || canvasLiteralForm()?.license=="CC0-1.0")
-        signedImport.isEnabled = !busy && !closing && !boardDraftMode; signedReceiptReveal.isHidden=signedReceiptPath==nil;signedReceiptLabel.isHidden=signedReceiptPath==nil;signedReceiptReveal.isEnabled = !busy && signedReceiptPath != nil
+        canvasStage.isEnabled = !busy && canvasReviewKind != "export" && canvasLiteralForm() != nil && ((canvasSource != "community" && canvasSource != "signed-remix") || canvasLiteralForm()?.license=="CC0-1.0")
+        signedImport.isEnabled = !busy && !closing && !boardDraftMode;signedRemix.isEnabled=signedImport.isEnabled; signedReceiptReveal.isHidden=signedReceiptPath==nil;signedReceiptLabel.isHidden=signedReceiptPath==nil;signedReceiptReveal.isEnabled = !busy && signedReceiptPath != nil
         canvasLayoutImport.isEnabled = !busy;canvasRefresh.isEnabled = !busy;canvasCancel.isEnabled = !busy
         canvasRollbackReview.isEnabled = !busy && canvasPreviousAvailable
         canvasRollback.isEnabled = !busy && canvasReviewKind=="rollback" && displayed(canvasReview)
@@ -1339,6 +1341,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     private func canvasExportForm()->CanvasExportForm?{
         guard canvasSource != "signed" else{return nil}
+        if canvasSource=="signed-remix"{guard reviewedLiteral != nil,reviewedLiteral==canvasLiteralForm(),exportWidget.state == .on else{return nil}}
         let title=exportTitle.stringValue,description=exportDescription.stringValue,author=exportAuthor.stringValue
         guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=128,
             description.utf8.count<=512,!author.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,author.utf8.count<=128,
@@ -1363,7 +1366,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func canvasLiteralEdited(){
         savedToolForArrange=nil
-        if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
+        if canvasReviewKind=="export" || (canvasReviewKind=="stage" && canvasSource=="literal"){invalidateCanvasReview()}else if canvasSource=="community" || canvasSource=="signed-remix"{reviewedLiteral=nil}
         canvasState.stringValue="Draft edited · preview before review"
         refresh()
     }
@@ -1376,7 +1379,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard let field=notification.object as? NSTextField else{return}
         if [canvasID,canvasVersion,canvasTitle,canvasText].contains(where:{$0===field}){
             savedToolForArrange=nil
-            if canvasReviewKind=="stage" && canvasSource=="literal"{invalidateCanvasReview()}else if canvasSource=="community"{reviewedLiteral=nil}
+            if canvasReviewKind=="export" || (canvasReviewKind=="stage" && canvasSource=="literal"){invalidateCanvasReview()}else if canvasSource=="community" || canvasSource=="signed-remix"{reviewedLiteral=nil}
             canvasState.stringValue="Draft edited · preview before review"
             status.stringValue="Literal editor changed. Stage the exact new content before promoting.";refresh();return
         }
@@ -1423,7 +1426,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func stageCanvasLiteral(){
         // A Community draft must use the attributed host remix operation,
         // never the ordinary literal-stage path that would lose its source.
-        if canvasSource=="community"{editRemixDraft();return}
+        if canvasSource=="community" || canvasSource=="signed-remix"{editRemixDraft();return}
         guard let form=canvasLiteralForm() else{return}
         if form.license=="CC0-1.0" && !confirm("Grant CC0 to this owned literal tool?","Confirm you own the content and can grant CC0. It remains a private staged candidate until deliberately promoted or exported."){return}
         let request:[String:Any]=["kind":"canvas-stage","id":form.id,"version":form.version,"title":form.title,"text":form.text,"license":form.license]
@@ -1492,10 +1495,12 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         }
     }
     @objc func editRemixDraft(){
-        guard canvasSource=="community",let form=canvasLiteralForm(),form.license=="CC0-1.0",confirm("Review your remix edits?","Confirm that your edits can be released under CC0. Your draft is still private.") else{return}
+        guard canvasSource=="community" || canvasSource=="signed-remix",let form=canvasLiteralForm(),form.license=="CC0-1.0",confirm("Review your remix edits?","Confirm that your edits can be released under CC0. Your draft is still private.") else{return}
+        let source=canvasSource
         request(["kind":"canvas-edit-remix","id":form.id,"version":form.version,"title":form.title,"text":form.text,"license":form.license]){r in
             self.output.string=r.text;guard r.ok,r.reviewTicket != nil,r.reviewDigest != nil else{return}
-            self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource="community";self.reviewedLiteral=form;self.canvasCandidate=true
+            self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource=source;self.reviewedLiteral=form;self.canvasCandidate=true
+            if source=="signed-remix"{self.canvasState.stringValue="Private signed remix ready. Export exact child and admit its parent in Community before publication.";self.exportWidget.state = .on;self.exportTitle.stringValue=form.title;self.refresh();self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportDescription);return}
             self.canvasState.stringValue="Private remix preview ready. Review this exact revision before saving."
             if self.hosted{self.refresh();self.revealWorkflow(self.createWorkflow);_=self.installTemplate.scrollToVisible(self.installTemplate.bounds);_=self.window.makeFirstResponder(self.installTemplate)}
         }
@@ -1550,7 +1555,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func historySelectionChanged(){refresh()}
     @objc func showBoardCreate(){
         guard !busy,!closing,!boardDraftMode else{return}
-        let entries:[(String,Selector,Bool)]=[("Add selected installed tool",#selector(addBoard),boardAdd.isEnabled),("Create a literal tool",#selector(focusLiteral),true),("Choose a starter",#selector(focusStarter),true),("Preview a private agent draft…",#selector(reviewExternalDraft),true),("Preview signed creation file…",#selector(stageSignedCreation),true),("Review private board proposal…",#selector(reviewBoardProposal),reviewProposal.isEnabled),("Open a shared draft…",#selector(openSharedDraft),true),("Import portable board…",#selector(importBoard),true)]
+        let entries:[(String,Selector,Bool)]=[("Add selected installed tool",#selector(addBoard),boardAdd.isEnabled),("Create a literal tool",#selector(focusLiteral),true),("Choose a starter",#selector(focusStarter),true),("Preview a private agent draft…",#selector(reviewExternalDraft),true),("Preview signed creation file…",#selector(stageSignedCreation),true),("Remix signed file…",#selector(stageSignedRemix),true),("Review private board proposal…",#selector(reviewBoardProposal),reviewProposal.isEnabled),("Open a shared draft…",#selector(openSharedDraft),true),("Import portable board…",#selector(importBoard),true)]
         let menu=NSMenu();menu.autoenablesItems=false
         for (title,action,enabled) in entries{let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.isEnabled=enabled;menu.addItem(item)}
         menu.popUp(positioning:nil,at:NSPoint(x:0,y:addCreate.bounds.height),in:addCreate)
@@ -1709,6 +1714,21 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func exportBoardSelected(){shareWorkflow?.setExpanded(true);guard let id=boardItems.selectedItem?.representedObject as? String else{return};exportBoard([id])}
     @objc func exportBoardAll(){shareWorkflow?.setExpanded(true);exportBoard(boardItems.itemArray.compactMap{$0.representedObject as? String})}
+    @objc private func stageSignedRemix(){
+        guard !busy,!closing,!boardDraftMode,!reviewModalActive else{return}
+        let panel=NSOpenPanel();panel.title="Select the signed parent creation";panel.message="Verify the complete source ancestry, then edit an inert private child. Nothing installs or publishes.";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        if canvasReview != nil || hasUnsavedLiteral || !canvasSource.isEmpty{guard confirm("Replace current private preview?","Your saved tools and Canvas stay unchanged.") else{return}}
+        savedToolForArrange=nil;invalidateCanvasReview()
+        request(["kind":"canvas-stage-signed-remix","path":url.path]){r in
+            self.output.string=r.text;guard r.ok,r.reviewTicket != nil,r.reviewDigest != nil,let title=r.draftTitle,let text=r.draftText else{self.revealActionDetails();return}
+            self.expandCreateWorkflow();self.canvasReview=r;self.canvasReviewKind="stage";self.canvasSource="signed-remix";self.canvasCandidate=true
+            self.canvasTitle.stringValue=title;self.canvasText.stringValue=text;self.canvasID.stringValue="remix-"+String(UUID().uuidString.lowercased().prefix(12));self.canvasVersion.stringValue="1.0.0";self.canvasLicense.selectItem(at:1)
+            self.canvasState.stringValue="Verified signed parent · private remix. Edit content, preview exact edits, then export. No installation or publication."
+            self.status.stringValue="Signed parent verified. No identity or feed data imported."
+            self.refresh();self.revealWorkflow(self.createWorkflow);_=self.window.makeFirstResponder(self.canvasTitle)
+        }
+    }
     @objc private func stageSignedCreation(){
         guard !busy,!closing,!boardDraftMode else{return}
         let panel=NSOpenPanel();panel.title="Select a signed Paradise creation file";panel.message="Inspect the exact signature, creator key, license and inert tool. No installation or publication occurs.";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false

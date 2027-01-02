@@ -16,7 +16,7 @@ const KINDS=new Set([
   'identity.link.revoke','identity.delegate.request','identity.delegate.accept','identity.delegate.revoke',
   'identity.request.cancel','identity.rotate.request','identity.rotate.accept','identity.revoke',
   'profile.living','feed.profile','feed.post','feed.reply','feed.repost','feed.follow','feed.like','feed.block','feed.mute',
-  'repo.create','repo.draft','repo.review','publish.release','publish.creation','profile.media'
+  'repo.create','repo.draft','repo.review','publish.release','publish.creation','creation.admit','profile.media'
 ]);
 function check(ok,msg){if(!ok)throw Error(msg)}
 function match(a,b){return Boolean(a&&b&&a.dev===b.dev&&a.ino===b.ino)}

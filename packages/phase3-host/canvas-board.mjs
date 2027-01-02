@@ -24,7 +24,7 @@ export function decodeBoard(raw){
  const body=raw.slice((v3?HEADER3:HEADER).length);if(!body){check(!v3,'empty v3 board is not canonical');return []}
  check(body.endsWith(SEP));const rows=body.slice(0,-1).split(SEP).map(s=>{const a=s.indexOf('\n'),b=s.indexOf('\n',a+1),c=s.indexOf('\n',b+1);check(a>0&&b>a&&c>b);let start=c+1,rect;if(v3){const d=s.indexOf('\n',start);check(d>start);const parts=s.slice(start,d).split(',');check(parts.length===4&&parts.every(x=>/^(0|[1-9][0-9]{0,3})$/.test(x)));const [x,y,w,h]=parts.map(Number);rect=checkedRect({x,y,w,h});start=d+1}return {id:s.slice(0,a),digest:s.slice(a+1,b),size:s.slice(b+1,c),text:s.slice(start),...(rect?{rect}:{})}});check(encodeBoard(rows)===raw);return rows;
 }
-export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,guardUnsignedExport=async()=>{},now=Date.now}){
+export function createCanvasBoard({root,workspace,store,privateRead,atomic,remove,readSelected,exportPrivate,guardUnsignedExport=async()=>{},guardDraftInstall=async()=>{},now=Date.now}){
  const path=workspace&&join(workspace,'canvas-board.txt');let ticket=null,remix=null;
  const reply=(message,extra={})=>({ok:true,count:0,text:message,...extra});
  async function current(){check(path,'workspace unavailable');const raw=await privateRead(path,MAX,true);return {raw,rows:raw===null?[]:decodeBoard(raw)}}
@@ -126,7 +126,7 @@ export function createCanvasBoard({root,workspace,store,privateRead,atomic,remov
    // Review consumes one exact candidate. Verify live active installed
    // versions again; a stale or disabled tool cannot silently enter Canvas.
    verifyAdded(p.extra.added);
-   if(p.extra.import){const v=inspectPortableBoard(p.extra.import);check(v.digest===p.extra.digest,'import changed');store.installBatch(v.recipe.widgets.map(w=>({bytes:w.widget,approval:{digest:w.digest,resources:[]}})))}
+   if(p.extra.import){const v=inspectPortableBoard(p.extra.import);check(v.digest===p.extra.digest,'import changed');await guardDraftInstall(v.recipe.widgets.map(w=>w.digest));store.installBatch(v.recipe.widgets.map(w=>({bytes:w.widget,approval:{digest:w.digest,resources:[]}})))}
    const after=p.after;
    const pending=await history.prepare({before:c.raw,after,...p.metadata});
    if(pending){

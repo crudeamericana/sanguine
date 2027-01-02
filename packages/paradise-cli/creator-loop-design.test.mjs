@@ -16,7 +16,7 @@ test('saved tool lookup is presentation-only and precise; staged remix edits pre
  const b=canvas.slice(canvas.indexOf('private func revealSavedTool'),canvas.indexOf('@objc private func revealShareWorkflow'));
  assert.match(b,/boardApps\.itemArray\.firstIndex\(where:\{\$0\.representedObject as\? String==id\}\)/);
  assert.match(b,/boardApps\.selectItem\(at:index\)/);assert.doesNotMatch(b,/request\(|changeBoard\(/);
- assert.match(canvas,/if canvasSource=="community"\{editRemixDraft\(\);return\}/);
+ assert.match(canvas,/if canvasSource=="community" \|\| canvasSource=="signed-remix"\{editRemixDraft\(\);return\}/);
  assert.match(canvas,/request\(\["kind":"canvas-edit-remix"/);
 });
 test('one approved remix waits only for mounted same-generation status refresh and protects unsaved literal',()=>{

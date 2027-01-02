@@ -5,7 +5,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {inspectCreation,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
-import {makeCreationCapsule,makeCreationChainCapsule,capsuleReview,MAX_ANCESTORS} from './creation-capsule.mjs';
+import {makeCreationCapsule,makeCreationChainCapsule,capsuleReview,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,MAX_CAPSULE,MAX_CAPSULE_ARTIFACT,CHAIN_CAPSULE_FORMAT,capsuleNodes,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from './creation-capsule.mjs';
 import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 import {createArtifactDescriptor} from './artifact-descriptor.mjs';
@@ -31,7 +31,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
  check(typeof now==='function','trusted clock required');
  const graph=createSocialGraph({privateState,now});
  const releaseFiles=createArtifactDescriptor({getRelease:(id,v)=>graph.release(id,v)});
- const selectedBytes=p=>{check(typeof p==='string'&&path.isAbsolute(p)&&p.length<=4096,'explicit local selection required');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const s=fs.fstatSync(fd);check(s.isFile()&&s.size>0&&s.size<=4*1024*1024,'selected file bound');const b=Buffer.alloc(s.size);let n=0;while(n<b.length){const k=fs.readSync(fd,b,n,b.length-n,n);check(k>0,'selected file changed');n+=k}const a=fs.fstatSync(fd);check(a.size===s.size&&a.mtimeMs===s.mtimeMs&&a.ino===s.ino&&a.dev===s.dev,'selected file changed');return b}finally{fs.closeSync(fd)}};
+ const selectedBytes=(p,max=4*1024*1024)=>{check(typeof p==='string'&&path.isAbsolute(p)&&p.length<=4096,'explicit local selection required');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const s=fs.fstatSync(fd);check(s.isFile()&&s.size>0&&s.size<=max,'selected file bound');const b=Buffer.alloc(s.size);let n=0;while(n<b.length){const k=fs.readSync(fd,b,n,b.length-n,n);check(k>0,'selected file changed');n+=k}const a=fs.fstatSync(fd);check(a.size===s.size&&a.mtimeMs===s.mtimeMs&&a.ino===s.ino&&a.dev===s.dev,'selected file changed');return b}finally{fs.closeSync(fd)}};
  // A direct receipt is a restricted immutable Canvas file selection, not a
  // grant to open other files. Validate the owner-only sibling root, basename,
  // exact bytes and source recipe on BOTH prepare and commit. The manual path
@@ -118,11 +118,12 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
  function verifiedCreationCapsule(card,a,selectedBytes=null){
   check(card&&creationStore,'visible signed creation required');const artifact=selectedBytes??creationStore.read({descriptor:card.descriptor}),proof=graph.creationProof(card.id,a);
   if(card.descriptor.previous===null)return makeCreationCapsule(proof,artifact);
-  const ancestors=[],seen=new Set([card.id]);let next=card.descriptor.previous;
+  const ancestors=[],seen=new Set([card.id]);let next=card.descriptor.previous,current=card.id;
   while(next!==null){
    check(ancestors.length<MAX_ANCESTORS&&!seen.has(next),'ancestry count or cycle');seen.add(next);
-   const parent=graph.creation(next,a);check(parent,'signed ancestor unavailable or not visible');
-   ancestors.push({proof:graph.creationProof(next,a),artifact:creationStore.read({descriptor:parent.descriptor})});next=parent.descriptor.previous;
+   const parent=graph.creation(next,a);
+   if(!parent){const cap=graph.admittedParentForCreation(current,a);check(cap&&cap.creationId===next,'signed ancestor unavailable or not visible');const nodes=capsuleNodes(cap);check(ancestors.length+nodes.length<=MAX_ANCESTORS,'ancestry count');ancestors.push(...nodes);next=null;continue}
+   ancestors.push({proof:graph.creationProof(next,a),artifact:creationStore.read({descriptor:parent.descriptor})});current=parent.id;next=parent.descriptor.previous;
   }
   return makeCreationChainCapsule(proof,artifact,ancestors)
  }
@@ -130,21 +131,45 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   let available=false,capsuleEligible=false;try{if(creationStore){const bytes=creationStore.read({descriptor:card.descriptor});available=true;try{verifiedCreationCapsule(card,a,bytes);capsuleEligible=true}catch{}}}catch{}
   return {creationId:card.id,digest:card.digest,available,capsuleEligible,savedCopy:verifiedExport(card.descriptor,index).state,retainedUntil:graph.creationRetainedUntil(card.id,a),retentionEligible:available&&card.size<=32768,localOnly:true};
  }
+ function knownRemixMarker(widgetDigest){
+  if(!canvasExportRoot)return null;
+  const file=path.join(canvasExportRoot,REMIX_DRAFT_MARKERS);let fd;
+  try{
+   const root=fs.lstatSync(canvasExportRoot);check(root.isDirectory()&&!root.isSymbolicLink()&&root.uid===process.getuid()&&(root.mode&0o777)===0o700&&fs.realpathSync(canvasExportRoot)===canvasExportRoot,'private Canvas root required');
+   fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK)
+  }catch(e){if(e.code==='ENOENT')return null;throw e}
+  try{
+   const before=fs.fstatSync(fd);check(before.isFile()&&before.nlink===1&&before.uid===process.getuid()&&(before.mode&0o777)===0o600&&before.size>0&&before.size<=MAX_REMIX_DRAFT_MARKERS,'invalid signed remix marker file');
+   const bytes=Buffer.alloc(before.size);let n=0;while(n<bytes.length){const k=fs.readSync(fd,bytes,n,bytes.length-n,n);check(k>0,'signed remix marker changed');n+=k}
+   const after=fs.fstatSync(fd),at=fs.lstatSync(file);check(after.size===before.size&&after.dev===before.dev&&after.ino===before.ino&&after.ctimeMs===before.ctimeMs&&after.mtimeMs===before.mtimeMs&&at.ino===before.ino&&at.dev===before.dev&&at.nlink===1,'signed remix marker changed');
+   return inspectRemixDraftMarkers(new TextDecoder('utf-8',{fatal:true}).decode(bytes)).find(r=>r.widgetDigest===widgetDigest)??null;
+  }finally{fs.closeSync(fd)}
+ }
  function creationInput(a,x){
   check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);
   if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');
   const descriptor=inspectCreation({...metadata,bytes});let ancestry=null;
   if(descriptor.kind==='layout'&&descriptor.preview.kind==='layout'){
-   const recipe=inspectPortableLayout(bytes).recipe;
+   const recipe=inspectPortableLayout(bytes).recipe,marker=recipe.widget?knownRemixMarker(inspectPackage(recipe.widget).digest):null;
+   if(marker)check(descriptor.previous===marker.parentCreationId,"known signed remix child requires its exact parent");
    if(descriptor.previous===null)check(recipe.provenance.parents.length===0,'signed parent required for inherited layout ancestry');
    else{
-    const parent=graph.creation(descriptor.previous,a);check(parent?.kind==='layout','reviewed layout remix must retain exact parent digest');
-    const verified=verifiedCreationCapsule(parent,a),parents=[{digest:verified.portable.digest,author:verified.portable.recipe.provenance.author},...verified.portable.recipe.provenance.parents];
+    const parent=graph.creation(descriptor.previous,a),admitted=parent?null:graph.admittedParent(descriptor.previous,a);check(parent?.kind==='layout'||admitted,'reviewed layout remix must retain exact parent digest');
+    const verified=parent?verifiedCreationCapsule(parent,a):admitted; if(marker)check(verified.digest===marker.parentCapsuleDigest,"known signed remix parent proof mismatch");const parents=[{digest:verified.portable.digest,author:verified.portable.recipe.provenance.author},...verified.portable.recipe.provenance.parents];
     check(parents.length<=MAX_ANCESTORS&&canonical(recipe.provenance.parents)===canonical(parents)&&!parents.some(q=>q.digest===descriptor.digest),'complete verified literal remix ancestry required');
-    ancestry={parent:verified.creationId,ancestorCount:parents.length,parentCapsuleDigest:verified.digest,ancestors:[{creationId:verified.creationId,publisherKeyFingerprint:verified.publisher,artifactDigest:verified.descriptor.digest,widgetDigest:verified.widgetDigest,license:verified.descriptor.license},...(verified.ancestry??[])]};
+    if(admitted){
+     check(bytes.length<=MAX_CAPSULE_ARTIFACT,'admitted child artifact cap');
+     // Ed25519 proof fields have fixed encoded lengths. Bound the complete
+     // future capsule before signing, with exact child descriptor and bytes.
+     const placeholder={version:1,actor:a,publicKey:'0'.repeat(64),kind:'publish.creation',payload:{postType,descriptor},nonce:'0'.repeat(32),signature:'0'.repeat(128)};
+     const nodes=[{proof:placeholder,artifactBase64:bytes.toString('base64')},...capsuleNodes(verified).map(n=>({proof:n.proof,artifactBase64:n.artifact.toString('base64')}))];
+     check(Buffer.byteLength(canonical({format:CHAIN_CAPSULE_FORMAT,nodes})+'\n')<=MAX_CAPSULE,'complete child capsule cap');
+    }
+    ancestry={parent:verified.creationId,ancestorCount:parents.length,parentCapsuleDigest:verified.digest,...(admitted?{admittedParent:true}:{}),ancestors:[{creationId:verified.creationId,publisherKeyFingerprint:verified.publisher,artifactDigest:verified.descriptor.digest,widgetDigest:verified.widgetDigest,license:verified.descriptor.license},...(verified.ancestry??[])]};
    }
-  }else if(descriptor.kind==='layout'&&descriptor.previous!==null){
-   const parent=graph.creation(descriptor.previous,a),recipe=inspectPortableBoard(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')
+  }else if(descriptor.kind==='layout'){
+   const recipe=inspectPortableBoard(bytes).recipe;check(!recipe.widgets.some(w=>knownRemixMarker(w.digest)),'known signed remix child cannot be published in an unsigned board');
+   if(descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}
   }
   return {bytes,review:graph.previewCreation(a,{postType,descriptor}),ancestry}
  };
@@ -186,6 +211,11 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   if(c==='register-existing'){exact(action,['command','actor']);const k=vault.list().find(v=>v.id===id(action.actor));check(k&&['paradise-human','external-human'].includes(k.type)&&!graph.identity(k.id),'unregistered local key required');return {actor:k.id,type:k.type,assurance:'key-only'}}
   check(a!==null,'active local identity required');
   switch(c){
+   case 'creation-admit':{
+    exact(action,['command','path','licenseReviewed']);check(action.licenseReviewed===true,'explicit admitted ancestry review required');
+    const bytes=selectedBytes(action.path,MAX_ADMITTED_CAPSULE);check(bytes.length<=MAX_ADMITTED_CAPSULE,'admitted capsule cap');const parsed=JSON.parse(bytes);const cap=graph.previewAdmission(a,parsed);check(cap.bytes.equals(bytes),'exact canonical admitted capsule required');
+    return {...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false}
+   }
    case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed'],['canvasExport']);const {review,ancestry}=creationInput(a,action);return {...creationApproval(review,action),...(ancestry?{verifiedAncestry:ancestry}:{})};}
    case 'creation-capsule-export':{
     exact(action,['command','creationId','licenseReviewed']);check(action.licenseReviewed===true&&creationStore&&exportRoot,'explicit signed CC0 export review required');
@@ -297,6 +327,11 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   check(actor()===a,'local actor changed');
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
+   case 'creation-admit':{
+    const bytes=selectedBytes(x.path,MAX_ADMITTED_CAPSULE);check(bytes.length<=MAX_ADMITTED_CAPSULE,'admitted capsule cap');const parsed=JSON.parse(bytes),cap=graph.previewAdmission(a,parsed);
+    check(cap.bytes.equals(bytes)&&canonical({...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false})===canonical(approvedReview),'admitted capsule changed');
+    const r=await signed('creation.admit',{capsule:parsed});return {...r,creationId:cap.creationId,capsuleDigest:cap.digest,ancestorCount:cap.ancestry?.length??0,admittedOnly:true,localOnly:true}
+   }
    case 'creation-publish':{const {bytes,review,ancestry}=creationInput(a,x);check(canonical({...creationApproval(review,x),...(ancestry?{verifiedAncestry:ancestry}:{})})===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}
    case 'creation-capsule-export':{
     const card=graph.creation(id(x.creationId),a);check(card,'visible creation required');

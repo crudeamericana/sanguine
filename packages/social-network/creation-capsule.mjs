@@ -81,3 +81,32 @@ export function inspectCreationCapsule(input){
  return result;
 }
 export function capsuleReview(c){return {creationId:c.creationId,publisherKeyFingerprint:c.publisher,descriptor:c.descriptor,capsuleDigest:c.digest,capsuleSize:c.bytes.length,widgetDigest:c.widgetDigest,signatureVerified:true,verifiedPersonhood:false,localOnly:true,noAutomaticExecution:true,noNetwork:true,...(c.ancestry?{ancestorCount:c.ancestry.length,ancestors:c.ancestry}: {})};}
+
+// Keep the exact signed nodes, never infer registration or add graph identities.
+// Structured capsule avoids a per-string canonical envelope limit.
+export const MAX_ADMITTED_CAPSULE=48*1024;
+export function capsuleNodes(c){
+ const verified=inspectCreationCapsule(c.bytes),value=JSON.parse(verified.bytes);
+ const nodes=value.format===CHAIN_CAPSULE_FORMAT?value.nodes:[{proof:value.proof,artifactBase64:value.artifactBase64}];
+ return nodes.map(n=>({proof:n.proof,artifact:Buffer.from(n.artifactBase64,'base64')}));
+}
+export function admittedCapsule(value){
+ const text=canonical(value)+'\n';
+ check(Buffer.byteLength(text)<=MAX_ADMITTED_CAPSULE,'admitted capsule cap');
+ const verified=inspectCreationCapsule(text);
+ check((verified.ancestry?.length??0)<MAX_ANCESTORS,'parent chain cannot accept another generation');
+ return verified;
+}
+
+// Private reviewed child marker is *not* a signed child or creator claim.
+// It prevents a known exact derived declaration being re-exported as an original.
+export const REMIX_DRAFT_MARKERS='signed-remix-drafts.json',MAX_REMIX_DRAFT_MARKERS=65536;
+export function inspectRemixDraftMarkers(raw){
+ if(raw===null)return [];
+ check(typeof raw==='string'&&Buffer.byteLength(raw)<=MAX_REMIX_DRAFT_MARKERS,'remix marker cap');
+ const v=JSON.parse(raw),H=/^[a-f0-9]{64}$/;
+ check(shape(v,['format','records'])&&v.format==='paradise.signed-remix-drafts.v1'&&Array.isArray(v.records)&&v.records.length<=128&&raw===canonical(v)+'\n','invalid signed remix markers');
+ let previous='';
+ for(const r of v.records){check(shape(r,['widgetDigest','parentCreationId','parentCapsuleDigest'])&&Object.values(r).every(x=>typeof x==='string'&&H.test(x))&&r.widgetDigest>previous,'invalid signed remix marker');previous=r.widgetDigest}
+ return v.records;
+}

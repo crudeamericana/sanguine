@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,realpath,mkdir,writeFile,readFile,rm,stat,symlink,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,basename} from 'node:path';
 import {generateKeyPairSync} from 'node:crypto';
 import {createNativeLocalService} from './native-local-bridge.mjs';
 import {createWorkspaceHost} from '../phase3-host/host.mjs';
-import {createPortableLayout,remixPortableLayout} from '../app-framework/portable-layout.mjs';
+import {createPortableLayout,remixPortableLayout,inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
 import {AppStore} from '../app-framework/store.mjs';
 import {makeCreationCapsule,makeCreationChainCapsule,inspectCreationCapsule,capsuleReview,MAX_ANCESTORS} from './creation-capsule.mjs';
@@ -217,4 +217,69 @@ test('local creators sign complete ancestry, transfer exact chain to unrelated p
  assert.ok(stored,'parent artifact file present');const parentFile=join(storeRoot,stored),backup=await readFile(parentFile),pending=await prepare(s,{command:'creation-capsule-export',creationId:id,licenseReviewed:true});await writeFile(parentFile,'corrupt',{mode:0o600});await nope(s,{command:'confirm',token:pending.token,digest:pending.digest,approved:true});
  assert.equal((await ok(s,{command:'creation-local-state',creationId:id})).data.capsuleEligible,false);
  await nope(s,{command:'prepare',action:{command:'creation-capsule-export',creationId:id,licenseReviewed:true}});await writeFile(parentFile,backup,{mode:0o600});
+});
+
+test('recipient admits exact parent for own key, edits and exports private child, separately publishes, then third recipient verifies complete chain',async t=>{
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'recipient-remix-admission-'))),root=join(dir,'recipient'),third=join(dir,'third');
+ await mkdir(root,{mode:0o700});await mkdir(third,{mode:0o700});
+ const local=join(root,'local-social'),appStoreRoot=join(root,'app-store'),workspaceRoot=join(root,'workspace'),canvasRoot=join(root,'phase3-tools');
+ for(const q of [local,appStoreRoot,workspaceRoot,canvasRoot])await mkdir(q,{mode:0o700});
+ const v=fixture(),keys=[generateKeyPairSync('ed25519').privateKey,generateKeyPairSync('ed25519').privateKey];
+ const makeNode=(v,key,previous)=>({proof:signEnvelope(key,'publish.creation',{postType:'publish',descriptor:inspectCreation({...metadata,previous,bytes:Buffer.from(v.bytes)})}),artifact:Buffer.from(v.bytes)});
+ const original=makeNode(v,keys[0],null),parentLayout=remixPortableLayout(v.bytes,{title:'Parent child',description:'Synthetic',author:'Second author',license:'CC0-1.0',rightsConfirmed:true,layout:v.recipe.layout,widget:makePackage({id:'source-child',version:'1.0.0',title:'Source child',license:'CC0-1.0',blocks:[{type:'text',text:'Parent literal'}]})}),parent=makeNode(parentLayout,keys[1],recordId(original.proof)),cap=makeCreationChainCapsule(parent.proof,parent.artifact,[original]),file=join(root,'received.paradise.json');await writeFile(file,cap.bytes,{mode:0o600});
+ let h=await createWorkspaceHost(canvasRoot,{workspaceRoot,appStoreRoot}),s=await createNativeLocalService(local,appStoreRoot),r=await createWorkspaceHost(join(third,'host'),{workspaceRoot:join(third,'workspace'),appStoreRoot:join(third,'store')});
+ t.after(async()=>{await h.close();await s.close();await r.close();await rm(dir,{recursive:true,force:true})});
+ const call=(kind,more={})=>h.perform({kind,approved:true,...more});
+ await ok(s,{command:'unlock',passphrase,create:true,approved:true});const actor=(await action(s,{command:'register',type:'external-human'})).data.selected;
+ assert.equal((await ok(s,{command:'feed'})).data.items.length,0);const stage=()=>call('canvas-stage-signed-remix',{path:file});
+ let draft=await stage();assert.match(draft.text,new RegExp(cap.creationId));await assert.rejects(apply(h,'canvas-keep',draft),/signed remix requires/);
+ const opts={title:'Recipient edit',description:'Private synthetic edit',author:'Recipient local author',license:'CC0-1.0',rightsConfirmed:true,layout:v.recipe.layout,includeCandidate:true};
+ await stage();await assert.rejects(call('canvas-export-review',opts),/review new signed remix/);
+ await stage();draft=await call('canvas-edit-remix',{id:'recipient-child',title:'Recipient edit',version:'1.0.0',text:'Third creator content',license:'CC0-1.0'});
+ await assert.rejects(apply(h,'canvas-promote',draft),/signed receipt/);
+ await stage();await call('canvas-edit-remix',{id:'recipient-child',title:'Recipient edit',version:'1.0.0',text:'Third creator content',license:'CC0-1.0'});
+ await assert.rejects(call('canvas-export-review',{...opts,includeCandidate:false}),/include exact child/);
+ const review=await call('canvas-export-review',opts),saved=await apply(h,'canvas-export',review),receipt=saved.canvasExport;
+ assert.equal(receipt.previous,cap.creationId);assert.equal((await call('publication-library')).library.length,0);assert.equal((await call('canvas-board-status')).boardItems.length,0);
+ assert.deepEqual(await readFile(join(canvasRoot,'signed-creation-'+cap.digest+'.json')),cap.bytes);
+ // A child already reviewed/exported cannot become an unsigned original by
+ // reopening or recreating its exact declaration, including after restart.
+ const exported=inspectPortableLayout(await readFile(receipt.path)),childDigest=inspectPackage(exported.recipe.widget).digest;
+ assert.equal((await stat(join(canvasRoot,'signed-remix-drafts.json'))).mode&0o777,0o600);
+ await h.close();h=await createWorkspaceHost(canvasRoot,{workspaceRoot,appStoreRoot});
+ const raw=await call('canvas-stage',{id:'recipient-child',title:'Recipient edit',version:'1.0.0',text:'Third creator content',license:'CC0-1.0'});
+ await assert.rejects(apply(h,'canvas-keep',raw),/known signed remix child/);
+ await call('canvas-stage',{id:'recipient-child',title:'Recipient edit',version:'1.0.0',text:'Third creator content',license:'CC0-1.0'});
+ await assert.rejects(call('canvas-export-review',opts),/Signed remix child/);
+ const stripped=createPortableLayout({title:'Recipient edit',description:'Stripped',author:'Recipient',license:'CC0-1.0',rightsConfirmed:true,layout:v.recipe.layout,widget:exported.recipe.widget});
+ const strippedPath=join(root,'stripped.json');await writeFile(strippedPath,stripped.bytes,{mode:0o600});
+ assert.equal(inspectPackage(stripped.recipe.widget).digest,childDigest);
+ await nope(s,{command:'prepare',action:{command:'creation-publish',path:strippedPath,...metadata,previous:null}});
+
+ const publish={command:'creation-publish',path:receipt.path,title:receipt.title,description:receipt.description,filename:basename(receipt.path),version:'1.0.0',kind:'layout',postType:'publish',previous:receipt.previous,license:'CC0-1.0',rightsConfirmed:true,canvasExport:receipt};
+ await nope(s,{command:'prepare',action:publish});
+ const admit={command:'creation-admit',path:file,licenseReviewed:true};let pending=await prepare(s,admit);assert.equal(pending.data.selectedLocalActor,actor);assert.equal(pending.data.importsIdentity,false);assert.equal(pending.data.importsFeed,false);
+ await writeFile(file,'changed after review',{mode:0o600});await nope(s,{command:'confirm',token:pending.token,digest:pending.digest,approved:true});await writeFile(file,cap.bytes,{mode:0o600});
+ pending=await prepare(s,admit);await ok(s,{command:'cancel'});await nope(s,{command:'confirm',token:pending.token,digest:pending.digest,approved:true});
+ const admitted=await action(s,admit);assert.equal(admitted.data.admittedOnly,true);assert.equal((await ok(s,{command:'feed'})).data.items.length,0);assert.equal((await ok(s,{command:'status'})).data.identities.length,1);
+ await nope(s,{command:'prepare',action:admit});await nope(s,{command:'community-creation',creationId:cap.creationId});
+ const other=(await action(s,{command:'register',type:'external-human'})).data.selected;assert.notEqual(other,actor);await nope(s,{command:'prepare',action:publish});
+ await ok(s,{command:'select',actor,approved:true});const p=await prepare(s,publish);assert.equal(p.data.verifiedAncestry.admittedParent,true);assert.equal(p.data.verifiedAncestry.ancestorCount,2);assert.equal(p.data.verifiedAncestry.parentCapsuleDigest,cap.digest);
+ await ok(s,{command:'select',actor:other,approved:true});await nope(s,{command:'confirm',token:p.token,digest:p.digest,approved:true});
+ await ok(s,{command:'select',actor,approved:true});const published=await action(s,publish),id=published.data.creationId;
+ assert.equal((await ok(s,{command:'feed'})).data.items.length,1);
+ await s.close();s=await createNativeLocalService(local,appStoreRoot);await ok(s,{command:'unlock',passphrase,create:false,approved:true});await ok(s,{command:'select',actor:other,approved:true});
+ assert.equal((await ok(s,{command:'creation-local-state',creationId:id})).data.capsuleEligible,true);
+ const out=(await action(s,{command:'creation-capsule-export',creationId:id,licenseReviewed:true})).data,bytes=await readFile(out.exportPath),full=inspectCreationCapsule(bytes);
+ assert.equal(full.publisher,actor);assert.deepEqual(full.ancestry.map(q=>q.creationId),[cap.creationId,recordId(original.proof)]);assert.equal(out.ancestorCount,2);
+ const received=join(third,'child.json');await writeFile(received,bytes,{mode:0o600});const rStage=await r.perform({kind:'canvas-stage-signed-creation',path:received,approved:true});assert.match(rStage.text,new RegExp(actor));assert.match(rStage.text,new RegExp(cap.publisher));
+ const kept=await apply(r,'canvas-keep',rStage);assert.deepEqual(await readFile(kept.signedReceiptPath),bytes);assert.equal((await r.perform({kind:'canvas-board-status',approved:true})).boardItems.length,0);
+});
+
+test('native admission and recipient signed remix are separate explicit actions',async()=>{
+ const social=await readFile(new URL('../../native/macos/social-local.swift',import.meta.url),'utf8'),canvas=await readFile(new URL('../../native/macos/phase3-tools.swift',import.meta.url),'utf8');
+ const admit=social.slice(social.indexOf('@objc private func admitSignedParent()'),social.indexOf('@objc private func reviewCanvasPublication()'));
+ assert.match(admit,/selectedActor==owner/);assert.match(admit,/mutate\(\["command":"creation-admit","path":url.path,"licenseReviewed":true\]\)/);assert.doesNotMatch(admit,/creation-publish/);
+ assert.match(canvas,/request\(\["kind":"canvas-stage-signed-remix","path":url.path\]\)/);
+ assert.match(canvas,/canvasSource="signed-remix"/);assert.match(canvas,/if canvasSource=="signed-remix"\{guard reviewedLiteral != nil,reviewedLiteral==canvasLiteralForm\(\),exportWidget.state == .on else\{return nil\}\}/);
 });

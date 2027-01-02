@@ -543,7 +543,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         for view in contextViews{communityContext.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualTo:communityContext.widthAnchor).isActive=true}}
         for field in [communitySelectionLabel,communitySelectionBody,communitySelectionMeta]{field.widthAnchor.constraint(equalTo:communityContext.widthAnchor).isActive=true}
         communityNext.target=self;communityNext.action=#selector(nextCommunityPage);communityNext.setAccessibilityLabel("Next page of local community posts")
-        let postButton=button("Post…",#selector(post)),publishButton=button("Publish a creation…",#selector(openPublishComposer))
+        let postButton=button("Post…",#selector(post)),publishButton=button("Publish a creation…",#selector(openPublishComposer)),admitButton=button("Admit signed parent…",#selector(admitSignedParent))
         if hosted{ParadiseTheme.styleButton(postButton,emphasized:true)}
         let home:NSView
         if hosted{
@@ -554,7 +554,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             communityLibraryGuide.textColor=ParadiseTheme.secondary;communityLibraryGuide.isHidden=true;communityLibraryGuide.setAccessibilityLabel("Offline creations guide")
             for h in [communityFeedHeading,communityFeedResults]{h.font = .systemFont(ofSize:ParadiseTheme.titleSize,weight:.semibold);h.textColor=ParadiseTheme.text}
             communityLibraryPublish.target=self;communityLibraryPublish.action=#selector(openPublishComposer);communityLibraryPublish.isHidden=true
-            configureGroup(communityFeedComposer,[section("Share something"),message,rowButtons([postButton,publishButton]),label("Publish an owned CC0 file or reviewed Canvas layout. Local preview and exact approval come before publication.")])
+            configureGroup(communityFeedComposer,[section("Share something"),message,rowButtons([postButton,publishButton]),admitButton,label("Publish an owned CC0 file or reviewed Canvas layout. Admit a received signed parent before publishing its private remix. Local preview and exact approval come first.")])
             configureGroup(feedList,[communityFeedHeading,filters,communityLibraryGuide,communityFeedComposer,communityLibraryPublish,communityFeedResults,communityRows,communityNext])
             communityFeedComposer.widthAnchor.constraint(equalTo:feedList.widthAnchor).isActive=true
             message.widthAnchor.constraint(equalTo:communityFeedComposer.widthAnchor).isActive=true
@@ -1182,6 +1182,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 let data=result["data"] as? [String:Any]
                 switch action["command"] as? String {
                 case "post":self.message.stringValue="";self.feed()
+                case "creation-admit":
+                    self.setTechnicalDetails(false);self.status.stringValue="Signed parent admitted for this local key only. No creator identity or feed item imported; publication is a separate review."
                 case "creation-publish":
                     self.communityRemixSource=nil
                     self.feedMode.selectItem(at:0);self.feedQuery.stringValue=""
@@ -1505,6 +1507,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     }
     private func clearCanvasPublication(){pendingCanvasExport=nil;pendingCanvasActor=nil;canvasPublishCaption.stringValue="";canvasPublishContext.isHidden=true}
     @objc private func cancelCanvasPublication(){clearCanvasPublication();refreshButtons();refreshHostedTabHeight();status.stringValue="Publication draft canceled. Saved Canvas export unchanged."}
+    @objc private func admitSignedParent(){
+        guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",let owner=selectedActor else{return}
+        let panel=NSOpenPanel();panel.title="Choose the original signed parent capsule";panel.message="Admit its exact verified proofs for this selected local key. No external identity, feed item, installation or publication is imported.";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard runHostedModal({panel.runModal()}) == .OK,let url=panel.url,presentationReady,unlocked,selectedActor==owner else{return}
+        mutate(["command":"creation-admit","path":url.path,"licenseReviewed":true])
+    }
     @objc private func reviewCanvasPublication(){
         guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",
               let owner=selectedActor,owner==pendingCanvasActor,let receipt=pendingCanvasExport,receipt.valid else{return}
