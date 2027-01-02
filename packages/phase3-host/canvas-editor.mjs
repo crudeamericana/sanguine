@@ -11,7 +11,7 @@ import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExp
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
-import {makeBoardProof,makeBoardRemix,makeSignedBoardRemix,makeSignedBoardPublication,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
+import {makeBoardProof,makeBoardRemix,makeSignedBoardRemix,makeSignedBoardPublication,isBoardRemixSource,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -183,10 +183,10 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  }
  async function retainedBoards(){
   const names=(await readdir(root)).filter(n=>retainedName.test(n)).sort();check(names.length<=RETAINED_CAP,"retained board quota");
-  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source||v.publication?{arrangementRemix:true}:{}),...(v.publication&&!v.transfer.signedSource?{signedSource:true}:{})})}
+  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source||v.publication?{arrangementRemix:true}:{}),...(isBoardRemixSource(v)?{signedSource:true}:{})})}
   return result
  }
- async function guardSignedArrangement(slots,source=null){if(source?.publication&&!source.transfer.signedSource)return;for(const item of await retainedBoards()){const v=await readRetainedBoard(item.digest);if(v.publication||v.signedSource)check(!v.placements.some(p=>slots.some(s=>s.id===p.slotId&&s.digest===p.widgetDigest)),'Retained signed arrangement requires attributed remix; unsigned arrangement downgrade held.')}}
+ async function guardSignedArrangement(slots,source=null){if(isBoardRemixSource(source))return;for(const item of await retainedBoards()){const v=await readRetainedBoard(item.digest);if(v.publication||v.signedSource)check(!v.placements.some(p=>slots.some(s=>s.id===p.slotId&&s.digest===p.widgetDigest)),'Retained signed arrangement requires attributed remix; unsigned arrangement downgrade held.')}}
  async function exportBoard(bytes,digest,verified=false){
   const entries=(await readdir(root)).filter(x=>/^(?:board|verified-board)-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
   for(const name of entries){const st=await lstat(join(root,name));check(st.isFile()&&st.nlink===1&&st.uid===process.getuid?.()&&(st.mode&0o077)===0,"unsafe board export");used+=st.size}

@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,basename} from 'node:path';
 import {canonical,signEnvelope,recordId} from './core.mjs';
 import {makeCreationCapsule,makeCreationChainCapsule} from './creation-capsule.mjs';
-import {makeBoardProof,makeBoardRemix,makeSignedBoardRemix,makeSignedBoardPublication,inspectBoardProof,boardProofReview,MAX_BOARD_PROOF} from './board-transfer.mjs';
+import {makeBoardProof,makeBoardRemix,makeSignedBoardRemix,makeSignedBoardPublication,signedArrangementHistory,MAX_PRIOR_ARRANGEMENTS,COMPACT_HISTORY_FORMAT,inspectBoardProof,boardProofReview,MAX_BOARD_PROOF} from './board-transfer.mjs';
 import {createPortableLayout,remixPortableLayout} from '../app-framework/portable-layout.mjs';
 import {createPortableBoard} from '../app-framework/portable-board.mjs';
 import {makePackage,inspectPackage} from '../app-framework/protocol.mjs';
@@ -224,7 +224,7 @@ test('actual local Community selected-key board publish, re-review, independent 
  for(const c of [a.cap,b.cap])assert.deepEqual(await readFile(join(root,'recipient','signed-creation-'+c.digest+'.json')),c.bytes);
 });
 
-test('signed arrangement child reconstructs exact prior signed capsule, preserves removed roots and rejects nested history or wrong slot',()=>{
+test('signed arrangement child reconstructs exact prior signed capsule, preserves removed roots and rejects unchanged history or wrong slot',()=>{
  const a=signed('history-a'),b=signed('history-b',key(),a),v=makeBoardProof(board([a.cap,b.cap]).bytes,origins([a.cap,b.cap]));
  const descriptor=inspectCreation({kind:'board',bytes:v.bytes,title:v.board.recipe.title,description:v.board.recipe.description,filename:'parent.json',license:'CC0-1.0',rightsConfirmed:true});
  const parent=makeSignedBoardPublication(signEnvelope(key(),'publish.creation',{postType:'publish',descriptor}),v.bytes),recipe=structuredClone(v.board.recipe);recipe.widgets.pop();recipe.widgets[0].rect.x=100;
@@ -232,7 +232,7 @@ test('signed arrangement child reconstructs exact prior signed capsule, preserve
  assert.deepEqual(read.signedSource.bytes,parent.bytes);assert.deepEqual(read.child.bytes,child.bytes);assert.equal(read.rootCapsules.length,2);assert.match(boardProofReview(read),new RegExp(parent.publisher));
  const desc=inspectCreation({kind:'board',bytes:remix.bytes,title:recipe.title,description:recipe.description,filename:'child.json',previous:parent.creationId,license:'CC0-1.0',rightsConfirmed:true});
  const signedChild=makeSignedBoardPublication(signEnvelope(key(),'publish.creation',{postType:'publish',descriptor:desc}),remix.bytes);assert.deepEqual(inspectBoardProof(signedChild.bytes).signedSource.bytes,parent.bytes);
- assert.throws(()=>makeSignedBoardRemix(signedChild.bytes,child.bytes),/one signed arrangement/);
+ assert.throws(()=>makeSignedBoardRemix(signedChild.bytes,child.bytes),/arrangement unchanged/);
  const x=JSON.parse(remix.bytes);x.sourceProof.signature='0'.repeat(128);assert.throws(()=>inspectBoardProof(enc(x)));
  recipe.widgets[0].id=id(3);const wrong=makeBoardProof(createPortableBoard(recipe).bytes,[{slotId:id(3),capsule:a.cap.bytes}]);assert.throws(()=>makeSignedBoardRemix(parent.bytes,wrong.bytes),/source slot/);
 });
@@ -268,4 +268,55 @@ test('signed board source admission is private, actor-scoped and durable; indepe
  const receive=(kind,extra={})=>r.perform({kind,approved:true,...extra}),approve=p=>receive('canvas-board-apply',{reviewTicket:p.reviewTicket,reviewDigest:p.reviewDigest,licenseReviewed:true});
  await approve(await receive('canvas-board-proof-retain-review',{path:exported.data.exportPath}));assert.equal((await receive('canvas-board-status')).boardItems.length,0);const placed=await approve(await receive('canvas-board-proof-place-review',{digest:cap.digest}));assert.equal(placed.boardItems.length,1);
  assert.deepEqual(await readFile(join(root,'recipient','retained-board-'+cap.digest+'.json')),cap.bytes);for(const x of [a.cap,b.cap])assert.deepEqual(await readFile(join(root,'recipient','signed-creation-'+x.digest+'.json')),x.bytes);
+});
+
+test('flat compact arrangement history reconstructs all prior signatures and legacy bytes, deduplicates original proofs and refuses bounded depth, reordered/tampered history, removed-slot reappearance',()=>{
+ const a=signed('compact-a'),b=signed('compact-b',key(),a),root=makeBoardProof(board([a.cap,b.cap]).bytes,origins([a.cap,b.cap])),legacyRecipe=structuredClone(root.board.recipe);legacyRecipe.widgets[0].rect.x=100;
+ const legacyChild=makeBoardProof(createPortableBoard(legacyRecipe).bytes,origins([a.cap,b.cap])),legacy=makeBoardRemix(root.bytes,legacyChild.bytes);
+ function publish(v){const d=inspectCreation({kind:'board',bytes:v.bytes,title:v.board.recipe.title,description:v.board.recipe.description,filename:'board.json',previous:v.signedSource?.creationId??null,license:'CC0-1.0',rightsConfirmed:true});return makeSignedBoardPublication(signEnvelope(key(),'publish.creation',{postType:'publish',descriptor:d}),v.bytes)}
+ const original=publish(legacy),published=[original];let previous=original;
+ for(let n=1;n<=MAX_PRIOR_ARRANGEMENTS;n++){
+  const recipe=structuredClone(previous.board.recipe);recipe.widgets[0].rect.x+=10;if(n===2)recipe.widgets.pop();
+  const exactChild=makeBoardProof(createPortableBoard(recipe).bytes,recipe.widgets.map(w=>({slotId:w.id,capsule:[a.cap,b.cap].find(c=>c.widgetDigest===w.digest).bytes})));
+  const next=makeSignedBoardRemix(previous.bytes,exactChild.bytes);const cap=publish(next),restored=inspectBoardProof(cap.bytes),history=signedArrangementHistory(restored);
+  assert.equal(history.length,n+1);assert.deepEqual(history.map(x=>x.bytes),[...published,cap].map(x=>x.bytes));assert.equal(restored.rootCapsules.length,2);
+  if(n>=2){const raw=JSON.parse(next.bytes);assert.equal(raw.format,COMPACT_HISTORY_FORMAT);assert.equal(raw.base.root.nodes.length,2);assert.equal(raw.history.length,n-1);assert.match(boardProofReview(restored),/SIGNED ARRANGEMENT HISTORY/);assert.match(boardProofReview(restored),new RegExp(original.publisher));
+   const invalid=fn=>{const x=structuredClone(raw);fn(x);assert.throws(()=>inspectBoardProof(enc(x)))};
+   invalid(x=>x.history[0].proof.signature='0'.repeat(128));invalid(x=>x.history[0].board=x.board);invalid(x=>x.history.push(x.history[0]));invalid(x=>x.base.childBoard=null);
+   if(n>=3)invalid(x=>x.history.reverse());
+  }
+  published.push(cap);previous=cap;
+ }
+ const finalRecipe=structuredClone(previous.board.recipe);finalRecipe.widgets[0].rect.x+=10;
+ assert.throws(()=>makeSignedBoardRemix(previous.bytes,makeBoardProof(createPortableBoard(finalRecipe).bytes,[{slotId:id(1),capsule:a.cap.bytes}]).bytes),/bounded/);
+ const earlier=published[2],reappear=structuredClone(root.board.recipe);reappear.widgets[0].rect.x+=15;assert.throws(()=>makeSignedBoardRemix(earlier.bytes,makeBoardProof(createPortableBoard(reappear).bytes,origins([a.cap,b.cap])).bytes),/source slot/);
+});
+
+test('actual local compact third-publisher history admitted privately and published separately, retains both prior signatures in independent recipient',async t=>{
+ const root=await realpath(await mkdtemp(join(tmpdir(),'compact-board-host-'))),social=join(root,'local-social'),store=join(root,'app-store'),phase=join(root,'phase3-tools'),work=join(root,'workspace');
+ for(const p of [social,store,phase,work])await mkdir(p,{mode:0o700});
+ const a=signed('flat-host-a'),b=signed('flat-host-b',key(),a),base=makeBoardProof(board([a.cap,b.cap]).bytes,origins([a.cap,b.cap]));
+ const publish=v=>makeSignedBoardPublication(signEnvelope(key(),'publish.creation',{postType:'publish',descriptor:inspectCreation({kind:'board',bytes:v.bytes,title:v.board.recipe.title,description:v.board.recipe.description,filename:'prior.json',previous:v.signedSource?.creationId??null,license:'CC0-1.0',rightsConfirmed:true})}),v.bytes);
+ const first=publish(base),recipe=structuredClone(base.board.recipe);recipe.widgets[0].rect.x=100;const second=publish(makeSignedBoardRemix(first.bytes,makeBoardProof(createPortableBoard(recipe).bytes,origins([a.cap,b.cap])).bytes));
+ const selected=join(root,'received.json');await writeFile(selected,second.bytes,{mode:0o600});
+ const h=await createWorkspaceHost(phase,{workspaceRoot:work,appStoreRoot:store}),r=await createWorkspaceHost(join(root,'recipient'),{workspaceRoot:join(root,'recipient-work'),appStoreRoot:join(root,'recipient-store')}),s=await createNativeLocalService(social,store);
+ t.after(async()=>{await s.close();await h.close();await r.close();await rm(root,{recursive:true,force:true})});
+ const call=(kind,extra={})=>h.perform({kind,approved:true,...extra}),apply=p=>call('canvas-board-apply',{reviewTicket:p.reviewTicket,reviewDigest:p.reviewDigest,licenseReviewed:true});
+ await apply(await call('canvas-board-proof-retain-review',{path:selected}));await apply(await call('canvas-board-proof-place-review',{digest:second.digest}));
+ const status=()=>call('canvas-board-status');await apply(await call('canvas-board-review',{action:'geometry',id:id(1),rect:{x:125,y:80,w:180,h:120},expectedRevision:(await status()).boardRevision}));
+ const args={ids:[id(1),id(2)],title:'Third arrangement',description:'Both signed ancestors',author:'Third claim',rightsConfirmed:true};
+ await assert.rejects(call('canvas-board-proof-export-review',args),/unsigned arrangement downgrade held/);
+ const out=await apply(await call('canvas-board-proof-remix-review',{...args,sourceDigest:second.digest,expectedRevision:(await status()).boardRevision})),child=inspectBoardProof(await readFile(out.exportPath));
+ assert.equal(child.compactHistory,true);assert.deepEqual(child.source.bytes,second.bytes);assert.deepEqual(child.source.source.bytes,first.bytes);
+ const ok=async x=>{const z=await s.perform(x);assert.equal(z.ok,true,z.text);return z},no=async x=>assert.equal((await s.perform(x)).ok,false),prep=action=>ok({command:'prepare',action}),commit=p=>ok({command:'confirm',token:p.token,digest:p.digest,approved:true});
+ await ok({command:'unlock',passphrase:'Synthetic compact board third publisher',create:true,approved:true});const actor=(await commit(await prep({command:'register',type:'external-human'}))).data.selected;
+ const action={command:'creation-publish',path:out.exportPath,title:child.board.recipe.title,description:child.board.recipe.description,filename:basename(out.exportPath),version:'1.0.0',kind:'board',postType:'publish',previous:second.creationId,license:'CC0-1.0',rightsConfirmed:true,selectedBoardDigest:child.digest};
+ await no({command:'prepare',action});await commit(await prep({command:'creation-board-admit',path:out.exportPath,selectedBoardDigest:child.digest,licenseReviewed:true}));assert.equal((await ok({command:'feed'})).data.items.length,0);
+ const review=await prep(action);assert.match(review.data.verifiedAncestry.exactProofReview,new RegExp(first.publisher));assert.match(review.data.verifiedAncestry.exactProofReview,new RegExp(second.publisher));
+ const result=await commit(review),saved=await commit(await prep({command:'creation-capsule-export',creationId:result.data.creationId,licenseReviewed:true})),third=inspectBoardProof(await readFile(saved.data.exportPath));
+ assert.equal(third.publisher,actor);assert.deepEqual(signedArrangementHistory(third).slice(0,2).map(p=>p.bytes),[first.bytes,second.bytes]);assert.equal((await ok({command:'feed'})).data.items.length,1);
+ const receive=(kind,extra={})=>r.perform({kind,approved:true,...extra}),approve=p=>receive('canvas-board-apply',{reviewTicket:p.reviewTicket,reviewDigest:p.reviewDigest,licenseReviewed:true});
+ await approve(await receive('canvas-board-proof-retain-review',{path:saved.data.exportPath}));assert.equal((await receive('canvas-board-status')).boardItems.length,0);
+ const placed=await approve(await receive('canvas-board-proof-place-review',{digest:third.digest}));assert.equal(placed.boardItems[0].rect.x,125);assert.deepEqual(await readFile(join(root,'recipient','retained-board-'+third.digest+'.json')),third.bytes);
+ for(const x of [a.cap,b.cap])assert.deepEqual(await readFile(join(root,'recipient','signed-creation-'+x.digest+'.json')),x.bytes);
 });

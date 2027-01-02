@@ -8,7 +8,7 @@ import {createCosmetics} from './cosmetics.mjs';
 import {createLivingProfiles} from './living-profile.mjs';
 import {createRecapState} from './recap.mjs';
 import {validateCreationDescriptor} from './creation-artifact.mjs';
-import {inspectBoardProof} from './board-transfer.mjs';
+import {inspectBoardProof,isBoardRemixSource,signedArrangementHistory} from './board-transfer.mjs';
 import {admittedCapsule,capsuleNodes} from './creation-capsule.mjs';
 const H=/^[0-9a-f]{64}$/;
 const fields=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
@@ -57,12 +57,12 @@ export function createSocialGraph({verifyPersonhood,verifyFreshPersonhood,now=Da
    return cap;
   }
   function boardSourceVisibility(cap,actor){
-   if(creations.has(cap.creationId)&&!creationView(cap.creationId,actor))throw Error('known signed arrangement unavailable');
+   for(const stage of signedArrangementHistory(cap))if(creations.has(stage.creationId)&&!creationView(stage.creationId,actor))throw Error('known signed arrangement unavailable');
    for(const root of cap.rootCapsules)for(const n of capsuleNodes(root)){const cid=recordId(n.proof);if(creations.has(cid)&&!creationView(cid,actor))throw Error('known signed creator unavailable')}
   }
   function previewBoardAdmission(actor,capsule){
    const cap=inspectBoardProof(Buffer.from(canonical(capsule)+'\n'));
-   if(!cap.publication||cap.transfer.signedSource)throw Error('one prior signed arrangement required');
+   if(!isBoardRemixSource(cap))throw Error('bounded signed arrangement source required');
    boardSourceVisibility(cap,actor);
    if(boardAdmissions.has(actor+':'+cap.creationId)||boardAdmissions.size>=16)throw Error('signed board source already admitted or quota');
    return cap;
