@@ -28,7 +28,7 @@ test('exact review protections persist and library lock clears all private mater
  assert.match(source,/resetRepositoryPresentation\(\);resetRoomPresentation\(\);repositoryContextName=nil/);
  assert.match(source,/removeLibraryRows\(roomRows\);removeLibraryRows\(roomMessages\)/);
  assert.match(source,/func toggleLibraryExact\(\)\{[^]*?repositorySelection==repositoryID\.stringValue else\{return\}/);
- assert.match(source,/guard self\.confirm\("Review local action",preview\+"\\nExact review digest: "\+digest\)/);
+ assert.match(source,/guard self\.confirm\(heading,preview\+"\\nExact review digest: "\+digest,summary:summary,approveTitle:/);
  assert.match(source,/guard self\.confirm\("Review exact local action",preview\+"\\nDigest: "\+digest\)/);
  assert.match(source,/call\(\["command":"confirm","token":token,"digest":digest,"approved":true\]/);
  assert.match(source,/window\.makeFirstResponder\(button\)/);

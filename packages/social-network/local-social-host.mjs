@@ -145,6 +145,22 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
    return inspectRemixDraftMarkers(new TextDecoder('utf-8',{fatal:true}).decode(bytes)).find(r=>r.widgetDigest===widgetDigest)??null;
   }finally{fs.closeSync(fd)}
  }
+ // The contextual admission is still a separate signed local action. Bind
+ // the retained proof to the exact reviewed child rather than trusting a UI path.
+ function admissionInput(a,x){
+  exact(x,['command','path','licenseReviewed'],['canvasExport']);check(x.licenseReviewed===true,'explicit admitted ancestry review required');
+  let marker=null;
+  if(Object.hasOwn(x,'canvasExport')){
+   const r=x.canvasExport,child=inspectPortableLayout(selectedCanvasBytes(r,r.path));check(r.previous&&child.recipe.widget,'exact reviewed signed remix required');
+   marker=knownRemixMarker(inspectPackage(child.recipe.widget).digest);
+   check(marker&&marker.parentCreationId===r.previous&&x.path===path.join(canvasExportRoot,'signed-creation-'+marker.parentCapsuleDigest+'.json'),'exact retained parent required');
+   const st=fs.lstatSync(x.path);check(st.isFile()&&st.nlink===1&&st.uid===process.getuid()&&(st.mode&0o777)===0o600&&fs.realpathSync(x.path)===x.path,'private retained parent required');
+  }
+  const bytes=selectedBytes(x.path,MAX_ADMITTED_CAPSULE),parsed=JSON.parse(bytes),cap=graph.previewAdmission(a,parsed);
+  check(cap.bytes.equals(bytes),'exact canonical admitted capsule required');
+  if(marker)check(cap.creationId===marker.parentCreationId&&cap.digest===marker.parentCapsuleDigest,'retained parent changed');
+  return {parsed,cap,review:{...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false,...(marker?{reviewedChildDigest:x.canvasExport.digest}: {})}};
+ }
  function creationInput(a,x){
   check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);
   if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');
@@ -212,9 +228,7 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   check(a!==null,'active local identity required');
   switch(c){
    case 'creation-admit':{
-    exact(action,['command','path','licenseReviewed']);check(action.licenseReviewed===true,'explicit admitted ancestry review required');
-    const bytes=selectedBytes(action.path,MAX_ADMITTED_CAPSULE);check(bytes.length<=MAX_ADMITTED_CAPSULE,'admitted capsule cap');const parsed=JSON.parse(bytes);const cap=graph.previewAdmission(a,parsed);check(cap.bytes.equals(bytes),'exact canonical admitted capsule required');
-    return {...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false}
+    return admissionInput(a,action).review;
    }
    case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed'],['canvasExport']);const {review,ancestry}=creationInput(a,action);return {...creationApproval(review,action),...(ancestry?{verifiedAncestry:ancestry}:{})};}
    case 'creation-capsule-export':{
@@ -328,8 +342,8 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
    case 'creation-admit':{
-    const bytes=selectedBytes(x.path,MAX_ADMITTED_CAPSULE);check(bytes.length<=MAX_ADMITTED_CAPSULE,'admitted capsule cap');const parsed=JSON.parse(bytes),cap=graph.previewAdmission(a,parsed);
-    check(cap.bytes.equals(bytes)&&canonical({...capsuleReview(cap),admitOnly:true,selectedLocalActor:a,importsIdentity:false,importsFeed:false})===canonical(approvedReview),'admitted capsule changed');
+    const {parsed,cap,review}=admissionInput(a,x);
+    check(canonical(review)===canonical(approvedReview),'admitted capsule changed');
     const r=await signed('creation.admit',{capsule:parsed});return {...r,creationId:cap.creationId,capsuleDigest:cap.digest,ancestorCount:cap.ancestry?.length??0,admittedOnly:true,localOnly:true}
    }
    case 'creation-publish':{const {bytes,review,ancestry}=creationInput(a,x);check(canonical({...creationApproval(review,x),...(ancestry?{verifiedAncestry:ancestry}:{})})===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}

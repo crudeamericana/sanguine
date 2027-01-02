@@ -439,6 +439,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private let canvasPublishContext=NSStackView()
     private let canvasPublishCaption=NSTextField(wrappingLabelWithString:"")
     private let canvasPublishReview=NSButton(title:"Review Canvas publication…",target:nil,action:nil)
+    private let canvasParentReview=NSButton(title:"Review signed parent…",target:nil,action:nil)
+    private var canvasParentAdmitted=false
     private let canvasPublishCancel=NSButton(title:"Cancel draft",target:nil,action:nil)
     let repository=NSTextField(),descriptionField=NSTextField(),repositoryID=NSComboBox(),draftID=NSComboBox(),reviewID=NSTextField(),approvalDigest=NSTextField()
     let reviewerKey=NSTextField(),reviewLicense=NSTextField(),reviewDigest=NSTextField()
@@ -563,9 +565,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             canvasPublishCaption.font = .systemFont(ofSize:ParadiseTheme.bodySize);canvasPublishCaption.textColor=ParadiseTheme.text
             canvasPublishCaption.setAccessibilityLabel("Reviewed Canvas publication draft")
             canvasPublishReview.target=self;canvasPublishReview.action=#selector(reviewCanvasPublication)
+            canvasParentReview.target=self;canvasParentReview.action=#selector(reviewCanvasParent)
             canvasPublishCancel.target=self;canvasPublishCancel.action=#selector(cancelCanvasPublication)
             ParadiseTheme.styleButton(canvasPublishReview,emphasized:true)
-            configureGroup(canvasPublishContext,[section("From Canvas"),canvasPublishCaption,rowButtons([canvasPublishReview,canvasPublishCancel])])
+            configureGroup(canvasPublishContext,[section("From Canvas"),canvasPublishCaption,rowButtons([canvasParentReview]),rowButtons([canvasPublishReview,canvasPublishCancel])])
             canvasPublishCaption.widthAnchor.constraint(equalTo:canvasPublishContext.widthAnchor).isActive=true;canvasPublishContext.isHidden=true
             home=stack([canvasPublishContext,feedList,communityContext,revealButton],immersive:true)
         }else{
@@ -963,6 +966,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let publishReady=hosted && active && routeName()=="feed" && pendingCanvasExport != nil && pendingCanvasActor==selectedActor
         canvasPublishContext.isHidden = !publishReady
         canvasPublishReview.isEnabled=publishReady && !busy && !reviewing
+        canvasParentReview.isHidden=pendingCanvasExport?.parentProofPath==nil || canvasParentAdmitted
+        canvasParentReview.superview?.isHidden=canvasParentReview.isHidden
+        ParadiseTheme.styleButton(canvasParentReview,emphasized:!canvasParentReview.isHidden)
+        ParadiseTheme.styleButton(canvasPublishReview,emphasized:canvasParentReview.isHidden)
+        canvasParentReview.isEnabled=publishReady && !busy && !reviewing && !canvasParentReview.isHidden
         canvasPublishCancel.isEnabled=publishReady && !busy && !reviewing
         profileName.isEnabled=active && !busy;profileBio.isEnabled=active && !busy
         refreshCommunityControls(active:active && !busy)
@@ -1081,16 +1089,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         enterDesiredRoute()
         return true
     }
-    func confirm(_ title:String,_ body:String)->Bool{
+    func confirm(_ title:String,_ body:String,summary:String?=nil,approveTitle:String="Approve")->Bool{
         guard !closing,presentationReady,!reviewing,body.utf8.count<=32768 else{status.stringValue="Exact review too large or unavailable. Nothing approved.";return false}
         let a=NSAlert();a.messageText=title
-        if body.utf8.count<=512{
+        if body.utf8.count<=512 && summary==nil{
             a.informativeText=body
             a.addButton(withTitle:"Approve");a.addButton(withTitle:"Cancel")
         }else{
-            a.informativeText="Review the complete local action below."
+            a.informativeText=summary ?? "Review the complete local action below."
             let pane=ParadiseExactReviewPane(text:body,width:510)
-            a.addButton(withTitle:"Approve");let cancel=a.addButton(withTitle:"Cancel")
+            a.addButton(withTitle:approveTitle);let cancel=a.addButton(withTitle:"Cancel")
             ParadiseExactReviewPane.configure(a,pane:pane,cancel:cancel)
         }
         return runHostedModal{a.runModal()} == .alertFirstButtonReturn
@@ -1175,7 +1183,15 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 bytes.count<=12000,let preview=String(data:bytes,encoding:.utf8) else{
                 self.call(["command":"cancel"]){_ in self.status.stringValue="Exact review unavailable or too large. Nothing approved."};return
             }
-            guard self.confirm("Review local action",preview+"\nExact review digest: "+digest) else{self.call(["command":"cancel"]);return}
+            let dataMap=data as? [String:Any]
+            let descriptor=dataMap?["descriptor"] as? [String:Any]
+            let title=descriptor?["title"] as? String ?? "Creation"
+            let ancestry=dataMap?["verifiedAncestry"] as? [String:Any]
+            let count=ancestry?["ancestorCount"] as? Int ?? dataMap?["ancestorCount"] as? Int ?? 0
+            let admission=command=="creation-admit",publication=command=="creation-publish"
+            let heading=admission ? "Review signed parent" : publication ? "Review creation publication" : "Review local action"
+            let summary:String? = admission ? "“"+title+"” · CC0 · "+String(count+1)+" signed creation proof(s). A signed key does not prove personhood. Admit only for the selected local key. No feed item, identity import or publication." : publication ? "“"+title+"” · CC0 · "+String(count)+" verified ancestor(s). This signs a post in your local feed only, not a network upload." : nil
+            guard self.confirm(heading,preview+"\nExact review digest: "+digest,summary:summary,approveTitle:admission ? "Admit exact parent" : publication ? "Publish locally" : "Approve") else{self.call(["command":"cancel"]);return}
             self.call(["command":"confirm","token":token,"digest":digest,"approved":true]){result in
                 self.show(result)
                 guard result["ok"] as? Bool == true else{return}
@@ -1184,6 +1200,12 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 case "post":self.message.stringValue="";self.feed()
                 case "creation-admit":
                     self.setTechnicalDetails(false);self.status.stringValue="Signed parent admitted for this local key only. No creator identity or feed item imported; publication is a separate review."
+                    if action["canvasExport"] != nil,self.pendingCanvasActor==self.selectedActor,
+                       data?["creationId"] as? String==self.pendingCanvasExport?.previous{
+                        self.canvasParentAdmitted=true
+                        self.canvasPublishCaption.stringValue="Signed ancestry admitted · "+(self.pendingCanvasExport?.title ?? "Saved creation")+" · Publication remains a separate review."
+                        self.refreshButtons();self.refreshHostedTabHeight();_=self.window.makeFirstResponder(self.canvasPublishReview)
+                    }
                 case "creation-publish":
                     self.communityRemixSource=nil
                     self.feedMode.selectItem(at:0);self.feedQuery.stringValue=""
@@ -1497,21 +1519,27 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     // hide, cancel and close always discard an existing bound selection.
     func offerCanvasExport(_ receipt:CanvasExportReceipt)->Bool{
         guard hosted,presentationActive,!closing,!reviewing,desiredRoute=="feed",receipt.valid,pendingCanvasExport==nil else{return false}
-        pendingCanvasExport=receipt;pendingCanvasActor=unlocked ? selectedActor:nil
-        canvasPublishCaption.stringValue=receipt.title+" · "+String(receipt.digest.prefix(12))+" · Saved locally. Review before publishing."
+        pendingCanvasExport=receipt;pendingCanvasActor=unlocked ? selectedActor:nil;canvasParentAdmitted=false
+        canvasPublishCaption.stringValue=receipt.title+" · "+String(receipt.digest.prefix(12))+(receipt.parentProofPath != nil ? " · Saved privately. Review the retained signed parent, then review publication separately.":" · Saved locally. Review before publishing.")
         refreshButtons();refreshHostedTabHeight()
         if !busy,presentationReady,unlocked,selectedActor != nil,routeName()=="feed"{
-            contentSurface.layoutSubtreeIfNeeded();_=canvasPublishContext.scrollToVisible(canvasPublishContext.bounds);_=window.makeFirstResponder(canvasPublishReview)
+            contentSurface.layoutSubtreeIfNeeded();_=canvasPublishContext.scrollToVisible(canvasPublishContext.bounds);_=window.makeFirstResponder(receipt.parentProofPath != nil ? canvasParentReview : canvasPublishReview)
         }
         return true
     }
-    private func clearCanvasPublication(){pendingCanvasExport=nil;pendingCanvasActor=nil;canvasPublishCaption.stringValue="";canvasPublishContext.isHidden=true}
+    private func clearCanvasPublication(){pendingCanvasExport=nil;pendingCanvasActor=nil;canvasParentAdmitted=false;canvasPublishCaption.stringValue="";canvasPublishContext.isHidden=true}
     @objc private func cancelCanvasPublication(){clearCanvasPublication();refreshButtons();refreshHostedTabHeight();status.stringValue="Publication draft canceled. Saved Canvas export unchanged."}
     @objc private func admitSignedParent(){
         guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",let owner=selectedActor else{return}
         let panel=NSOpenPanel();panel.title="Choose the original signed parent capsule";panel.message="Admit its exact verified proofs for this selected local key. No external identity, feed item, installation or publication is imported.";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         guard runHostedModal({panel.runModal()}) == .OK,let url=panel.url,presentationReady,unlocked,selectedActor==owner else{return}
         mutate(["command":"creation-admit","path":url.path,"licenseReviewed":true])
+    }
+    @objc private func reviewCanvasParent(){
+        guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",
+              let owner=selectedActor,owner==pendingCanvasActor,let receipt=pendingCanvasExport,receipt.valid,
+              let path=receipt.parentProofPath,!canvasParentAdmitted else{return}
+        mutate(["command":"creation-admit","path":path,"licenseReviewed":true,"canvasExport":receipt.wire])
     }
     @objc private func reviewCanvasPublication(){
         guard hosted,presentationReady,unlocked,!busy,!reviewing,routeName()=="feed",
@@ -1537,7 +1565,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         let previous=NSTextField(string:canvasExport == nil ? (communityRemixSource ?? ""):(canvasExport?.previous ?? ""));previous.placeholderString="Previous creation ID, only for an attributed remix/version"
         if canvasExport != nil{popup.selectItem(at:0);popup.isEnabled=false;previous.isEditable=false;previous.isSelectable=true}
         let form=NSStackView();form.orientation = .vertical;form.alignment = .leading;form.spacing=8
-        let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label("Previous exact creation (optional)"),previous]
+        let fields:[NSView]=[label("Posting as your selected local key · "+(selectedActor ?? "")),row("Post type",popup),label("File: "+url.lastPathComponent),label("Title"),title,label("Description"),description,label("Version"),version,label(canvasExport?.previous != nil ? "Verified parent creation (fixed)" : "Previous exact creation (optional)"),previous]
         form.frame=NSRect(x:0,y:0,width:560,height:380)
         for view in fields{form.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:560).isActive=true}}
         for (field,name) in [(title,"Creation title"),(description,"Creation description"),(version,"Creation version"),(previous,"Previous exact creation ID")]{

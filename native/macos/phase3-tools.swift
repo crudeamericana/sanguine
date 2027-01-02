@@ -1908,7 +1908,12 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
               receipt.reviewDigest==reviewDigest,receipt.path==result.exportPath,
               let base=canonicalPath(root.path),canonicalPath(receipt.path)==receipt.path,
               URL(fileURLWithPath:receipt.path).deletingLastPathComponent().path==base else{return}
-        canvasExportSelection=receipt
+        var presentation=receipt
+        if let path=result.signedReceiptPath,let digest=result.signedReceiptDigest,
+           let parent=result.signedSourceId,parent==receipt.previous,validSignedReceiptPath(path,digest:digest){
+            presentation.parentProofPath=path
+        }
+        canvasExportSelection=presentation
         exportReceiptLabel.stringValue="Saved exact CC0 export · "+receipt.title+" · "+String(receipt.digest.prefix(12))+" · Not published"
         refresh();if onPublishExport != nil{
             revealWorkflow(shareWorkflow);contentSurface.layoutSubtreeIfNeeded()

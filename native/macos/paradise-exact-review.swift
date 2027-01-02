@@ -74,6 +74,10 @@ final class ParadiseExactReviewPane:NSScrollView {
 struct CanvasExportReceipt:Decodable,Equatable {
     let format:String,path:String,digest:String,title:String,description:String,reviewDigest:String
     let size:Int,previous:String?,sourceRevision:String?
+    // Presentation-only, populated from the validated private Canvas reply.
+    // Never included in the publication wire receipt.
+    var parentProofPath:String?=nil
+    enum CodingKeys:String,CodingKey {case format,path,digest,title,description,reviewDigest,size,previous,sourceRevision}
     private static func hex(_ value:String)->Bool{
         value.utf8.count==64 && value.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
     }
