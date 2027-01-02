@@ -57,6 +57,19 @@ final class ParadiseExactReviewPane:NSScrollView {
         alert.layout();pane.resetToStart()
         alert.window.initialFirstResponder=cancel;_=alert.window.makeFirstResponder(cancel)
     }
+    // Escape and default Return must work even when AppKit focuses
+    // selectable review text. Space or a click remains explicit approval.
+    // Scope the local monitor to the exact active alert, never other windows.
+    static func runModal(_ alert:NSAlert,cancel:NSButton)->NSApplication.ModalResponse{
+        let owner=alert.window
+        let monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){event in
+            guard event.window===owner,NSApp.modalWindow===owner,[53,36,76].contains(event.keyCode),
+                  event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else{return event}
+            cancel.performClick(nil);return nil
+        }
+        defer{if let monitor=monitor{NSEvent.removeMonitor(monitor)}}
+        return alert.runModal()
+    }
     static func selfTest()->Bool{
         let text=(0..<400).map{"Exact line \($0): sample"}.joined(separator:"\n")
         let pane=ParadiseExactReviewPane(text:text)

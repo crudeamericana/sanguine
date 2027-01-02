@@ -32,3 +32,16 @@ test('local publication opens only a revalidated exact own creation, not synthet
  assert.match(social,/communitySelectionMeta,communityCreationSection,rowButtons/);
  assert.match(social,/Reviewed tool installed locally\. Add it in Canvas Arrange; no automatic placement or retention/);
 });
+
+test('Escape and Return in selectable exact review is scoped to its modal and cancellation replaces stale board details',()=>{
+ assert.match(pane,/event\.window===owner,NSApp\.modalWindow===owner,\[53,36,76\]\.contains\(event\.keyCode\)/);
+ assert.match(pane,/cancel\.performClick\(nil\);return nil/);
+ assert.match(pane,/defer\{if let monitor=monitor\{NSEvent\.removeMonitor\(monitor\)\}\}/);
+ assert.match(canvas,/ParadiseExactReviewPane\.runModal\(alert,cancel:cancel\)/);
+ assert.match(canvas,/ParadiseExactReviewPane\.runModal\(a,cancel:cancel\)/);
+ assert.match(social,/runHostedModal\{ParadiseExactReviewPane\.runModal\(a,cancel:cancel\)\}/);
+ const cancel=canvas.slice(canvas.indexOf('private func cancelBoardReview'),canvas.indexOf('private func reviewGeometry'));
+ assert.match(cancel,/"kind":"canvas-board-cancel"/);
+ assert.match(cancel,/self\.output\.string=r\.text/);
+ assert.match(cancel,/Board review canceled · nothing changed/);
+});

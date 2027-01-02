@@ -1630,6 +1630,13 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func nudgeNarrower(){spatialBoard.nudge(dx:-25,dy:0,resize:true)}
     @objc func nudgeTaller(){spatialBoard.nudge(dx:0,dy:25,resize:true)}
     @objc func nudgeShorter(){spatialBoard.nudge(dx:0,dy:-25,resize:true)}
+    private func cancelBoardReview(after:@escaping()->Void={}){
+        request(["kind":"canvas-board-cancel"]){r in
+            self.output.string=r.text
+            if r.ok{self.status.stringValue="Board review canceled · nothing changed"}
+            after()
+        }
+    }
     private func reviewGeometry(id:String,rect:BoardRect,revision:String){
         guard !busy,rect.valid,revision==boardRevision,visibleBoard[id] != nil else{return}
         invalidateCanvasReview()
@@ -1640,7 +1647,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         request(["kind":"canvas-board-review","action":"geometry","id":id,"rect":rect.wire,"expectedRevision":revision]){r in
             self.output.string=r.text
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
-            guard self.confirmCanvasReview("Move or resize this exact tool?",r) else{self.request(["kind":"canvas-board-cancel"]);return}
+            guard self.confirmCanvasReview("Move or resize this exact tool?",r) else{self.cancelBoardReview();return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){self.displayBoard($0)}
         }
     }
@@ -1672,7 +1679,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         request(q){r in
             self.output.string=r.text
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{return}
-            guard self.confirmCanvasReview("Change this exact Canvas board?",r) else{self.request(["kind":"canvas-board-cancel"]);return}
+            guard self.confirmCanvasReview("Change this exact Canvas board?",r) else{self.cancelBoardReview();return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){self.displayBoard($0)}
         }
     }
@@ -1701,7 +1708,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{self.revealActionDetails();after(false);return}
             let kind=q["kind"] as? String
             let approval=kind=="canvas-board-proof-retain-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Keep original proofs") == .alertFirstButtonReturn : kind=="canvas-board-proof-place-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Place exact board") == .alertFirstButtonReturn : kind=="canvas-board-proof-remix-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Save exact remix") == .alertFirstButtonReturn : self.confirmCanvasReview(title,r)
-            guard approval else{self.request(["kind":"canvas-board-cancel"]){_ in after(false)};return}
+            guard approval else{self.cancelBoardReview{after(false)};return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
                 if result.ok,q["kind"] as? String == "canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
                 self.displayBoard(result)
@@ -1758,7 +1765,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
                     let pane=ParadiseExactReviewPane(text:details)
                     a.addButton(withTitle:"Use these origins");let cancel=a.addButton(withTitle:"Cancel")
                     ParadiseExactReviewPane.configure(a,pane:pane,cancel:cancel)
-                    guard a.runModal() == .alertFirstButtonReturn,self.boardRevision==revision else{return}
+                    guard ParadiseExactReviewPane.runModal(a,cancel:cancel) == .alertFirstButtonReturn,self.boardRevision==revision else{return}
                 }
                 self.canvasExportSelection=nil;self.exportReceiptLabel.stringValue=""
                 self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":source,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true,"addedOrigins":added.map{$0.wire}],title:"Save exact private arrangement remix?"){ok in
@@ -1869,7 +1876,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         if allowKeep{alert.addButton(withTitle:"Keep in tools")}
         let cancel=alert.addButton(withTitle:"Cancel")
         ParadiseExactReviewPane.configure(alert,pane:pane,cancel:cancel)
-        return alert.runModal()
+        return ParadiseExactReviewPane.runModal(alert,cancel:cancel)
     }
     private func confirmCanvasReview(_ heading:String,_ r:ToolReply)->Bool{
         canvasReviewChoice(heading,r) == .alertFirstButtonReturn

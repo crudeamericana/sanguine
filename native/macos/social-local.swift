@@ -1100,6 +1100,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             let pane=ParadiseExactReviewPane(text:body,width:510)
             a.addButton(withTitle:approveTitle);let cancel=a.addButton(withTitle:"Cancel")
             ParadiseExactReviewPane.configure(a,pane:pane,cancel:cancel)
+            return runHostedModal{ParadiseExactReviewPane.runModal(a,cancel:cancel)} == .alertFirstButtonReturn
         }
         return runHostedModal{a.runModal()} == .alertFirstButtonReturn
     }
