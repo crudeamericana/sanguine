@@ -24,7 +24,7 @@ test('one approved remix waits only for mounted same-generation status refresh a
  assert.match(canvas,/guard pendingHostedRemixGeneration==nil else\{return false\}\s*pendingHostedRemixGeneration=searchGeneration/);
  assert.match(canvas,/let pending=pendingHostedRemixGeneration;pendingHostedRemixGeneration=nil/);
  assert.match(canvas,/if ready,pending==searchGeneration,searchVisible,contentSurface\.window===window/);
- assert.match(canvas,/else\{pendingHostedRemixGeneration=nil;webPreview\?\.stop\(\);clearLibraryPresentation\(\)\}/);
+ assert.match(canvas,/else\{pendingHostedRemixGeneration=nil;webPreview\?\.stop\(\);clearLibraryPresentation\(\);closeSelectedReader\(\)\}/);
 });
 test('local publication opens only a revalidated exact own creation, not synthetic feed row',()=>{
  assert.match(social,/self\.requestCommunityFeed\(revealPublishedCreation:data\?\["creationId"\] as\? String\)/);
