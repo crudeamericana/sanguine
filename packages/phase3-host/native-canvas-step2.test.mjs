@@ -101,7 +101,7 @@ test('inline host adapter retains separate bridge without overriding primary win
 test('hosted creation keeps exact tool then obtains separate board placement approval',()=>{
  const flow=between('func confirmedTemplateInstall(','@objc func cancelCanvas()');
  assert.match(flow,/let saveForBoard=hosted && r\.candidateHasWidget==true && !legacyPreview/);
- assert.match(flow,/let kind=saveForBoard \? "canvas-keep"/);
+ assert.match(flow,/let kind=saveForBoard \|\| canvasSource=="signed" \? "canvas-keep"/);
  assert.match(flow,/v\.placement=="kept",let id=v\.installedId/);
  assert.match(flow,/loadBoard\(preferredAppID:id\)/);
  assert.match(flow,/guard place,ready,!self\.boardDraftMode,let revision=self\.boardRevision,self\.visibleBoard\.count<4/);

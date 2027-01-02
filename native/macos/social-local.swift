@@ -402,13 +402,13 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private var communityPortfolioOpen:NSButton?,communityUse:NSButton?,communityRemix:NSButton?,communityDownload:NSButton?,communityReveal:NSButton?,communityLike:NSButton?,communityPortfolioMore:NSButton?
     private var communityPortfolioCursor:[String:Any]?,communityPortfolioActor:String?
     private struct CreationLocalState {
-        let id:String,digest:String,available:Bool,savedCopy:String,retainedUntil:Int?,retentionEligible:Bool
+        let id:String,digest:String,available:Bool,savedCopy:String,retainedUntil:Int?,retentionEligible:Bool,capsuleEligible:Bool
         init?(_ value:[String:Any]){
             guard let id=value["creationId"] as? String,let digest=value["digest"] as? String,
                 [id,digest].allSatisfy({$0.count==64 && $0==$0.lowercased() && $0.allSatisfy{$0.isHexDigit}}),
                 let available=value["available"] as? Bool,let saved=value["savedCopy"] as? String,["verified","none","unavailable"].contains(saved),
-                let eligible=value["retentionEligible"] as? Bool,value["localOnly"] as? Bool==true else{return nil}
-            self.id=id;self.digest=digest;self.available=available;self.savedCopy=saved;self.retainedUntil=value["retainedUntil"] as? Int;self.retentionEligible=eligible
+                let eligible=value["retentionEligible"] as? Bool,let capsule=value["capsuleEligible"] as? Bool,value["localOnly"] as? Bool==true else{return nil}
+            self.id=id;self.digest=digest;self.available=available;self.savedCopy=saved;self.retainedUntil=value["retainedUntil"] as? Int;self.retentionEligible=eligible;self.capsuleEligible=capsule
         }
         var retained:Bool{retainedUntil.map{Double($0)>Date().timeIntervalSince1970*1000} ?? false}
         var summary:String{
@@ -424,6 +424,10 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
     private let communityLocalStatus=NSTextField(wrappingLabelWithString:"Check local availability to verify exact creation bytes.")
     private let communityLocalCheck=NSButton(title:"Check local availability",target:nil,action:nil)
     private let communityLocalReveal=NSButton(title:"Reveal verified saved file",target:nil,action:nil)
+    private let communityCapsuleExport=NSButton(title:"Save signed transfer…",target:nil,action:nil)
+    private let communityCapsuleReveal=NSButton(title:"Reveal signed transfer",target:nil,action:nil)
+    private let communityCapsuleGuide=NSTextField(wrappingLabelWithString:"Send the saved file yourself. The recipient can verify the original key and review the inert tool in Canvas.")
+    private var communityCapsulePath:String?,communityCapsuleID:String?
     private let communityLibraryGuide=NSTextField(wrappingLabelWithString:"")
     private let communityFeedHeading=NSTextField(labelWithString:"Your feed")
     private let communityFeedResults=NSTextField(labelWithString:"Posts")
@@ -499,6 +503,9 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityLocalStatus.setAccessibilityLabel("Verified creation availability");communityLocalStatus.textColor=ParadiseTheme.secondary
         communityLocalCheck.target=self;communityLocalCheck.action=#selector(checkCreationLocalState)
         communityLocalReveal.target=self;communityLocalReveal.action=#selector(revealVerifiedCreationExport)
+        communityCapsuleExport.target=self;communityCapsuleExport.action=#selector(exportSignedCreation)
+        communityCapsuleReveal.target=self;communityCapsuleReveal.action=#selector(revealSignedCreation)
+        communityCapsuleGuide.textColor=ParadiseTheme.secondary
         let revealButton=button(hosted ? "Reveal last saved file":"Reveal saved file",#selector(revealCommunityExport));communityReveal=revealButton
         configureRaster(communityRasterView,width:240,height:180,label:"Selected creation image preview")
         communityLayoutPreview.font = .systemFont(ofSize:ParadiseTheme.bodySize,weight:.medium)
@@ -522,7 +529,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         // The same protected actions remain reachable. Ordinary posts do not display
         // unrelated creation controls; an available saved-file location stays separate.
         communityCreationSection.orientation = .vertical;communityCreationSection.alignment = .leading;communityCreationSection.spacing=ParadiseTheme.spaceSM
-        let creationViews:[NSView]=[section("Creation"),communityLocalStatus,rowButtons([communityLocalCheck,communityLocalReveal]),rowButtons([detailButton,previewButton]),rowButtons([useButton,remixButton,downloadButton]),
+        let creationViews:[NSView]=[section("Creation"),communityLocalStatus,rowButtons([communityLocalCheck,communityLocalReveal]),rowButtons([detailButton,previewButton]),rowButtons([useButton,remixButton,downloadButton]),rowButtons([communityCapsuleExport,communityCapsuleReveal]),communityCapsuleGuide,
             communityLayoutPreviewCard,creationBoardSketch,creationWidgetPicker,creationWidgetDetail,communityRasterView,rowButtons([avatarButton,bannerButton,audioButton]),
             rowButtons([seedButton,unseedButton]),label("Download saves an exact file. Temporary retention is separate, expires and does not start network seeding. Stopping retention does not delete saved files.")]
         for view in creationViews{communityCreationSection.addArrangedSubview(view);if let field=view as? NSTextField{field.widthAnchor.constraint(lessThanOrEqualToConstant:650).isActive=true}}
@@ -806,7 +813,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         guard hosted,!closing,visible != hostedVisible else{return}
         hostedVisible=visible;searchPageActor=nil;presentationGeneration &+= 1;invalidateHostedSearch()
         if !visible{
-            clearCanvasPublication();pass.stringValue="";communityLocalState=nil
+            clearCanvasPublication();pass.stringValue="";communityLocalState=nil;communityCapsulePath=nil;communityCapsuleID=nil
             stopProfileAudio();livingPreview.suspendPresentation();livingDraftPreview.suspendPresentation()
             drawingActor=nil
             // Launcher prevents ordinary route departure while requests or
@@ -1180,6 +1187,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                     self.feedMode.selectItem(at:0);self.feedQuery.stringValue=""
                     self.requestCommunityFeed(revealPublishedCreation:data?["creationId"] as? String)
                 case "publish":self.status.stringValue="Reviewed release published to the local feed."
+                case "creation-capsule-export":
+                    if let path=data?["exportPath"] as? String,let id=data?["creationId"] as? String,id==action["creationId"] as? String,self.allowedCommunityExport(path),URL(fileURLWithPath:path).lastPathComponent.hasSuffix("-creation-"+id+".paradise.json"){
+                        self.communityCapsulePath=path;self.communityCapsuleID=id;self.setTechnicalDetails(false)
+                        self.status.stringValue="Signed transfer file saved. Share it explicitly; no network upload, installation or retention."
+                    }
                 case "creation-download","creation-use","creation-remix":
                     let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
                     if let path=path,self.allowedCommunityExport(path){self.communityExportPath=path;self.communityExportCreationID=data?["creationId"] as? String}
@@ -1244,6 +1256,11 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         communityLocalCheck.isHidden=communityLocalStatus.isHidden;communityLocalCheck.isEnabled=hasCreation && !communityLocalCheck.isHidden
         communityLocalReveal.isHidden=communityLocalStatus.isHidden || !exact || state?.savedCopy != "verified"
         communityLocalReveal.isEnabled=hasCreation && !communityLocalReveal.isHidden
+        communityCapsuleExport.isHidden = !hosted || !exact || state?.capsuleEligible != true
+        communityCapsuleExport.isEnabled=hasCreation && !communityCapsuleExport.isHidden
+        communityCapsuleReveal.isHidden = !hosted || communityCapsulePath==nil || communityCapsuleID != communityCreation?["id"] as? String
+        communityCapsuleReveal.isEnabled=hasCreation && !communityCapsuleReveal.isHidden
+        communityCapsuleGuide.isHidden=communityCapsuleExport.isHidden && communityCapsuleReveal.isHidden
         if hosted,!communityLocalReveal.isHidden,communityExportCreationID==state?.id{communityReveal?.isHidden=true}
         communityLocalStatus.stringValue=exact ? (state?.summary ?? ""):"Exact local availability is not yet verified. Choose Check local availability."
         communityPreviewButton?.isEnabled=hasCreation && (kind=="reviewed-tool" || bytesReady)
@@ -1274,7 +1291,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
         selectedCardButton=nil;feedScrollOrigin=nil
         removeCommunityRows();communityCards=[];communityWorks=[];communitySelected=nil;communityCreation=nil
         communityCursor=nil;communityPageCursor=nil;communityMode="";communityQuery="";communityPortfolio.removeAllItems()
-        communityAvailable=nil;communityLocalState=nil;updateCommunityFeedPresentation(mode:"all");communityExportPath=nil;communityExportCreationID=nil;communityRemixSource=nil;communityPortfolioCursor=nil;communityPortfolioActor=nil
+        communityAvailable=nil;communityLocalState=nil;updateCommunityFeedPresentation(mode:"all");communityExportPath=nil;communityExportCreationID=nil;communityCapsulePath=nil;communityCapsuleID=nil;communityRemixSource=nil;communityPortfolioCursor=nil;communityPortfolioActor=nil
         communitySelectionLabel.stringValue="Select a post to see its creator and available actions."
         communitySelectionBody.stringValue="";communitySelectionMeta.stringValue=""
     }
@@ -1604,6 +1621,16 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
             if hideTechnical{self.setTechnicalDetails(false)}
             self.status.stringValue=completionStatus ?? "Exact local availability checked. No changes were made.";self.refreshButtons()
         }
+    }
+    @objc private func exportSignedCreation(){
+        guard hosted,presentationReady,routeName()=="feed",unlocked,!busy,let state=communityLocalState,state.capsuleEligible,
+            state.id==communityCreation?["id"] as? String,state.digest==communityCreation?["digest"] as? String else{return}
+        mutate(["command":"creation-capsule-export","creationId":state.id,"licenseReviewed":true])
+    }
+    @objc private func revealSignedCreation(){
+        guard hosted,presentationReady,!busy,unlocked,let path=communityCapsulePath,let id=communityCapsuleID,id==communityCreation?["id"] as? String,
+            allowedCommunityExport(path),URL(fileURLWithPath:path).lastPathComponent.hasSuffix("-creation-"+id+".paradise.json") else{return}
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
     }
     @objc private func revealVerifiedCreationExport(){
         guard hosted,presentationReady,routeName()=="feed",!busy,let owner=selectedActor,let state=communityLocalState,state.savedCopy=="verified",communityCreation?["id"] as? String==state.id else{return}

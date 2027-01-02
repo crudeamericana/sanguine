@@ -291,7 +291,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -487,10 +487,15 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     private var createWorkflow:CanvasWorkflowSection?
     private var arrangeWorkflow:CanvasWorkflowSection?
     private var shareWorkflow:CanvasWorkflowSection?
+    private let signedImport=NSButton(title:"Preview signed creation file…",target:nil,action:nil)
+    private let signedReceiptReveal=NSButton(title:"Reveal original signed proof",target:nil,action:nil)
+    private let signedReceiptLabel=NSTextField(wrappingLabelWithString:"")
+    private var signedReceiptPath:String?,signedReceiptDigest:String?
     private let firstUse=NSStackView()
     private let firstNew=NSButton(title:"Create a tool",target:nil,action:nil)
     private let firstStarter=NSButton(title:"Choose a starter",target:nil,action:nil)
     private let firstLibrary=NSButton(title:"Installed tools",target:nil,action:nil)
+    private let firstSigned=NSButton(title:"Open signed file…",target:nil,action:nil)
     private var boardHasLegacy=false
     private let libraryRows=NSStackView()
     private let libraryStatus=NSTextField(wrappingLabelWithString:"Refresh to see your local tools.")
@@ -861,12 +866,15 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             heading("Reviewed changes"),line([historyItems,boardRestore,undoProposal]),line([reviewProposal,copyBoard]),
             heading("Installed tools"),line([boardApps,boardAdd,boardRefresh]),line([popBoard,boardLegacy,boardImport])]
         findSavedTool.target=self;findSavedTool.action=#selector(revealSavedTool);findSavedTool.isHidden=true
+        signedImport.target=self;signedImport.action=#selector(stageSignedCreation)
+        signedReceiptReveal.target=self;signedReceiptReveal.action=#selector(revealSignedReceipt)
+        signedReceiptReveal.isHidden=true;signedReceiptLabel.isHidden=true;signedReceiptLabel.textColor=ParadiseTheme.secondary
         let createViews:[NSView]=[heading("Your new tool"),note("Write a private literal tool. No account, code execution or network access needed."),canvasState,
             canvasTitle,canvasText,note("Tool identity & license (editable before review)"),line([canvasID,canvasVersion,canvasLicense]),canvasStage,
-            line([installTemplate,applyLegacyLayout]),findSavedTool,note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
+            line([installTemplate,applyLegacyLayout]),findSavedTool,signedReceiptLabel,signedReceiptReveal,note("Review the exact tool before saving. Board placement stays a separate reviewed action."),
             heading("Start from a template"),note("Choose a template, edit its contents, then preview it."),
             line([listTemplates,templates]),templateDescription,line([templateID,templateTitle,NSTextField(labelWithString:"Version"),templateVersion,licenseChoice]),templateSections,draftTemplate,
-            heading("Import or remix"),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
+            heading("Import or remix"),signedImport,note("Verify the original signed key and exact creation before saving a received file."),line([externalDraft,canvasLayoutImport,sharedDraft,editSharedDraft]),
             line([canvasRefresh,canvasCancel]),heading("Restore a version"),line([canvasRollbackReview,canvasRollback]),
             note("An imported layout stays in preview. Select Use shared layout on Canvas to apply it. Appearance never changes automatically.")]
         exportPublish.target=self;exportPublish.action=#selector(offerCanvasExport);exportPublish.isHidden=true
@@ -890,7 +898,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             firstNew.target=self;firstNew.action=#selector(focusLiteral);ParadiseTheme.styleButton(firstNew,emphasized:true)
             firstStarter.target=self;firstStarter.action=#selector(focusStarter)
             firstLibrary.target=self;firstLibrary.action=#selector(showLocalLibrary)
-            for view in [heading("Make this Canvas yours"),note("Start with your own text, an editable starter, or a tool you already saved. Everything stays private until you separately share it."),line([firstNew,firstStarter,firstLibrary])]{firstUse.addArrangedSubview(view)}
+            firstSigned.target=self;firstSigned.action=#selector(stageSignedCreation)
+            for view in [heading("Make this Canvas yours"),note("Start with your own text, an editable starter, a saved tool, or a signed file you received. Everything stays private until you separately share it."),line([firstNew,firstStarter,firstLibrary,firstSigned])]{firstUse.addArrangedSubview(view)}
             firstUse.isHidden=true
             editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),firstUse,line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
                 note("Drag to arrange. Brackets choose a tool, arrows move it, Shift-arrows resize. Every edit is reviewed."),
@@ -1016,7 +1025,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         for button in [openArrangeWorkflow,openShareWorkflow]{button.isEnabled = !busy && !closing}
         for button in [boardLegacy,boardImport,boardRefresh,sharedDraft,addCreate,newLiteral]{button.isEnabled = !busy && !closing && !boardDraftMode}
         firstUse.isHidden = !(hosted && visibleTab==WorkspaceRoute.canvas.index && searchBoardReady && boardRevision != nil && visibleBoard.isEmpty && !boardHasLegacy && !boardDraftMode && !canvasCandidate && canvasReview==nil && !busy)
-        for button in [firstNew,firstStarter,firstLibrary]{button.isEnabled = !busy && !closing && !boardDraftMode}
+        for button in [firstNew,firstStarter,firstLibrary,firstSigned]{button.isEnabled = !busy && !closing && !boardDraftMode}
         libraryRefresh.isEnabled=libraryCanRead
         libraryCreate.isEnabled=libraryCanRead
         for button in libraryButtons{button.isEnabled=libraryCanRead && libraryLoaded}
@@ -1047,16 +1056,17 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         for field in sectionFields.values{field.isEnabled=templateID.isEnabled}
         externalDraft.isEnabled = !busy;draftTemplate.isEnabled = !busy && starterForm() != nil
         installTemplate.isEnabled = !busy && !closing && canvasPromotionReady()
-        if hosted{installTemplate.title=canvasReview?.candidateHasWidget==false ? "Review Blood layout…":"Review creation…"}
+        if hosted{installTemplate.title=canvasSource=="signed" ? "Review signed creation…":(canvasReview?.candidateHasWidget==false ? "Review Blood layout…":"Review creation…")}
         applyLegacyLayout.isHidden = !hosted || (canvasSource != "layout" && canvasSource != "community") || canvasReview?.candidateHasWidget != true
         applyLegacyLayout.isEnabled=installTemplate.isEnabled && !applyLegacyLayout.isHidden
         canvasStage.title=canvasSource=="community" ? "Preview remix edits":"Preview tool"
         canvasStage.setAccessibilityLabel(canvasStage.title)
         canvasStage.isEnabled = !busy && canvasLiteralForm() != nil && (canvasSource != "community" || canvasLiteralForm()?.license=="CC0-1.0")
+        signedImport.isEnabled = !busy && !closing && !boardDraftMode; signedReceiptReveal.isHidden=signedReceiptPath==nil;signedReceiptLabel.isHidden=signedReceiptPath==nil;signedReceiptReveal.isEnabled = !busy && signedReceiptPath != nil
         canvasLayoutImport.isEnabled = !busy;canvasRefresh.isEnabled = !busy;canvasCancel.isEnabled = !busy
         canvasRollbackReview.isEnabled = !busy && canvasPreviousAvailable
         canvasRollback.isEnabled = !busy && canvasReviewKind=="rollback" && displayed(canvasReview)
-        exportWidget.isEnabled = !busy && canvasCandidate;exportReview.isEnabled = !busy && canvasExportForm() != nil
+        exportWidget.isEnabled = !busy && canvasCandidate && canvasSource != "signed";exportReview.isEnabled = !busy && canvasSource != "signed" && canvasExportForm() != nil
         exportSave.isEnabled = !busy && canvasReviewKind=="export" && displayed(canvasReview) && reviewedExport == canvasExportForm()
         exportReveal.isEnabled = !busy && canvasExportPath != nil
         let offered=hosted && canvasExportSelection != nil && onPublishExport != nil
@@ -1288,6 +1298,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         return CanvasLiteralForm(id:id,version:version,title:title,text:text,license:canvasLicense.indexOfSelectedItem==1 ? "CC0-1.0":"UNLICENSED")
     }
     private func canvasExportForm()->CanvasExportForm?{
+        guard canvasSource != "signed" else{return nil}
         let title=exportTitle.stringValue,description=exportDescription.stringValue,author=exportAuthor.stringValue
         guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,title.utf8.count<=128,
             description.utf8.count<=512,!author.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,author.utf8.count<=128,
@@ -1298,7 +1309,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard canvasReviewKind=="stage",displayed(canvasReview) else{return false}
         if canvasSource=="template"{return reviewedForm != nil && reviewedForm==starterForm()}
         if canvasSource=="literal" || canvasSource=="community"{return reviewedLiteral != nil && reviewedLiteral==canvasLiteralForm()}
-        return canvasSource=="agent" || canvasSource=="layout"
+        return canvasSource=="agent" || canvasSource=="layout" || canvasSource=="signed"
     }
     private func invalidateCanvasReview(){
         canvasReview=nil;canvasReviewKind="";canvasSource="";reviewedLiteral=nil;reviewedExport=nil
@@ -1363,7 +1374,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             }
             self.updateCanvasState(r)
             if self.hosted,r.ok,self.canvasPromotionReady(){
-                self.canvasState.stringValue="Private preview ready · nothing saved or placed. Review creation next."
+                self.canvasState.stringValue=source=="signed" ? "Verified signature · private preview. Review original proof and exact tool before saving.":"Private preview ready · nothing saved or placed. Review creation next."
                 self.refresh();self.contentSurface.layoutSubtreeIfNeeded()
                 _=self.installTemplate.scrollToVisible(self.installTemplate.bounds);_=self.window.makeFirstResponder(self.installTemplate)
             }
@@ -1499,7 +1510,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func historySelectionChanged(){refresh()}
     @objc func showBoardCreate(){
         guard !busy,!closing,!boardDraftMode else{return}
-        let entries:[(String,Selector,Bool)]=[("Add selected installed tool",#selector(addBoard),boardAdd.isEnabled),("Create a literal tool",#selector(focusLiteral),true),("Choose a starter",#selector(focusStarter),true),("Preview a private agent draft…",#selector(reviewExternalDraft),true),("Review private board proposal…",#selector(reviewBoardProposal),reviewProposal.isEnabled),("Open a shared draft…",#selector(openSharedDraft),true),("Import portable board…",#selector(importBoard),true)]
+        let entries:[(String,Selector,Bool)]=[("Add selected installed tool",#selector(addBoard),boardAdd.isEnabled),("Create a literal tool",#selector(focusLiteral),true),("Choose a starter",#selector(focusStarter),true),("Preview a private agent draft…",#selector(reviewExternalDraft),true),("Preview signed creation file…",#selector(stageSignedCreation),true),("Review private board proposal…",#selector(reviewBoardProposal),reviewProposal.isEnabled),("Open a shared draft…",#selector(openSharedDraft),true),("Import portable board…",#selector(importBoard),true)]
         let menu=NSMenu();menu.autoenablesItems=false
         for (title,action,enabled) in entries{let item=NSMenuItem(title:title,action:action,keyEquivalent:"");item.target=self;item.isEnabled=enabled;menu.addItem(item)}
         menu.popUp(positioning:nil,at:NSPoint(x:0,y:addCreate.bounds.height),in:addCreate)
@@ -1657,6 +1668,26 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func exportBoardSelected(){shareWorkflow?.setExpanded(true);guard let id=boardItems.selectedItem?.representedObject as? String else{return};exportBoard([id])}
     @objc func exportBoardAll(){shareWorkflow?.setExpanded(true);exportBoard(boardItems.itemArray.compactMap{$0.representedObject as? String})}
+    @objc private func stageSignedCreation(){
+        guard !busy,!closing,!boardDraftMode else{return}
+        let panel=NSOpenPanel();panel.title="Select a signed Paradise creation file";panel.message="Inspect the exact signature, creator key, license and inert tool. No installation or publication occurs.";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        if canvasReview != nil || hasUnsavedLiteral || !canvasSource.isEmpty{
+            guard confirm("Replace current private preview?","Your saved tools and Canvas are unchanged. The unsaved preview will be replaced only by this explicit selection.") else{return}
+        }
+        stageCanvas(["kind":"canvas-stage-signed-creation","path":url.path],source:"signed")
+    }
+    private func validSignedReceiptPath(_ path:String,digest:String)->Bool{
+        guard digest.count==64,digest==digest.lowercased(),digest.allSatisfy({$0.isHexDigit}),
+              let base=canonicalPath(root.path),canonicalPath(path)==path,URL(fileURLWithPath:path).deletingLastPathComponent().path==base,
+              URL(fileURLWithPath:path).lastPathComponent=="signed-creation-"+digest+".json" else{return false}
+        var st=stat()
+        return lstat(path,&st)==0 && (st.st_mode & mode_t(S_IFMT))==mode_t(S_IFREG) && st.st_uid==getuid() && st.st_nlink==1 && (st.st_mode & 0o077)==0
+    }
+    @objc private func revealSignedReceipt(){
+        guard !busy,let p=signedReceiptPath,let digest=signedReceiptDigest,validSignedReceiptPath(p,digest:digest) else{signedReceiptPath=nil;signedReceiptDigest=nil;refresh();return}
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:p)])
+    }
     @objc func stageCanvasLayout(){
         let panel=NSOpenPanel();panel.title="Select a portable layout file";panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         guard panel.runModal() == .OK,let url=panel.url else{return}
@@ -1691,12 +1722,16 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         // In the inline surface, non-legacy creation first saves the exact tool.
         // Adding it to the spatial board is its own review, never a side effect
         // of a selected-widget projection write or of keeping an installation.
-        let kind=saveForBoard ? "canvas-keep":(place ? "canvas-promote":"canvas-keep")
+        let kind=saveForBoard || canvasSource=="signed" ? "canvas-keep":(place ? "canvas-promote":"canvas-keep")
         invalidateCanvasReview()
         request(["kind":kind,"reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){v in
             self.output.string=v.text
             if v.ok{self.canvasCandidate=false;self.exportWidget.state = .off;if let savingLiteral=savingLiteral{self.lastSavedLiteral=savingLiteral}}
             if let id=v.installedId{self.installedId=id}
+            if v.ok,let path=v.signedReceiptPath,let digest=v.signedReceiptDigest,let id=v.signedSourceId,self.validSignedReceiptPath(path,digest:digest){
+                self.signedReceiptPath=path;self.signedReceiptDigest=digest
+                self.signedReceiptLabel.stringValue="Original signed proof retained · "+String(id.prefix(12))+" · exact capsule "+String(digest.prefix(12))
+            }
             self.updateCanvasState(v)
             if self.hosted && !saveForBoard && v.ok{self.canvasState.stringValue="Legacy Blood preview updated. The spatial board is unchanged."}
             guard saveForBoard,v.ok,v.placement=="kept",let id=v.installedId else{return}
@@ -1732,6 +1767,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     }
     @objc func approveTemplate(){
         guard canvasPromotionReady(),let review=canvasReview else{return}
+        if canvasSource=="signed"{
+            if canvasReviewChoice("Save exact signed tool and original proof?",review,primaryTitle:"Save to Tools") == .alertFirstButtonReturn{confirmedTemplateInstall(place:false)}
+            return
+        }
         let canKeep = review.candidateHasWidget == true
         if hosted{
             if !canKeep{

@@ -10,6 +10,7 @@ import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExportReceipt} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
+import {inspectCreationCapsule,MAX_CAPSULE} from "../social-network/creation-capsule.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -79,12 +80,24 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   check(p&&p.kind===kind&&Number.isSafeInteger(t)&&t>=p.issued&&p.expires>=t&&m.reviewTicket===p.ticket&&m.reviewDigest===p.digest&&m.licenseReviewed===true,"fresh exact canvas review required");return p.data
  }
  function summary(p){return p?("Candidate: "+p.manifest.title+" · "+p.manifest.id+"@"+p.manifest.version+"\nLicense: "+p.manifest.license+"\nSource: "+p.manifest.source.sha256+"\nArtifact: "+p.manifest.artifact.sha256+"\nManifest: "+p.digest+"\nRequired dependencies, permissions and network: none\nSize: "+Buffer.byteLength(enc(p.bytes))+" bytes\nNew literal content:\n"+literal(p)):"No widget included; current widget stays unchanged."}
- async function stage(bytes,portable=null,source="scratch"){
+ async function stage(bytes,portable=null,source="scratch",signed=null){
   const p=bytes?inspectPackage(bytes):null;if(p)literal(p);
   const {c}=await prior();
-  const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source};
+  const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source,...(signed?{signedCapsule:signed.bytes.toString()}: {})};
   const layout=portable?"\nPortable title: "+portable.recipe.title+"\nDescription: "+portable.recipe.description+"\nLicense: "+portable.recipe.license+"\nUnsigned attribution: "+portable.recipe.provenance.author+"\nParents: "+enc(portable.recipe.provenance.parents)+"\nShared arrangement: "+enc(portable.recipe.layout)+"Theme and arrangement are not applied automatically.": "";
-  const result=review("promote",data,"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
+  const signedDetails=signed?"Verified signed creation file · Ed25519 signature valid; identity is a public key, not verified personhood.\nPublisher fingerprint: "+signed.publisher+"\nSigned creation ID: "+signed.creationId+"\nSigned artifact digest: "+signed.descriptor.digest+"\nCapsule digest: "+signed.digest+"\nSigned title: "+signed.descriptor.title+"\nSigned description: "+signed.descriptor.description+"\nSigned license: "+signed.descriptor.license+"\nSave only after review. Original signed proof retained, no graph import, execution, network, or automatic placement.\n":"";
+  const result=review("promote",data,signedDetails+"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
+ }
+ async function keepSignedProof(signed){
+  const file=join(root,"signed-creation-"+signed.digest+".json");
+  const old=await privateRead(file,MAX_CAPSULE,true);
+  if(old!==null){check(old===signed.bytes.toString(),"signed receipt collision");return file}
+  const existing=(await readdir(root)).filter(x=>/^signed-creation-[a-f0-9]{64}\.json$/.test(x));let used=0;
+  for(const n of existing){const s=await lstat(join(root,n));check(s.isFile()&&s.nlink===1&&s.uid===process.getuid?.()&&(s.mode&0o077)===0,"unsafe receipt file");used+=s.size}
+  check(existing.length<128&&used+signed.bytes.length<=8*1024*1024,"signed receipt quota");
+  const tmp=join(root,".signed-creation-"+randomBytes(16).toString("hex"));
+  try{const fd=await open(tmp,"wx",0o600);try{await fd.writeFile(signed.bytes);await fd.sync()}finally{await fd.close()}await link(tmp,file);await unlink(tmp);await syncDir(root)}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}
+  return file
  }
  async function perform(m){
   if(m.kind.startsWith("canvas-board-")){
@@ -139,14 +152,21 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     check(typeof m.text==="string"&&Buffer.byteLength(m.text)<=900&&m.license==="CC0-1.0","owned CC0 remix edits required");
     return stage(makePackage({id:m.id,version:m.version,title:m.title,license:m.license,blocks:[{type:"text",text:m.text}]}),original,source);
    }
+   case "canvas-stage-signed-creation":{
+    pending=null;candidate=null;check(exact(m,["kind","approved","path"]),"explicit signed file selection required");
+    const signed=inspectCreationCapsule(await readSelected(m.path,MAX_CAPSULE));return stage(signed.portable.recipe.widget,signed.portable,"signed-file:"+signed.creationId,signed)
+   }
    case "canvas-stage-layout":{
     pending=null;candidate=null;const portable=inspectPortableLayout(await readSelected(m.path,128*1024));return stage(portable.recipe.widget,portable,"selected-layout")
    }
    case "canvas-keep":{
-    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});return reply("Saved to Tools. Your Canvas stays as it is.",{installedId:p.manifest.id,placement:"kept"});
+    const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);
+    let receipt=null;if(d.signedCapsule){const signed=inspectCreationCapsule(d.signedCapsule);check(d.source==="signed-file:"+signed.creationId&&p.digest===signed.widgetDigest&&d.portable===signed.portable.bytes,"signed receipt changed");const path=await keepSignedProof(signed);receipt={signedReceiptPath:path,signedReceiptDigest:signed.digest,signedSourceId:signed.creationId}}
+    store.install(p.bytes,{digest:p.digest,resources:[]});if(receipt)candidate=null;
+    return reply(receipt?"Exact signed tool saved to Tools, original signed proof preserved. Your Canvas stays as it is.":"Saved to Tools. Your Canvas stays as it is.",{installedId:p.manifest.id,placement:"kept",...(receipt??{})});
    }
    case "canvas-promote":{
-    const d=consume(m,"promote");check((await current()).digest===d.before.digest,"canvas changed; review again");
+    const d=consume(m,"promote");check(!d.signedCapsule,"save signed receipt and tool before separate placement");check((await current()).digest===d.before.digest,"canvas changed; review again");
     let placed=false,installedId=null,selectedDigest=null,selectedVersion=null;
     if(d.bytes){const p=inspectPackage(d.bytes);const text=literal(p);store.install(p.bytes,{digest:p.digest,resources:[]});installedId=p.manifest.id;
      try{const selected=store.projection(p.manifest.id);check(selected.digest===p.digest&&selected.text===text,"installed version changed");await switchView(d.before,snap(text));placed=true;selectedDigest=p.digest;selectedVersion=p.manifest.version}
@@ -162,7 +182,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     const d=consume(m,"rollback"),{c,j}=await prior();check(j&&c.digest===d.before.digest&&j.before.digest===d.after.digest,"rollback changed; review again");await switchView(c,d.after);return reply("Previous view restored. Refresh Canvas to see it. Your tools are unchanged.",{placement:"placed"})
    }
    case "canvas-export-review":{
-    pending=null;check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
+    pending=null;check(!candidate?.source?.startsWith("signed-file:"),"signed recipient draft cannot be re-exported without verified ancestry");check(m.rightsConfirmed===true&&typeof m.includeCandidate==="boolean","explicit export rights and inclusion required");
     let widget=null;if(m.includeCandidate){check(candidate?.p,"select an explicitly staged widget first");const p=candidate.p;check(p.manifest.license===m.license,"widget license must match selected export license; create an expressly licensed draft");widget=p.bytes}
     const opts={title:m.title,description:m.description,author:m.author,license:m.license,rightsConfirmed:true,layout:m.layout,widget};
     const out=candidate?.portable?remixPortableLayout(candidate.portable.bytes,opts):createPortableLayout(opts);

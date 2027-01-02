@@ -17,7 +17,7 @@ mkdir -p "$RES/packages/agent-host"
 cp "$ROOT/packages/agent-host/"{host,connections,ollama,acp,providers,hardware,mcp-local,heartbeat,local-bridge,draft-mcp,demo-bridge,chatgpt-plan,chatgpt-plan-host,provider-acp}.mjs "$RES/packages/agent-host/"
 # Only production-intended local social modules. Never bundle synthetic preview/fixture/issuer tests.
 mkdir "$RES/packages/social-network"
-cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,artifact-descriptor,creation-artifact,protocol-endpoint,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
+cp "$ROOT/packages/social-network/"{core,identity,feed,living-profile,publication,collaboration,achievements,cosmetics,recap,graph,private-state,vault,artifact-workflow,artifact-descriptor,creation-artifact,creation-capsule,protocol-endpoint,local-social-host,review-exchange,private-review-file,review-session-host,native-local-bridge}.mjs "$RES/packages/social-network/"
 if find "$RES/packages/social-network" -type f \( -name "*fixture*" -o -name "*test*" -o -name "*preview*" -o -name "*proof*" \) | grep -q .; then echo "Synthetic social artifacts must not ship" >&2; exit 1; fi
 # Only app-owned test/proof scripts are stripped from the disposable bundle; retain source runtime and notices.
 find "$RES/packages" -type f \( -name "*.test.mjs" -o -name "prove-*.mjs" -o -name "prove.mjs" -o -name "*-proof.mjs" \) -delete

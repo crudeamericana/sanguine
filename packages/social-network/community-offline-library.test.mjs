@@ -26,7 +26,7 @@ test('native offline library separates visible metadata, exact bytes, saved expo
  const id=(await action(s,pub)).data.creationId;
  let page=await library(s),state=page.items[0].localState;
  assert.equal(page.items.length,1);assert.equal(page.items[0].creation.id,id);
- assert.deepEqual(state,{creationId:id,digest:page.items[0].creation.digest,available:true,savedCopy:'none',retainedUntil:null,retentionEligible:true,localOnly:true});
+ assert.deepEqual(state,{creationId:id,digest:page.items[0].creation.digest,available:true,capsuleEligible:false,savedCopy:'none',retainedUntil:null,retentionEligible:true,localOnly:true});
  assert.doesNotMatch(JSON.stringify(page),/original fixture only|creation-exports|exportPath/);
  await nope(s,{command:'creation-library',limit:9});await nope(s,{command:'creation-library',actor:owner});
  await nope(s,{command:'creation-local-export',creationId:id,digest:state.digest});

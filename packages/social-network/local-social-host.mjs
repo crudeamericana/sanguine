@@ -5,6 +5,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {inspectCreation,previewCreationImage,previewCreationAudio} from './creation-artifact.mjs';
+import {makeCreationCapsule,capsuleReview} from './creation-capsule.mjs';
 import {inspectPortableBoard} from '../app-framework/portable-board.mjs';
 import {inspectPortableLayout} from '../app-framework/portable-layout.mjs';
 import {createArtifactDescriptor} from './artifact-descriptor.mjs';
@@ -115,8 +116,8 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   index.seen.set(key,result);return result
  }
  function creationLocalState(card,a,index){
-  let available=false;try{if(creationStore){creationStore.read({descriptor:card.descriptor});available=true}}catch{}
-  return {creationId:card.id,digest:card.digest,available,savedCopy:verifiedExport(card.descriptor,index).state,retainedUntil:graph.creationRetainedUntil(card.id,a),retentionEligible:available&&card.size<=32768,localOnly:true};
+  let available=false,capsuleEligible=false;try{if(creationStore){const bytes=creationStore.read({descriptor:card.descriptor});available=true;try{makeCreationCapsule(graph.creationProof(card.id,a),bytes);capsuleEligible=true}catch{}}}catch{}
+  return {creationId:card.id,digest:card.digest,available,capsuleEligible,savedCopy:verifiedExport(card.descriptor,index).state,retainedUntil:graph.creationRetainedUntil(card.id,a),retentionEligible:available&&card.size<=32768,localOnly:true};
  }
  function creationInput(a,x){check(creationStore,'local creation store unavailable');const {command,path:p,postType,canvasExport,...metadata}=x;const direct=Object.hasOwn(x,'canvasExport');const bytes=direct?selectedCanvasBytes(canvasExport,p):selectedBytes(p);if(direct)check(metadata.kind==='layout'&&postType==='publish'&&metadata.filename===path.basename(p)&&metadata.previous===canvasExport.previous,'reviewed Canvas publication metadata mismatch');const descriptor=inspectCreation({...metadata,bytes});if(descriptor.kind==='layout'&&descriptor.previous!==null){const parent=graph.creation(descriptor.previous,a);const recipe=descriptor.preview.kind==='board-layout'?inspectPortableBoard(bytes).recipe:inspectPortableLayout(bytes).recipe;check(parent?.kind==='layout'&&recipe.provenance?.parents?.some(x=>x.digest===parent.digest),'reviewed layout remix must retain exact parent digest')}return {bytes,review:graph.previewCreation(a,{postType,descriptor})}};
  function creationApproval(review,x){return {...review,noIndependentReviewClaim:true,localOnly:true,...(Object.hasOwn(x,'canvasExport')?{canvasExportReview:{reviewDigest:x.canvasExport.reviewDigest,sourceRevision:x.canvasExport.sourceRevision,digest:x.canvasExport.digest}}:{})};}
@@ -158,6 +159,11 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   check(a!==null,'active local identity required');
   switch(c){
    case 'creation-publish':{exact(action,['command','path','title','description','filename','version','kind','postType','previous','license','rightsConfirmed'],['canvasExport']);const {review}=creationInput(a,action);return creationApproval(review,action);}
+   case 'creation-capsule-export':{
+    exact(action,['command','creationId','licenseReviewed']);check(action.licenseReviewed===true&&creationStore&&exportRoot,'explicit signed CC0 export review required');
+    const card=graph.creation(id(action.creationId),a);check(card,'visible creation required');
+    return capsuleReview(makeCreationCapsule(graph.creationProof(card.id,a),creationStore.read({descriptor:card.descriptor})));
+   }
    case 'creation-download':case 'creation-use':case 'creation-remix':{
     exact(action,['command','creationId','licenseReviewed']);check(action.licenseReviewed===true&&creationStore&&exportRoot,'explicit rights review required');const r=creationDetails(id(action.creationId),a);check(r.available&&(c==='creation-download'||r.kind==='layout'),'creation unavailable or unsupported operation');return {creationId:r.id,descriptor:r.descriptor,preview:r.preview.kind==='board-layout'?r.descriptor.preview:r.preview,localOnly:true,noAutomaticExecution:true,installWidget:c==='creation-use'&&r.preview.kind==='layout'&&r.preview.widgetTitle!==null,stagePrivateDraft:c==='creation-remix',seeded:false};}
    case 'creation-seed':case 'creation-unseed':{
@@ -264,6 +270,13 @@ export function createLocalSocialHost({vault,privateState,appStore,creationStore
   const signed=(kind,payload,opts)=>graph.submit(vault.sign(a,kind,payload),opts);
   switch(c){
    case 'creation-publish':{const {bytes,review}=creationInput(a,x);check(canonical(creationApproval(review,x))===canonical(approvedReview),'selected creation changed');creationStore.put({descriptor:review.descriptor,bytes,approved:true,rightsConfirmed:true});const r=await signed('publish.creation',review);return {...r,creationId:r.id,publishedLocally:true};}
+   case 'creation-capsule-export':{
+    const card=graph.creation(id(x.creationId),a);check(card,'visible creation required');
+    const capsule=makeCreationCapsule(graph.creationProof(card.id,a),creationStore.read({descriptor:card.descriptor}));
+    check(canonical(capsuleReview(capsule))===canonical(approvedReview),'signed capsule changed');
+    const exportPath=exportBytes(capsule.bytes,'creation-'+capsule.creationId+'.paradise.json');
+    return {exportPath,creationId:capsule.creationId,capsuleDigest:capsule.digest,seeded:false,executed:false,installed:false,localOnly:true};
+   }
    case 'creation-download':case 'creation-use':case 'creation-remix':{const r=creationDetails(x.creationId,a);check(r.available,'creation unavailable');const bytes=creationStore.download({descriptor:r.descriptor,approved:true,licenseReviewed:true});const exportPath=exportBytes(bytes,r.descriptor.filename);let installed=false,installationHeld=false;if(c==='creation-use'&&r.preview.kind==='layout'){const p=inspectPortableLayout(bytes);if(p.recipe.widget){try{check(appStore,'local app store unavailable');const widget=inspectPackage(p.recipe.widget);appStore.install(widget.bytes,{digest:widget.digest,resources:[]});installed=true}catch{installationHeld=true}}}let handoff=null;if(c==='creation-remix'){try{handoff=publishRemixHandoff(r,exportPath,a)}catch{handoff={ready:false,parent:r.id,digest:r.descriptor.digest}}}return {exportPath,installed,installationHeld,seeded:false,executed:false,creationId:r.id,parent:r.id,handoff};}
    case 'creation-seed':{const r=creationDetails(x.creationId,a);return signed('seed.opt-in',{release:r.id,digest:r.digest,expiresAt:x.expiresAt,rightsConfirmed:true},{bytes:creationStore.read({descriptor:r.descriptor})});}
    case 'creation-unseed':{const r=graph.creationRetention(x.creationId,a,true);check(r,'local retention unavailable');return signed('seed.stop',{release:r.id,digest:r.digest});}
