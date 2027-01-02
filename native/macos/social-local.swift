@@ -1190,7 +1190,8 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                 case "creation-capsule-export":
                     if let path=data?["exportPath"] as? String,let id=data?["creationId"] as? String,id==action["creationId"] as? String,self.allowedCommunityExport(path),URL(fileURLWithPath:path).lastPathComponent.hasSuffix("-creation-"+id+".paradise.json"){
                         self.communityCapsulePath=path;self.communityCapsuleID=id;self.setTechnicalDetails(false)
-                        self.status.stringValue="Signed transfer file saved. Share it explicitly; no network upload, installation or retention."
+                        let ancestors=data?["ancestorCount"] as? Int ?? 0
+                        self.status.stringValue=ancestors>0 ? "Signed transfer saved with \(ancestors) verified ancestor"+(ancestors==1 ? "":"s")+". Share explicitly; no upload or installation.":"Signed transfer file saved. Share it explicitly; no network upload, installation or retention."
                     }
                 case "creation-download","creation-use","creation-remix":
                     let path=(data?["exportPath"] as? String) ?? (result["exportPath"] as? String)
@@ -1198,6 +1199,7 @@ final class LocalSocialPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,AVAudio
                     if command=="creation-remix"{self.communityRemixSource=action["creationId"] as? String;let ready=(data?["handoff"] as? [String:Any])?["ready"] as? Bool == true;if ready{let routed=self.appearancePipe.openRemix();self.status.stringValue=routed ? "Private remix ready. Opening Canvas to review; nothing installed or published." : "Private remix ready. In Canvas Tools choose Open shared draft. Nothing installed or published."}else{self.status.stringValue="Recipe saved locally. Another draft may be waiting; open the saved file in Canvas if needed."}}
                     else if command=="creation-use"{
                         let installed=data?["installed"] as? Bool==true
+                        if data?["signedTransferRequired"] as? Bool==true{self.status.stringValue="Remix saved as a local file. Use Save signed transfer, then open the signed file in Canvas to retain every creator proof.";self.queueCreationLocalState(completionStatus:self.status.stringValue,hideTechnical:true);return}
                         let held=data?["installationHeld"] as? Bool==true
                         self.status.stringValue=installed ? "Reviewed tool installed locally. Add it in Canvas Arrange; no automatic placement or retention." : (held ? "Layout saved locally; tool installation held. No automatic placement." : "Reviewed layout saved for Canvas editor. No automatic placement or retention.")
                     }

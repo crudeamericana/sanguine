@@ -10,7 +10,7 @@ import {createTemplatePackage} from "../app-framework/design.mjs";
 import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExportReceipt} from "../app-framework/portable-layout.mjs";
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
-import {inspectCreationCapsule,MAX_CAPSULE} from "../social-network/creation-capsule.mjs";
+import {inspectCreationCapsule,MAX_CAPSULE,MAX_ANCESTORS} from "../social-network/creation-capsule.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -34,14 +34,23 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  // The append-only receipt index is separate from the AppStore schema. Missing
  // proof never converts a previously indexed signed widget to an unsigned one.
  const hex=/^[a-f0-9]{64}$/, receiptName=/^signed-creation-([a-f0-9]{64})\.json$/;
- const indexRecord=c=>({capsuleDigest:c.digest,widgetDigest:c.widgetDigest,creationId:c.creationId,publisherKeyFingerprint:c.publisher});
+ const INDEX_CAP=512*1024;
+ const baseRecord=r=>({capsuleDigest:r.capsuleDigest,widgetDigest:r.widgetDigest,creationId:r.creationId,publisherKeyFingerprint:r.publisherKeyFingerprint});
+ const indexRecord=c=>({capsuleDigest:c.digest,widgetDigest:c.widgetDigest,creationId:c.creationId,publisherKeyFingerprint:c.publisher,ancestors:c.ancestry??[]});
+ const containsWidget=(r,digest)=>r.widgetDigest===digest||r.ancestors?.some(a=>a.widgetDigest===digest);
+ const validAncestor=a=>exact(a,["creationId","publisherKeyFingerprint","artifactDigest","widgetDigest","license"])&&[a.creationId,a.publisherKeyFingerprint,a.artifactDigest,a.widgetDigest].every(x=>typeof x==="string"&&hex.test(x))&&a.license==="CC0-1.0";
  async function scanOrigins(write=false){
-  const raw=await privateRead(originIndex,65536,true),records=new Map();
+  const raw=await privateRead(originIndex,INDEX_CAP,true),records=new Map();
   if(raw!==null){
    const v=JSON.parse(raw);
-   check(exact(v,["format","records"])&&v.format==="paradise.signed-origins.v1"&&Array.isArray(v.records)&&v.records.length<=128&&raw===enc(v),"invalid signed origin index");
+   check(exact(v,["format","records"])&&["paradise.signed-origins.v1","paradise.signed-origins.v2"].includes(v.format)&&Array.isArray(v.records)&&v.records.length<=128&&raw===enc(v),"invalid signed origin index");
    let previous="";
-   for(const r of v.records){check(exact(r,["capsuleDigest","widgetDigest","creationId","publisherKeyFingerprint"])&&Object.values(r).every(x=>typeof x==="string"&&hex.test(x))&&r.capsuleDigest>previous,"invalid signed origin record");records.set(r.capsuleDigest,r);previous=r.capsuleDigest}
+   const legacy=v.format==="paradise.signed-origins.v1";
+   for(const r of v.records){
+    check(exact(r,["capsuleDigest","widgetDigest","creationId","publisherKeyFingerprint",...(legacy?[]:["ancestors"])])&&Object.values(baseRecord(r)).every(x=>typeof x==="string"&&hex.test(x))&&r.capsuleDigest>previous,"invalid signed origin record");
+    if(!legacy)check(Array.isArray(r.ancestors)&&r.ancestors.length<=MAX_ANCESTORS&&r.ancestors.every(validAncestor)&&new Set([r.creationId,...r.ancestors.map(a=>a.creationId)]).size===r.ancestors.length+1,"invalid indexed ancestry");
+    records.set(r.capsuleDigest,r);previous=r.capsuleDigest
+   }
   }
   const names=(await readdir(root)).filter(n=>receiptName.test(n)).sort();
   check(names.length<=128,"signed origin receipt quota");
@@ -51,36 +60,39 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
     const id=receiptName.exec(n)[1],raw=await privateRead(join(root,n),MAX_CAPSULE);
     bytes+=Buffer.byteLength(raw);check(bytes<=8*1024*1024,"signed proof quota");
     const c=inspectCreationCapsule(raw),r=indexRecord(c);check(c.digest===id,"signed proof filename mismatch");
-    if(records.has(id))check(enc(records.get(id))===enc(r),"signed proof index mismatch");
-    else records.set(id,r);
+    if(records.has(id)){const old=records.get(id);check(enc(old)===enc(Object.hasOwn(old,"ancestors")?r:baseRecord(r)),"signed proof index mismatch")}
+    records.set(id,r);
     verified.add(id);
    }catch{unsafe=true}
   }
   check(records.size<=128,"signed origin index quota");
   const values=[...records.values()].sort((a,b)=>a.capsuleDigest.localeCompare(b.capsuleDigest));
   const held=unsafe||values.some(r=>!verified.has(r.capsuleDigest));
-  if(write&&!held&&values.length){const next=enc({format:"paradise.signed-origins.v1",records:values});if(next!==raw)await atomic(root,originIndex,next,65536,raw)}
+  if(write&&!held&&values.length){const next=enc({format:"paradise.signed-origins.v2",records:values});check(Buffer.byteLength(next)<=INDEX_CAP,"signed origin index cap");if(next!==raw)await atomic(root,originIndex,next,INDEX_CAP,raw)}
   return {values,verified,held};
  }
  async function safeOrigins(){try{return await scanOrigins()}catch{return {values:[],verified:new Set(),held:true}}}
  async function initializeProvenance(){try{await scanOrigins(true)}catch{/* retain existing files; exports fail closed */}}
  async function guardUnsignedExport(digests){
   const s=await safeOrigins();check(!s.held,"Signed provenance unavailable; export held until original proof is restored.");
-  check(!s.values.some(r=>digests.includes(r.widgetDigest)),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
+  check(!s.values.some(r=>digests.some(d=>containsWidget(r,d))),"Signed recipient ancestry cannot yet be preserved in this export. Share the original signed file instead.");
  }
  async function enrichLibrary(items){
   const s=await safeOrigins();
   return items.map(item=>{
-   const rows=s.values.filter(r=>r.widgetDigest===item.digest);
+   const rows=s.values.filter(r=>containsWidget(r,item.digest));
    return s.held||rows.length?{...item,signedProvenance:{status:s.held?"held":"verified",count:rows.length}}:item
   })
  }
  async function signedOriginDetails(digest){
-  const s=await safeOrigins(),rows=s.values.filter(r=>r.widgetDigest===digest);
+  const s=await safeOrigins(),rows=s.values.filter(r=>containsWidget(r,digest));
   if(s.held)return {text:"Signed provenance unavailable. A retained proof or its private index is missing or invalid; export held until restored. No identity or rights inferred.",status:"held",count:rows.length};
   if(!rows.length)return {text:"No retained signed origin for this exact installed version. This does not establish authorship.",status:"none",count:0};
-  const detail=rows.map(r=>"Publisher key fingerprint: "+r.publisherKeyFingerprint+"\nSigned creation ID: "+r.creationId+"\nExact capsule SHA-256: "+r.capsuleDigest).join("\n\n");
-  return {text:"Verified signed origins · "+rows.length+" original proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local; attributed remix export is held.\n\n"+detail,status:"verified",count:rows.length};
+  const base=r=>"Publisher key fingerprint: "+r.publisherKeyFingerprint+"\nSigned creation ID: "+r.creationId+"\nExact capsule SHA-256: "+r.capsuleDigest;
+  const lineage=r=>r.ancestors?.length?"\nVerified ancestors (immediate to original):\n"+r.ancestors.map(a=>"Publisher key: "+a.publisherKeyFingerprint+"\nCreation ID: "+a.creationId+"\nArtifact: "+a.artifactDigest+"\nWidget: "+a.widgetDigest+" · "+a.license+(a.widgetDigest===digest?" · matches selected widget":"")).join("\n"):"";
+  const all=rows.map(r=>base(r)+(r.widgetDigest===digest?"":"\nSelected version is a verified ancestor in this capsule.")+lineage(r)).join("\n\n");
+  const detail=Buffer.byteLength(all)<=34000?all:rows.map(r=>base(r)+"\nVerified ancestor count: "+(r.ancestors?.length??0)).join("\n\n")+"\nFull chain detail exceeds this panel; explicitly reopen the retained signed files to review complete ancestry.";
+  return {text:"Verified signed origins · "+rows.length+" retained proof"+(rows.length===1?"":"s")+"\nExact widget SHA-256: "+digest+"\nSignature identifies a public key, not verified personhood or independent rights. Original signed files remain local; attributed recipient remix export is held.\n\n"+detail,status:"verified",count:rows.length};
  }
  async function exportBoard(bytes,digest){
   const entries=(await readdir(root)).filter(x=>/^board-[a-f0-9]{64}-[a-f0-9]{12}\.json$/.test(x));let used=0;
@@ -136,8 +148,9 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   const {c}=await prior();
   const data={before:c,bytes:p?.bytes??null,portable:portable?.bytes?.toString()??null,source,...(signed?{signedCapsule:signed.bytes.toString()}: {})};
   const layout=portable?"\nPortable title: "+portable.recipe.title+"\nDescription: "+portable.recipe.description+"\nLicense: "+portable.recipe.license+"\nUnsigned attribution: "+portable.recipe.provenance.author+"\nParents: "+enc(portable.recipe.provenance.parents)+"\nShared arrangement: "+enc(portable.recipe.layout)+"Theme and arrangement are not applied automatically.": "";
-  const signedDetails=signed?"Verified signed creation file · Ed25519 signature valid; identity is a public key, not verified personhood.\nPublisher fingerprint: "+signed.publisher+"\nSigned creation ID: "+signed.creationId+"\nSigned artifact digest: "+signed.descriptor.digest+"\nCapsule digest: "+signed.digest+"\nSigned title: "+signed.descriptor.title+"\nSigned description: "+signed.descriptor.description+"\nSigned license: "+signed.descriptor.license+"\nSave only after review. Original signed proof retained, no graph import, execution, network, or automatic placement.\n":"";
-  const result=review("promote",data,signedDetails+"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p}
+  const signedAncestry=signed?.ancestry?.length?"Verified signed ancestors (immediate to original): "+signed.ancestry.length+"\n"+signed.ancestry.map(a=>"Publisher key: "+a.publisherKeyFingerprint+"\nCreation ID: "+a.creationId+"\nArtifact: "+a.artifactDigest+"\nWidget: "+a.widgetDigest+" · "+a.license).join("\n")+"\n":"";
+  const signedDetails=signed?"Verified signed creation file · Ed25519 signature valid; identity is a public key, not verified personhood.\nPublisher fingerprint: "+signed.publisher+"\nSigned creation ID: "+signed.creationId+"\nSigned artifact digest: "+signed.descriptor.digest+"\nCapsule digest: "+signed.digest+"\nSigned title: "+signed.descriptor.title+"\nSigned description: "+signed.descriptor.description+"\nSigned license: "+signed.descriptor.license+"\n"+signedAncestry+"Save only after review. Original signed proof(s) retained, no graph import, execution, network, or automatic placement.\n":"";
+  const result=review("promote",data,signedDetails+"Preview only. Your Canvas hasn't changed.\nCurrent canvas:\n"+(c.text??"(default canvas)")+"\n"+summary(p)+layout);candidate={p,portable,source};return {...result,candidateHasWidget:!!p,...(signed?{signedAncestorCount:signed.ancestry?.length??0}: {})}
  }
  async function keepSignedProof(signed){
   const file=join(root,"signed-creation-"+signed.digest+".json");
@@ -212,7 +225,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
    }
    case "canvas-keep":{
     const d=consume(m,"promote");check(d.bytes,"no widget to keep");check((await current()).digest===d.before.digest,"canvas changed; review again");const p=inspectPackage(d.bytes);literal(p);
-    let receipt=null;if(d.signedCapsule){const signed=inspectCreationCapsule(d.signedCapsule);check(d.source==="signed-file:"+signed.creationId&&p.digest===signed.widgetDigest&&d.portable===signed.portable.bytes,"signed receipt changed");const path=await keepSignedProof(signed);receipt={signedReceiptPath:path,signedReceiptDigest:signed.digest,signedSourceId:signed.creationId}}
+    let receipt=null;if(d.signedCapsule){const signed=inspectCreationCapsule(d.signedCapsule);check(d.source==="signed-file:"+signed.creationId&&p.digest===signed.widgetDigest&&d.portable===signed.portable.bytes,"signed receipt changed");const path=await keepSignedProof(signed);receipt={signedReceiptPath:path,signedReceiptDigest:signed.digest,signedSourceId:signed.creationId,signedAncestorCount:signed.ancestry?.length??0}}
     store.install(p.bytes,{digest:p.digest,resources:[]});if(receipt)candidate=null;
     return reply(receipt?"Exact signed tool saved to Tools, original signed proof preserved. Your Canvas stays as it is.":"Saved to Tools. Your Canvas stays as it is.",{installedId:p.manifest.id,placement:"kept",...(receipt??{})});
    }

@@ -292,7 +292,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
+struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedAncestorCount:Int?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
     let queue=DispatchQueue(label:"paradise.workspace.tools")
@@ -1180,7 +1180,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         outer.reflectScrolledClipView(outer.contentView)
     }
     private func libraryOriginText(_ status:String,count:Int)->String{
-        if status=="verified",count>0,count<=128{return "Signed provenance · \(count) verified original "+(count==1 ? "proof":"proofs")+" · remix export held"}
+        if status=="verified",count>0,count<=128{return "Signed provenance · \(count) verified retained "+(count==1 ? "proof":"proofs")+" · recipient remix export held"}
         if status=="none"{return "No retained signed origin for this exact version"}
         return "Signed provenance unavailable · export held"
     }
@@ -1771,7 +1771,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             if let id=v.installedId{self.installedId=id}
             if v.ok,let path=v.signedReceiptPath,let digest=v.signedReceiptDigest,let id=v.signedSourceId,self.validSignedReceiptPath(path,digest:digest){
                 self.signedReceiptPath=path;self.signedReceiptDigest=digest
-                self.signedReceiptLabel.stringValue="Original signed proof retained · "+String(id.prefix(12))+" · exact capsule "+String(digest.prefix(12))
+                let ancestors=v.signedAncestorCount ?? 0
+                self.signedReceiptLabel.stringValue=(ancestors>0 ? "Complete signed chain retained · \(ancestors) ancestor"+(ancestors==1 ? "":"s"):"Original signed proof retained")+" · "+String(id.prefix(12))+" · exact capsule "+String(digest.prefix(12))
             }
             self.updateCanvasState(v)
             if self.hosted && !saveForBoard && v.ok{self.canvasState.stringValue="Legacy Blood preview updated. The spatial board is unchanged."}
