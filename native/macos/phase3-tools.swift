@@ -28,6 +28,42 @@ struct BoardRect:Decodable,Equatable {
     }
 }
 struct BoardItem:Decodable,Equatable { let id:String;let digest:String;let size:String;let title:String;let text:String;let rect:BoardRect? }
+// Full exact text of the explicitly selected local card. Separate from action
+// details (which may carry a pending exact review); never a host request.
+final class CanvasSelectedReader:NSScrollView {
+    let detail:NSTextView
+    init(){
+        let frame=NSRect(x:0,y:0,width:520,height:144)
+        detail=NSTextView(frame:frame)
+        super.init(frame:frame)
+        hasVerticalScroller=true;autohidesScrollers=false;borderType = .lineBorder
+        detail.isEditable=false;detail.isSelectable=true;detail.isRichText=false
+        detail.isAutomaticLinkDetectionEnabled=false
+        detail.isVerticallyResizable=true;detail.isHorizontallyResizable=false
+        detail.autoresizingMask=[.width];detail.textContainerInset=NSSize(width:12,height:8)
+        detail.font = .systemFont(ofSize:ParadiseTheme.bodySize);detail.backgroundColor=ParadiseTheme.surface;detail.textColor=ParadiseTheme.text
+        detail.setAccessibilityLabel("Complete selected tool text")
+        detail.textContainer?.widthTracksTextView=true
+        detail.textContainer?.containerSize=NSSize(width:520,height:900_000)
+        detail.minSize=NSSize(width:0,height:144);detail.maxSize=NSSize(width:900_000,height:900_000)
+        documentView=detail;heightAnchor.constraint(equalToConstant:144).isActive=true;isHidden=true
+    }
+    required init?(coder:NSCoder){return nil}
+    func show(_ row:BoardItem?){
+        guard let row=row,row.rect?.valid==true,!row.text.isEmpty,row.text.utf8.prefix(1025).count<=1024 else{clear();return}
+        if detail.string != row.text{detail.string=row.text;detail.setSelectedRange(NSRange(location:0,length:0));contentView.scroll(to:.zero);reflectScrolledClipView(contentView)}
+        isHidden=false
+    }
+    func clear(){isHidden=true;detail.string="";detail.setSelectedRange(NSRange(location:0,length:0))}
+    static func selfTest()->Bool{
+        let reader=CanvasSelectedReader(),literal="Exact long card\n"+String(repeating:"界",count:300)
+        let row=BoardItem(id:"fixture",digest:"fixture",size:"compact",title:"Exact long card",text:literal,rect:BoardRect(x:0,y:0,w:100,h:100))
+        reader.show(row)
+        guard !reader.isHidden,reader.detail.string==literal,!reader.detail.isEditable,reader.detail.isSelectable else{return false}
+        reader.show(BoardItem(id:"fixture",digest:"fixture",size:"compact",title:"oversized",text:String(repeating:"x",count:1025),rect:row.rect))
+        return reader.isHidden && reader.detail.string.isEmpty
+    }
+}
 struct BoardHistoryItem:Decodable {let entryId:String;let actor:String;let kind:String;let undoOf:String?;let undone:Bool?}
 
 // The camera is view-only. Coordinates in board files remain integer 0...1000;
@@ -549,6 +585,10 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let popBoard=NSButton(title:"Float selected tool",target:nil,action:nil)
     let boardApps=NSPopUpButton(),boardItems=NSPopUpButton()
     let spatialBoard=SpatialBoardView(frame:.zero)
+    let selectedReader=CanvasSelectedReader()
+    private let readSelected=NSButton(title:"Read selected tool",target:nil,action:nil)
+    private var readerOpen=false
+    private let literalEditLatency=ParadiseLatencyProbe()
     let addCreate=NSButton(title:"Add / Create…",target:nil,action:nil)
     let zoomOut=NSButton(title:"−",target:nil,action:nil),zoomIn=NSButton(title:"+",target:nil,action:nil),fitCanvas=NSButton(title:"Fit",target:nil,action:nil)
     let zoomLabel=NSTextField(labelWithString:"100%")
@@ -582,7 +622,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         guard hosted,searchVisible != visible else{return}
         searchVisible=visible
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
-        if visible{refreshHostedSearchSnapshot()}else{pendingHostedRemixGeneration=nil;webPreview?.stop();clearLibraryPresentation()}
+        if visible{refreshHostedSearchSnapshot()}else{pendingHostedRemixGeneration=nil;webPreview?.stop();clearLibraryPresentation();closeSelectedReader()}
     }
     // An explicit open/return can re-read the exact two fixed local status
     // operations. Reserve the same busy boundary for both reads; no review,
@@ -808,6 +848,8 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         historyItems.setAccessibilityLabel("Choose a reviewed Canvas history entry")
         let cameraControls:[(NSButton,Selector,String)]=[(zoomOut,#selector(zoomBoardOut),"Zoom out"),(zoomIn,#selector(zoomBoardIn),"Zoom in"),(fitCanvas,#selector(fitBoard),"Fit board"),(snapBoard,#selector(toggleBoardSnap),"Snap to 25-unit grid"),(addCreate,#selector(showBoardCreate),"Add or create a tool"),(reviewProposal,#selector(reviewBoardProposal),"Review selected private proposal file"),(copyBoard,#selector(copyBoardSnapshot),"Copy visible Canvas objects"),(undoProposal,#selector(restoreProposal),"Undo last private proposal")]
         for (button,action,label) in cameraControls{button.target=self;button.action=action;button.setAccessibilityLabel(label)}
+        readSelected.target=self;readSelected.action=#selector(toggleSelectedReader)
+        readSelected.setAccessibilityLabel("Read complete selected tool text")
         spatialBoard.toolTip="Drag a card; use its lower-right handle to resize. Space-drag or drag the empty board to pan. Pinch or Command-scroll to zoom."
         historyItems.target=self;historyItems.action=#selector(historySelectionChanged)
         boardApps.target=self;boardApps.action=#selector(historySelectionChanged)
@@ -835,7 +877,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             let item=NSTabViewItem(identifier:label);item.label=label
             let content=NSStackView(views:views);content.orientation = .vertical;content.alignment = .leading;content.spacing=ParadiseTheme.spaceMD
             content.edgeInsets=NSEdgeInsets(top:ParadiseTheme.spaceLG,left:ParadiseTheme.spaceLG,bottom:ParadiseTheme.spaceLG,right:ParadiseTheme.spaceLG)
-            if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
+            if views.contains(where:{$0===spatialBoard}){spatialBoard.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true;selectedReader.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
             for view in views where view is CanvasWorkflowSection || view===inlineWebPreviewSlot || view===libraryRows || view===firstUse{view.widthAnchor.constraint(equalTo:content.widthAnchor,constant:-2*ParadiseTheme.spaceLG).isActive=true}
             if scrollable && !hosted{
                 let sc=NSScrollView();sc.hasVerticalScroller=true;sc.autohidesScrollers=true;sc.drawsBackground=false;sc.documentView=content;content.translatesAutoresizingMaskIntoConstraints=false;content.widthAnchor.constraint(equalTo:sc.contentView.widthAnchor).isActive=true;item.view=sc
@@ -910,11 +952,11 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             firstSigned.target=self;firstSigned.action=#selector(stageSignedCreation)
             for view in [heading("Make this Canvas yours"),note("Start with your own text, an editable starter, a saved tool, or a signed file you received. Everything stays private until you separately share it."),line([firstNew,firstStarter,firstLibrary,firstSigned])]{firstUse.addArrangedSubview(view)}
             firstUse.isHidden=true
-            editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),firstUse,line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+            editorViews=[line([newLiteral,addCreate,openArrangeWorkflow,openShareWorkflow,boardSummary]),firstUse,line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,readSelected,selectedReader,
                 note("Drag to arrange. Brackets choose a tool, arrows move it, Shift-arrows resize. Every edit is reviewed."),
                 line([promoteBoardDraft,cancelBoardDraft]),arrange,create,share]
         }else{
-            editorViews=[note("Make it yours. Your objects stay private until you share them."),line([addCreate]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,
+            editorViews=[note("Make it yours. Your objects stay private until you share them."),line([addCreate]),line([zoomOut,zoomLabel,zoomIn,fitCanvas,snapBoard]),spatialBoard,readSelected,selectedReader,
                 note("Drag a selected card or its corner, then review the exact change. Space-drag pans; pinch or Command-scroll zooms. Arrow keys move; Shift-arrows resize."),line([promoteBoardDraft,cancelBoardDraft])]
             editorViews.append(contentsOf:arrangeViews);editorViews.append(contentsOf:createViews);editorViews.append(contentsOf:exportViews)
         }
@@ -966,6 +1008,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         let next=tabView.indexOfTabViewItem(item)
         guard next>=0,next != visibleTab else{return}
         searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch()
+        if visibleTab==WorkspaceRoute.canvas.index{closeSelectedReader()}
         if visibleTab==WorkspaceRoute.browser.index{webPreview?.stop()}
         if hosted,visibleTab==WorkspaceRoute.catalog.index{clearLibraryPresentation()}
         tabOutput[visibleTab]=output.string;tabStatus[visibleTab]=status.stringValue
@@ -1028,6 +1071,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         spatialBoard.enabled = !busy && !closing && boardRevision != nil
         let selectedBoard=boardItems.selectedItem?.representedObject as? String
         let hasSelection=selectedBoard.map{visibleBoard[$0] != nil} ?? false
+        refreshSelectedReader()
         let canEditBoard=spatialBoard.enabled && !boardDraftMode
         for button in [moveLeft,moveRight,moveUp,moveDown,wider,narrower,taller,shorter]{button.isEnabled=spatialBoard.enabled && hasSelection}
         for button in [zoomOut,zoomIn,fitCanvas,snapBoard]{button.isEnabled=spatialBoard.enabled}
@@ -1385,6 +1429,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     func controlTextDidChange(_ notification:Notification){
         guard let field=notification.object as? NSTextField else{return}
         if [canvasID,canvasVersion,canvasTitle,canvasText].contains(where:{$0===field}){
+            literalEditLatency.begin();defer{literalEditLatency.finish()}
             savedToolForArrange=nil
             if canvasReviewKind=="export" || (canvasReviewKind=="stage" && canvasSource=="literal"){invalidateCanvasReview()}else if canvasSource=="community" || canvasSource=="signed-remix"{reviewedLiteral=nil}
             canvasState.stringValue="Draft edited · preview before review"
@@ -1553,6 +1598,27 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             detachedBoard[id]?.0.title=row.title;detachedBoard[id]?.1.stringValue=row.text
             if let r=row.rect,r.valid,oldBoard[id]?.rect != row.rect,let panel=detachedBoard[id]?.0{panel.setContentSize(NSSize(width:max(180,CGFloat(r.w)*0.65),height:max(100,CGFloat(r.h)*0.45)))}
         }
+    }
+    private func closeSelectedReader(){
+        readerOpen=false;selectedReader.clear();readSelected.title="Read selected tool";readSelected.setAccessibilityLabel("Read complete selected tool text")
+    }
+    private func refreshSelectedReader(){
+        let row=spatialBoard.selected.flatMap{visibleBoard[$0]}
+        let available = !closing && visibleTab==WorkspaceRoute.canvas.index && boardRevision != nil && row != nil
+        readSelected.isEnabled=available && !busy
+        readSelected.isHidden = !available
+        guard available,!busy,readerOpen else{if !available || busy{closeSelectedReader()};return}
+        selectedReader.show(row)
+        if selectedReader.isHidden{closeSelectedReader()}
+    }
+    @objc private func toggleSelectedReader(){
+        guard !busy,!closing,boardRevision != nil,let id=spatialBoard.selected,let row=visibleBoard[id] else{return}
+        if readerOpen{closeSelectedReader();refreshHostedTabHeight();window.recalculateKeyViewLoop();_=window.makeFirstResponder(readSelected);return}
+        readerOpen=true;selectedReader.show(row)
+        guard !selectedReader.isHidden else{closeSelectedReader();return}
+        readSelected.title="Close tool reader";readSelected.setAccessibilityLabel("Close complete selected tool text")
+        refreshHostedTabHeight();window.contentView?.layoutSubtreeIfNeeded();window.recalculateKeyViewLoop()
+        _=selectedReader.scrollToVisible(selectedReader.bounds);_=window.makeFirstResponder(selectedReader.detail)
     }
     @objc func selectSpatialBoard(){spatialBoard.selected=boardItems.selectedItem?.representedObject as? String;refresh()}
     @objc func zoomBoardOut(){spatialBoard.zoom(by:0.8)}
@@ -2079,7 +2145,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     @objc func openDetails(){request(["kind":"browser-details"]){r in self.output.string=r.text}}
     @objc func stopBrowser(){request(["kind":"browser-stop"]){r in self.hasBrowser=false;self.output.string=r.text}}
     func closeResources(){
-        guard !closing else{return};closing=true;spatialBoard.reportResponsiveness();searchVisible=false;searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch();busy=true;spatialBoard.enabled=false
+        guard !closing else{return};closing=true;literalEditLatency.report("literal-edit-handler");closeSelectedReader();spatialBoard.reportResponsiveness();searchVisible=false;searchBoardReady=false;searchToolsReady=false;invalidateCanvasSearch();busy=true;spatialBoard.enabled=false
         for value in detachedBoard.values{value.0.close()};detachedBoard.removeAll();visibleBoard.removeAll()
         boardRevision=nil;boardHistory.removeAll();historyItems.removeAllItems();spatialBoard.update([],revision:nil)
         webPreview?.stop();player.player?.pause();bridge.close();refresh()
@@ -2133,6 +2199,8 @@ if smoke {
     guard WorkspaceRoute(rawValue:"catalog")?.index==0,WorkspaceRoute(rawValue:"media")?.index==1,
           WorkspaceRoute(rawValue:"browser")?.index==2,WorkspaceRoute(rawValue:"templates")?.index==3,WorkspaceRoute(rawValue:"canvas")?.index==3,WorkspaceRoute(rawValue:"other")==nil,
           WorkspaceRoute(rawValue:"remix")?.index==3,panel.visibleTab==0 else{exit(22)}
+    guard CanvasSelectedReader.selfTest() else{exit(99)}
+    print("PASS: native selected-tool reader preserves full bounded literal and clears invalid content.")
     let g=BoardRect(x:100,y:200,w:400,h:500)
     guard g.valid,g.adjusted(dx:-1000,dy:1000,resize:false)==BoardRect(x:0,y:500,w:400,h:500),g.adjusted(dx:1000,dy:-1000,resize:true)==BoardRect(x:100,y:200,w:900,h:100) else{exit(91)}
     var camera=BoardCamera(),v=NSRect(x:8,y:8,width:640,height:360);let anchor=NSPoint(x:184,y:120)
