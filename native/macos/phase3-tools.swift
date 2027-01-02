@@ -292,7 +292,7 @@ final class SpatialBoardView:NSView {
     override func keyUp(with event:NSEvent){if event.keyCode==49{spaceHeld=false;return};super.keyUp(with:event)}
 }
 
-struct RetainedBoard:Decodable {let digest:String;let title:String;let slots:Int}
+struct RetainedBoard:Decodable {let digest:String;let title:String;let slots:Int;let arrangementRemix:Bool?}
 struct ToolReply:Decodable { let ok:Bool;let text:String;let count:Int;let reviewTicket:String?;let reviewDigest:String?;let runtimeId:String?;let approvalNonce:String?;let installedId:String?;let placement:String?;let selectedDigest:String?;let items:[InstalledTool]?;let library:[LibraryTool]?;let appearance:String?;let templates:[StarterTemplate]?;let roomURL:String?;let currentDigest:String?;let previousAvailable:Bool?;let exportPath:String?;let canvasExport:CanvasExportReceipt?;let signedReceiptPath:String?;let signedReceiptDigest:String?;let signedSourceId:String?;let signedAncestorCount:Int?;let signedOriginStatus:String?;let signedOriginCount:Int?;let candidateHasWidget:Bool?;let boardItems:[BoardItem]?;let boardRevision:String?;let boardHistory:[BoardHistoryItem]?;let boardDraft:Bool?;let boardPrevious:Bool?;let boardActive:Bool?;let boardLegacyText:String?;let boardLegacyHeld:Bool?;let draftTitle:String?;let draftText:String?;let retainedBoards:[RetainedBoard]?;let retainedBoardDigest:String? }
 final class ToolBridge {
     let child=Process(),input=Pipe(),output=Pipe()
@@ -689,6 +689,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
     let wider=NSButton(title:"Wider",target:nil,action:nil),narrower=NSButton(title:"Narrower",target:nil,action:nil),taller=NSButton(title:"Taller",target:nil,action:nil),shorter=NSButton(title:"Shorter",target:nil,action:nil)
     let editSharedDraft=NSButton(title:"Preview shared draft edits…",target:nil,action:nil)
     let verifiedBoardExport=NSButton(title:"Save verified board…",target:nil,action:nil),verifiedBoardPreview=NSButton(title:"Preview verified board…",target:nil,action:nil)
+    let verifiedBoardRemix=NSButton(title:"Save attributed board remix…",target:nil,action:nil)
     let verifiedBoardKeep=NSButton(title:"Keep verified board…",target:nil,action:nil),retainedBoardPlace=NSButton(title:"Review retained board placement…",target:nil,action:nil)
     let boardLegacy=NSButton(title:"Original Canvas…",target:nil,action:nil),boardImport=NSButton(title:"Import board…",target:nil,action:nil),boardExport=NSButton(title:"Export selected tool…",target:nil,action:nil),boardExportAll=NSButton(title:"Export all board tools…",target:nil,action:nil)
     let boardRefresh=NSButton(title:"Refresh tools",target:nil,action:nil),boardAdd=NSButton(title:"Add tool…",target:nil,action:nil),boardUp=NSButton(title:"Move up…",target:nil,action:nil),boardDown=NSButton(title:"Move down…",target:nil,action:nil),boardResize=NSButton(title:"Toggle compact…",target:nil,action:nil),boardRemove=NSButton(title:"Remove…",target:nil,action:nil),boardRestore=NSButton(title:"Undo selected change…",target:nil,action:nil),sharedDraft=NSButton(title:"Open shared draft…",target:nil,action:nil)
@@ -812,7 +813,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         boardItems.target=self;boardItems.action=#selector(selectSpatialBoard)
         let spatialButtons:[(NSButton,Selector,String)]=[(moveLeft,#selector(nudgeLeft),"Move left"),(moveRight,#selector(nudgeRight),"Move right"),(moveUp,#selector(nudgeUp),"Move up"),(moveDown,#selector(nudgeDown),"Move down"),(wider,#selector(nudgeWider),"Increase width"),(narrower,#selector(nudgeNarrower),"Decrease width"),(taller,#selector(nudgeTaller),"Increase height"),(shorter,#selector(nudgeShorter),"Decrease height")]
         for (button,action,label) in spatialButtons{button.target=self;button.action=action;button.setAccessibilityLabel(label)}
-        let canvasControls:[(NSButton,Selector)]=[(applyLegacyLayout,#selector(approveLegacyLayout)),(promoteBoardDraft,#selector(promoteSpatialDraft)),(cancelBoardDraft,#selector(cancelSpatialDraft)),(popBoard,#selector(floatBoard)),(boardLegacy,#selector(legacyBoard)),(boardImport,#selector(importBoard)),(boardExport,#selector(exportBoardSelected)),(boardExportAll,#selector(exportBoardAll)),(verifiedBoardExport,#selector(exportVerifiedBoard)),(verifiedBoardPreview,#selector(previewVerifiedBoard)),(verifiedBoardKeep,#selector(keepVerifiedBoard)),(retainedBoardPlace,#selector(reviewRetainedBoard)),(editSharedDraft,#selector(editRemixDraft)),(boardRefresh,#selector(readBoard)),(boardAdd,#selector(addBoard)),(boardUp,#selector(moveBoardUp)),(boardDown,#selector(moveBoardDown)),(boardResize,#selector(resizeBoard)),(boardRemove,#selector(removeBoard)),(boardRestore,#selector(restoreBoard)),(sharedDraft,#selector(openSharedDraft)),(canvasStage,#selector(stageCanvasLiteral)),(canvasLayoutImport,#selector(stageCanvasLayout)),(canvasRefresh,#selector(readCanvasStatus)),(canvasCancel,#selector(cancelCanvas)),(canvasRollbackReview,#selector(reviewCanvasRollback)),(canvasRollback,#selector(approveCanvasRollback)),(exportReview,#selector(reviewCanvasExport)),(exportSave,#selector(approveCanvasExport)),(exportReveal,#selector(revealCanvasExport))]
+        let canvasControls:[(NSButton,Selector)]=[(applyLegacyLayout,#selector(approveLegacyLayout)),(promoteBoardDraft,#selector(promoteSpatialDraft)),(cancelBoardDraft,#selector(cancelSpatialDraft)),(popBoard,#selector(floatBoard)),(boardLegacy,#selector(legacyBoard)),(boardImport,#selector(importBoard)),(boardExport,#selector(exportBoardSelected)),(boardExportAll,#selector(exportBoardAll)),(verifiedBoardExport,#selector(exportVerifiedBoard)),(verifiedBoardRemix,#selector(exportVerifiedBoardRemix)),(verifiedBoardPreview,#selector(previewVerifiedBoard)),(verifiedBoardKeep,#selector(keepVerifiedBoard)),(retainedBoardPlace,#selector(reviewRetainedBoard)),(editSharedDraft,#selector(editRemixDraft)),(boardRefresh,#selector(readBoard)),(boardAdd,#selector(addBoard)),(boardUp,#selector(moveBoardUp)),(boardDown,#selector(moveBoardDown)),(boardResize,#selector(resizeBoard)),(boardRemove,#selector(removeBoard)),(boardRestore,#selector(restoreBoard)),(sharedDraft,#selector(openSharedDraft)),(canvasStage,#selector(stageCanvasLiteral)),(canvasLayoutImport,#selector(stageCanvasLayout)),(canvasRefresh,#selector(readCanvasStatus)),(canvasCancel,#selector(cancelCanvas)),(canvasRollbackReview,#selector(reviewCanvasRollback)),(canvasRollback,#selector(approveCanvasRollback)),(exportReview,#selector(reviewCanvasExport)),(exportSave,#selector(approveCanvasExport)),(exportReveal,#selector(revealCanvasExport))]
         for (button,action) in canvasControls{button.target=self;button.action=action;button.setAccessibilityLabel(button.title)}
         templateSections.orientation = .vertical;templateSections.alignment = .leading;templateSections.spacing=6
         themePreview.setContentHuggingPriority(.required,for:.horizontal)
@@ -887,7 +888,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         exportPublish.target=self;exportPublish.action=#selector(offerCanvasExport);exportPublish.isHidden=true
         exportReceiptLabel.isHidden=true;exportReceiptLabel.textColor=ParadiseTheme.secondary;exportReceiptLabel.setAccessibilityLabel("Reviewed Canvas export")
         let exportViews:[NSView]=[heading("Share a local layout file"),note("Save a CC0 layout file, optionally including a reviewed widget you own. Nothing is posted or opened automatically."),
-            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),line([boardExport,boardExportAll]),verifiedBoardExport,note("Verified board transfers require a unique signed CC0 origin for every placed tool. Recipients may preview or keep proofs privately, then separately review placement. Nothing publishes automatically."),exportReceiptLabel,exportPublish,
+            exportTitle,exportDescription,exportAuthor,line([exportTheme,exportSwap,exportExpand]),exportWidget,line([exportReview,exportSave,exportReveal]),line([boardExport,boardExportAll]),line([verifiedBoardExport,verifiedBoardRemix]),note("Verified board transfers require a unique signed CC0 origin for every placed tool. Recipients may preview or keep proofs privately, then separately review placement. Nothing publishes automatically."),exportReceiptLabel,exportPublish,
             heading("Appearance"),note("Preview appearance, then save to refresh an open canvas."),line([appearances,themePreview,applyTheme,readTheme]),themeState]
         var editorViews:[NSView]
         if hosted{
@@ -1050,7 +1051,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         undoProposal.isEnabled=canEditBoard && lastProposal() != nil
         reviewProposal.isEnabled=canEditBoard;copyBoard.isEnabled=canEditBoard
         boardExport.isEnabled = !busy && !closing && hasSelection;boardExportAll.isEnabled = !busy && !closing && !visibleBoard.isEmpty
-        verifiedBoardExport.isEnabled=boardExportAll.isEnabled && !boardDraftMode;verifiedBoardPreview.isEnabled = !busy && !closing
+        verifiedBoardExport.isEnabled=boardExportAll.isEnabled && !boardDraftMode;verifiedBoardPreview.isEnabled = !busy && !closing;verifiedBoardRemix.isEnabled=verifiedBoardExport.isEnabled && boardRevision != nil
         verifiedBoardKeep.isEnabled = !busy && !closing && !boardDraftMode;retainedBoardPlace.isEnabled=verifiedBoardKeep.isEnabled
         promoteBoardDraft.isHidden = !boardDraftMode;cancelBoardDraft.isHidden = !boardDraftMode
         promoteBoardDraft.isEnabled = !busy && !closing && boardDraftMode;cancelBoardDraft.isEnabled=promoteBoardDraft.isEnabled
@@ -1698,7 +1699,7 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
             self.output.string=r.text
             guard r.ok,let ticket=r.reviewTicket,let digest=r.reviewDigest else{self.revealActionDetails();after(false);return}
             let kind=q["kind"] as? String
-            let approval=kind=="canvas-board-proof-retain-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Keep original proofs") == .alertFirstButtonReturn : kind=="canvas-board-proof-place-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Place exact board") == .alertFirstButtonReturn : self.confirmCanvasReview(title,r)
+            let approval=kind=="canvas-board-proof-retain-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Keep original proofs") == .alertFirstButtonReturn : kind=="canvas-board-proof-place-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Place exact board") == .alertFirstButtonReturn : kind=="canvas-board-proof-remix-review" ? self.canvasReviewChoice(title,r,primaryTitle:"Save exact remix") == .alertFirstButtonReturn : self.confirmCanvasReview(title,r)
             guard approval else{self.request(["kind":"canvas-board-cancel"]){_ in after(false)};return}
             self.request(["kind":"canvas-board-apply","reviewTicket":ticket,"reviewDigest":digest,"licenseReviewed":true]){result in
                 if result.ok,q["kind"] as? String == "canvas-board-remix-promote-review"{self.boardDraftMode=false;self.canvasState.stringValue="Reviewed board placed in Canvas."}
@@ -1726,10 +1727,29 @@ final class ToolPanel:NSObject,NSWindowDelegate,NSTabViewDelegate,NSTextFieldDel
         shareWorkflow?.setExpanded(true)
         let ids=boardItems.itemArray.compactMap{$0.representedObject as? String}
         guard !ids.isEmpty,let form=canvasExportForm(),!form.description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{status.stringValue="Enter board title, description and attribution in Share.";revealWorkflow(shareWorkflow);_=window.makeFirstResponder(exportTitle);return}
-        guard confirm("Save an attributed board transfer?","Every tool needs one exact verified CC0 origin. Review original creator proofs and your unsigned arrangement. Nothing is signed, installed, placed or uploaded.") else{return}
+        guard confirm("Save an attributed board transfer?","Every tool needs one exact verified CC0 origin. This saves the current arrangement without a source arrangement link. For a changed retained board, choose Save attributed board remix instead. Nothing is signed or uploaded.") else{return}
         canvasExportSelection=nil;exportReceiptLabel.stringValue=""
         reviewedBoardRequest(["kind":"canvas-board-proof-export-review","ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true],title:"Save this exact verified board transfer?"){ok in
             if ok{self.status.stringValue="Verified board transfer saved locally. Use Show saved file to share explicitly.";self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportReveal)}
+        }
+    }
+    @objc private func exportVerifiedBoardRemix(){
+        guard !busy,!closing,!reviewModalActive,!boardDraftMode,let revision=boardRevision else{return}
+        shareWorkflow?.setExpanded(true)
+        let ids=boardItems.itemArray.compactMap{$0.representedObject as? String}
+        guard !ids.isEmpty,let form=canvasExportForm(),!form.description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{status.stringValue="Enter board title, description and attribution in Share.";revealWorkflow(shareWorkflow);_=window.makeFirstResponder(exportTitle);return}
+        request(["kind":"publication-retained-boards"]){r in
+            guard r.ok,let all=r.retainedBoards,all.count<=32,Set(all.map{$0.digest}).count==all.count,all.allSatisfy({$0.digest.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil&&(1...4).contains($0.slots)}) else{self.status.stringValue="Retained original boards unavailable.";return}
+            let items=all.filter{$0.arrangementRemix != true};guard !items.isEmpty else{self.status.stringValue="Keep the exact original board before saving a remix. Chained arrangement remixes are not supported yet.";return}
+            let picker=NSPopUpButton(frame:NSRect(x:0,y:0,width:460,height:32));picker.setAccessibilityLabel("Original retained board")
+            for item in items{picker.addItem(withTitle:item.title+" · "+String(item.slots)+" tools · "+String(item.digest.prefix(12)))}
+            let alert=NSAlert();alert.messageText="Choose the original arrangement";alert.informativeText="Save the changed placement or subset with original signed creator proofs. No added slots, board signature or publication. Both arrangements remain unsigned."
+            alert.accessoryView=picker;let review=alert.addButton(withTitle:"Review remix");let cancel=alert.addButton(withTitle:"Cancel");review.keyEquivalent="";cancel.keyEquivalent="\r"
+            guard alert.runModal() == .alertFirstButtonReturn,items.indices.contains(picker.indexOfSelectedItem),self.boardRevision==revision else{return}
+            self.canvasExportSelection=nil;self.exportReceiptLabel.stringValue=""
+            self.reviewedBoardRequest(["kind":"canvas-board-proof-remix-review","sourceDigest":items[picker.indexOfSelectedItem].digest,"expectedRevision":revision,"ids":ids,"title":form.title,"description":form.description,"author":form.author,"rightsConfirmed":true],title:"Save exact unsigned arrangement remix?"){ok in
+                if ok{self.status.stringValue="Attributed remix saved privately. Original signed proofs preserved.";self.revealWorkflow(self.shareWorkflow);_=self.window.makeFirstResponder(self.exportReveal)}
+            }
         }
     }
     @objc private func previewVerifiedBoard(){

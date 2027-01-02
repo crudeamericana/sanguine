@@ -11,7 +11,7 @@ import {createPortableLayout,inspectPortableLayout,remixPortableLayout,canvasExp
 import {createCanvasBoard} from "./canvas-board.mjs";
 import {inspectPortableBoard} from "../app-framework/portable-board.mjs";
 import {inspectCreationCapsule,makeCreationCapsule,makeCreationChainCapsule,capsuleNodes,MAX_CAPSULE,MAX_ANCESTORS,MAX_ADMITTED_CAPSULE,REMIX_DRAFT_MARKERS,MAX_REMIX_DRAFT_MARKERS,inspectRemixDraftMarkers} from "../social-network/creation-capsule.mjs";
-import {makeBoardProof,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
+import {makeBoardProof,makeBoardRemix,inspectBoardProof,MAX_BOARD_PROOF} from "../social-network/board-transfer.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex"), enc=x=>canonical(x)+"\n";
 const fail=m=>{throw Error(m)};
 const check=(x,m)=>{if(!x)fail(m)};
@@ -139,13 +139,20 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  // Provenance-first retained transfer, never a placement or social import.
  const retainedName=/^retained-board-([a-f0-9]{64})\.json$/,RETAINED_CAP=32;
  async function retainedPath(digest){check(typeof digest==="string"&&hex.test(digest),"exact retained board digest required");return join(root,"retained-board-"+digest+".json")}
+ async function rebuildRetained(v){
+  const child=await buildVerifiedBoard(v.board);
+  if(!v.source)return child;
+  const source=await buildVerifiedBoard(v.source.board);
+  check(source.digest===v.source.digest,"retained arrangement source changed");
+  return makeBoardRemix(source.bytes,child.bytes);
+ }
  async function readRetainedBoard(digest){
   const v=inspectBoardProof(await privateRead(await retainedPath(digest),MAX_BOARD_PROOF));check(v.digest===digest,"retained board changed");
-  const rebuilt=await buildVerifiedBoard(v.board);check(rebuilt.digest===v.digest,"retained board provenance changed");return v
+  const rebuilt=await rebuildRetained(v);check(rebuilt.digest===v.digest,"retained board provenance changed");return v
  }
  async function preflightRetention(v){
   const {records,origins}=await draftMarkers();
-  for(const p of v.placements){
+  for(const p of [...v.placements,...(v.source?.placements??[])]){
    check(!records.some(r=>r.widgetDigest===p.widgetDigest),"Reviewed remix draft conflicts with retained board origin.");
    for(const r of origins.values){
     if(r.widgetDigest===p.widgetDigest)check(r.creationId===p.creationId,"Existing signed creator conflict; board retention held.");
@@ -164,7 +171,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
   // Existing receipt path is idempotent. If interrupted, orphan valid original
   // proofs are safe and scanned at startup; no tool or board was installed.
   for(const cap of v.rootCapsules)await keepSignedProof(cap);
-  const rebuilt=await buildVerifiedBoard(v.board);check(rebuilt.digest===v.digest,"retained board provenance differs");
+  const rebuilt=await rebuildRetained(v);check(rebuilt.digest===v.digest,"retained board provenance differs");
   const dest=await retainedPath(v.digest),old=await privateRead(dest,MAX_BOARD_PROOF,true);
   if(old!==null){check(old===v.bytes.toString(),"retained board collision");return dest}
   const tmp=join(root,".retained-board-"+randomBytes(16).toString("hex"));
@@ -173,7 +180,7 @@ export function createCanvasEditor({root,workspace,store,readSelected,now=Date.n
  }
  async function retainedBoards(){
   const names=(await readdir(root)).filter(n=>retainedName.test(n)).sort();check(names.length<=RETAINED_CAP,"retained board quota");
-  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length})}
+  const result=[];for(const n of names){const digest=retainedName.exec(n)[1];const v=await readRetainedBoard(digest);result.push({digest,title:v.board.recipe.title,slots:v.placements.length,...(v.source?{arrangementRemix:true}:{})})}
   return result
  }
  async function exportBoard(bytes,digest,verified=false){
