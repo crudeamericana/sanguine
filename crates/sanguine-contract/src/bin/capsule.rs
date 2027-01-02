@@ -2,7 +2,10 @@
 use std::{net::SocketAddr,io::{Read,Write},path::Path,fs::File,sync::Arc,time::Duration};
 use anyhow::{anyhow,bail,ensure,Result};
 use freenet_stdlib::{client_api::{ClientRequest,ContractRequest,ContractResponse,HostResponse,WebApi,ErrorKind,RequestError},prelude::*};
+#[cfg(not(feature="encrypted-capsule-core"))]
 use sanguine_contract::capsule::{CapsuleParams,MAX_CAPSULE,MAX_PARAM,EMPTY};
+#[cfg(feature="encrypted-capsule-core")]
+use sanguine_contract::encrypted_capsule::{CapsuleParams,MAX_CAPSULE,MAX_PARAM,EMPTY};
 const WAIT:Duration=Duration::from_secs(30);
 fn bounded(path:&Path,cap:usize)->Result<Vec<u8>>{
     ensure!(path.is_absolute()&&path.canonicalize()?==path,"canonical operator path required");

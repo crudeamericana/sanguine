@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[cfg(feature = "capsule-core")]
 pub mod capsule;
+#[cfg(feature = "encrypted-capsule-core")]
+pub mod encrypted_capsule;
+#[cfg(all(feature = "encrypted-capsule-contract", any(feature = "contract", feature = "capsule-contract")))]
+compile_error!("build encrypted capsule WASM separately");
 #[cfg(all(feature = "contract", feature = "capsule-contract"))]
 compile_error!("build board and capsule WASM contracts separately");
 

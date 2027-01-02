@@ -19,7 +19,7 @@ function creation(n,parent=null){
  const portable=parent?remixPortableLayout(parent.portable.bytes,fields):createPortableLayout(fields),artifact=Buffer.from(portable.bytes),proof=signEnvelope(key().privateKey,'publish.creation',{postType:'publish',descriptor:inspectCreation({kind:'layout',bytes:artifact,title:fields.title,description:fields.description,filename:'tool.json',previous:parent?.cap.creationId??null,license:'CC0-1.0',rightsConfirmed:true})});
  return {portable,artifact,proof,cap:parent?makeCreationChainCapsule(proof,artifact,[{proof:parent.proof,artifact:parent.artifact}]):makeCreationCapsule(proof,artifact)};
 }
-function fixtures(){
+export function fixtures(){
  const a=creation('a'),b=creation('b',a),c=creation('c'),caps=[b.cap,c.cap],id=i=>(i+1).toString(16).padStart(32,'0');
  const recipe=createPortableBoard({format:'paradise.layout.v3',title:'Freenet fixture board',description:'Independent signed authors',author:'Arrangement fixture',license:'CC0-1.0',rightsConfirmed:true,provenance:{kind:'unsigned-local-claim',parents:[]},widgets:caps.map((c,i)=>({id:id(i),size:'compact',rect:{x:50+i*300,y:50,w:250,h:250},digest:c.widgetDigest,widget:c.portable.recipe.widget}))});
  const origins=caps.map((c,i)=>({slotId:id(i),capsule:c.bytes})),base=makeBoardProof(recipe.bytes,origins);
